@@ -511,10 +511,21 @@ final class EffectPool {
 
     private var units: [Key: EffectUnit] = [:]
     private(set) var problems: [UUID: String] = [:]
+    /// Where plugin loads, failures and closes are written (the routing log); nil writes nothing.
+    private let events: EventLog?
+    /// How long `EffectUnit.init` takes (tests stand in for it).
+    private let clock: () -> Date
+
+    init(events: EventLog? = nil, clock: @escaping () -> Date = Date.init) {
+        self.events = events
+        self.clock = clock
+    }
 
     /// The unit for an effect, made if needed, or remade when the channels or rate changed (a running unit is never
     /// reconfigured: an older chain may still render it). Nil, with the reason in `problems`, when it can't be made.
-    func unit(for effect: Effect, position: ChainPosition, channels: Int, sampleRate: Double) -> EffectUnit? {
+    /// `sink` names where it runs, for the log.
+    func unit(for effect: Effect, position: ChainPosition, channels: Int, sampleRate: Double,
+              sink: String? = nil) -> EffectUnit? {
         let key = Key(effect: effect.id, position: position)
         if let unit = units[key], unit.codes == effect.codes, unit.channels == channels, unit.sampleRate == sampleRate {
             unit.apply(effect)
@@ -522,23 +533,72 @@ final class EffectPool {
         }
         var seeded = effect
         if let old = units[key], old.codes == effect.codes, let state = old.state { seeded.state = state }  // keep its settings
+        let reloading = units[key] != nil
+        let started = clock()
         do {
             let unit = try EffectUnit(seeded, channels: channels, sampleRate: sampleRate)
             units[key] = unit
             problems[effect.id] = nil
+            if effect.isPlugin {
+                events?.add(unit.isOutOfProcess ? .info : .warning,
+                            Self.loadedMessage(effect, outOfProcess: unit.isOutOfProcess, seconds: clock().timeIntervalSince(started),
+                                               channels: channels, sampleRate: sampleRate, position: position, sink: sink,
+                                               reloaded: reloading))
+            }
             return unit
         } catch {
             units[key] = nil
-            problems[effect.id] = error.localizedDescription
+            let problem = error.localizedDescription
+            // A unit that can't be made is tried again at every rebuild: log it once, until the reason changes.
+            if problems[effect.id] != problem {
+                let missing = (error as? EffectError).map { if case .notInstalled = $0 { true } else { false } } ?? false
+                events?.add(missing ? .warning : .error,
+                            Self.failedMessage(effect, problem: problem, seconds: clock().timeIntervalSince(started),
+                                               sink: sink, missing: missing))
+            }
+            problems[effect.id] = problem
             return nil
         }
     }
 
     /// Lets go of units no chain asks for any more (chains still holding one keep it alive until they are freed).
     func keep(_ keys: Set<Key>) {
+        let closed = units.filter { !keys.contains($0.key) && $0.value.kind == nil }.map(\.value.title).sorted()
         units = units.filter { keys.contains($0.key) }
         let effects = Set(keys.map(\.effect))
         problems = problems.filter { effects.contains($0.key) }
+        for title in closed { events?.add(.info, "Closed plugin \(title): no running chain uses it now") }
+    }
+
+    // MARK: Log lines
+
+    /// "AirPods Pro: loaded plugin Space Echo (Acme) in its own process in 0.42 s (2 ch at 48000 Hz, after the mix)".
+    static func loadedMessage(_ effect: Effect, outOfProcess: Bool, seconds: TimeInterval, channels: Int,
+                              sampleRate: Double, position: ChainPosition, sink: String?, reloaded: Bool) -> String {
+        let place = outOfProcess ? "in its own process" : "inside \(hostName)"
+        var line = "\(sink.map { "\($0): " } ?? "")\(reloaded ? "reloaded" : "loaded") plugin \(describe(effect)) \(place) in "
+            + String(format: "%.2f s", seconds)
+            + " (\(channels) ch at \(Int(sampleRate)) Hz, \(position == .source ? "before" : "after") the mix)"
+        if !outOfProcess { line += "; macOS couldn't run it in a process of its own, so if it crashes, so does \(hostName)" }
+        return line
+    }
+
+    /// "AirPods Pro: Space Echo couldn't start (…). The sound passes through it. Tried for 0.05 s (aufx echo ACME)."
+    static func failedMessage(_ effect: Effect, problem: String, seconds: TimeInterval, sink: String?, missing: Bool) -> String {
+        var line = "\(sink.map { "\($0): " } ?? "")\(problem)"
+        if !missing { line += " The sound passes through it. Tried for " + String(format: "%.2f s", seconds) + "." }
+        return line + " (\(effect.codes.joined(separator: " ")))"
+    }
+
+    /// "Space Echo (Acme)": the effect's name and maker.
+    static func describe(_ effect: Effect) -> String {
+        guard let vendor = effect.vendor, !vendor.isEmpty, vendor != effect.title else { return effect.title }
+        return "\(effect.title) (\(vendor))"
+    }
+
+    /// The process that hosts units which can't run in their own: the app, or the helper when it routes.
+    static var hostName: String {
+        ProcessInfo.processInfo.processName == "JunctionHelper" ? "Junction Helper" : "Junction"
     }
 
     var count: Int { units.count }
@@ -583,7 +643,8 @@ final class LiveChain {
     }
 
     /// Builds a chain for `channels` channels, or nil when no effect in it could be made.
-    init?(_ effects: [Effect], position: ChainPosition, channels: Int, sampleRate: Double, pool: EffectPool) {
+    init?(_ effects: [Effect], position: ChainPosition, channels: Int, sampleRate: Double, pool: EffectPool,
+          sink: String? = nil) {
         let sampleRate = sampleRate > 0 ? sampleRate : 48_000
         guard !effects.isEmpty, channels > 0,
               let chain = jk_chain_create(UInt32(channels), sampleRate, UInt32(effects.count))
@@ -594,7 +655,8 @@ final class LiveChain {
             var stage: Int32 = -1
             if let kind = effect.kind?.kernelKind {
                 stage = jk_chain_add(chain, kind)
-            } else if let unit = pool.unit(for: effect, position: position, channels: channels, sampleRate: sampleRate) {
+            } else if let unit = pool.unit(for: effect, position: position, channels: channels, sampleRate: sampleRate,
+                                           sink: sink) {
                 stage = jk_chain_add_unit(chain, unit.kernel)
                 if stage >= 0 {
                     units.append(unit)

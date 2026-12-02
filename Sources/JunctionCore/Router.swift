@@ -78,7 +78,7 @@ public final class Router: @unchecked Sendable {
     static let log = Logger(subsystem: "com.kitedrake.junction", category: "routing")
     private let events: EventLog
     /// Audio Units by effect, kept across sink rebuilds (`queue` only).
-    private let effects = EffectPool()
+    private let effects: EffectPool
     /// Which effects hold up the audio thread (`queue` only).
     private var stallWatch = StallWatch()
     /// Told (on `queue`) a plugin's state after its window changed it.
@@ -116,6 +116,7 @@ public final class Router: @unchecked Sendable {
     init(events: EventLog = .shared, onStatus: @escaping StatusHandler, checksHealth: Bool = true,
          startSink: @escaping (SinkRunner, [HAL.AudioProcess]) throws -> Void) {
         self.events = events
+        effects = EffectPool(events: events)
         self.onStatus = onStatus
         self.startSink = startSink
         guard checksHealth else { return }
@@ -420,8 +421,10 @@ public final class Router: @unchecked Sendable {
             return "\(title) isn't running right now. Its window opens while routing is on and its node is connected."
         }
         let queue = queue
+        let events = events
         let open = { @MainActor in
-            PluginWindows.shared.open(unit, effect: effect, title: title) { state in
+            PluginWindows.shared.open(unit, effect: effect, title: title,
+                                      onView: { events.add(.info, "Opened \(unit.title)'s window: \($0)") }) { state in
                 queue.async { handler?(effect, state) }
             }
         }
@@ -560,7 +563,8 @@ final class SinkRunner: @unchecked Sendable {
                 current.update(effects, pool: pool, position: position)
                 return current
             }
-            let built = LiveChain(effects, position: position, channels: channels, sampleRate: plan.sampleRate, pool: pool)
+            let built = LiveChain(effects, position: position, channels: channels, sampleRate: plan.sampleRate, pool: pool,
+                                  sink: plan.name)
             var ticket: UInt64 = 0
             _ = jk_renderer_swap_chain(renderer, slot, built?.pointer, &ticket)
             if let current { retired.append((current, ticket)) }

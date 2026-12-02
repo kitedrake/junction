@@ -132,6 +132,68 @@ final class PluginTests: XCTestCase {
                      cost.latency * 1000))
     }
 
+    // MARK: Routing log
+
+    func testPluginLoadsFailuresAndClosesGoInTheRoutingLog() throws {
+        let log = EventLog(file: nil)
+        var now = Date(timeIntervalSince1970: 0)
+        let pool = EffectPool(events: log) {
+            defer { now += 0.25 }
+            return now
+        }
+        let delay = Effect(plugin: delayPlugin)
+        let unit = try XCTUnwrap(pool.unit(for: delay, position: .mix, channels: 2, sampleRate: 48_000, sink: "AirPods Pro"))
+        let place = unit.isOutOfProcess ? "in its own process" : "inside Junction"
+        XCTAssertEqual(log.recent.map(\.message),
+                       ["AirPods Pro: loaded plugin AUDelay (Apple) \(place) in 0.25 s (2 ch at 48000 Hz, after the mix)"
+                        + (unit.isOutOfProcess ? "" : "; macOS couldn't run it in a process of its own, so if it crashes, so does Junction")])
+        XCTAssertEqual(log.recent.last?.kind, unit.isOutOfProcess ? .info : .warning)
+
+        // Used again as it is: nothing new. A new rate remakes it.
+        XCTAssertTrue(pool.unit(for: delay, position: .mix, channels: 2, sampleRate: 48_000, sink: "AirPods Pro") === unit)
+        XCTAssertEqual(log.recent.count, 1)
+        _ = try XCTUnwrap(pool.unit(for: delay, position: .mix, channels: 2, sampleRate: 44_100, sink: "AirPods Pro"))
+        XCTAssertTrue(log.recent.last?.message.hasPrefix("AirPods Pro: reloaded plugin AUDelay (Apple)") == true)
+        XCTAssertTrue(log.recent.last?.message.contains("2 ch at 44100 Hz") == true)
+
+        // A missing plugin is logged once, however often a rebuild tries it again; Junction's own effects not at all.
+        let missing = Effect(type: "aufx", subtype: "vrdr", manufacturer: "Exmp", name: "Vocal Rider", vendor: "Example Audio")
+        for _ in 0..<3 {
+            XCTAssertNil(pool.unit(for: missing, position: .source, channels: 1, sampleRate: 48_000, sink: "Stream Mix"))
+        }
+        _ = LiveChain([Effect(.gain), Effect(.limiter)], position: .source, channels: 1, sampleRate: 48_000, pool: pool,
+                      sink: "Stream Mix")
+        XCTAssertEqual(log.recent.count, 3)
+        XCTAssertEqual(log.recent.last?.kind, .warning)
+        XCTAssertEqual(log.recent.last?.message,
+                       "Stream Mix: Vocal Rider isn't installed on this Mac, so it passes the audio through. "
+                       + "Its settings are kept. (aufx vrdr Exmp)")
+
+        // Units no chain uses any more are closed.
+        pool.keep([])
+        XCTAssertEqual(log.recent.last?.message, "Closed plugin AUDelay: no running chain uses it now")
+        XCTAssertEqual(log.recent.count, 4, "only the plugin, not the limiter")
+
+        let failed = EffectPool.failedMessage(delay, problem: EffectError.timedOut("AUDelay").localizedDescription,
+                                              seconds: 10.004, sink: nil, missing: false)
+        XCTAssertEqual(failed, "AUDelay took too long to load. The sound passes through it. Tried for 10.00 s. (aufx dely appl)")
+    }
+
+    func testTheRoutingLogSaysWhatChangedInThePluginList() {
+        let echo = PluginInfo(subtype: "echo", manufacturer: "Exmp", name: "Space Echo", vendor: "Example Audio")
+        let gate = PluginInfo(subtype: "gate", manufacturer: "Nrth", name: "Gate", vendor: "Northwind Sound")
+        XCTAssertEqual(PluginCatalog.listedMessage([echo, delayPlugin], previous: nil, seconds: 0.031),
+                       "Read macOS's list of effect Audio Units: 2 in 0.03 s")
+        XCTAssertEqual(PluginCatalog.listedMessage([echo, delayPlugin], previous: [delayPlugin, echo], seconds: 0.01),
+                       "Read macOS's list of effect Audio Units: 2 in 0.01 s; no change since the last time")
+        XCTAssertEqual(PluginCatalog.listedMessage([gate, delayPlugin], previous: [echo, delayPlugin], seconds: 0.01),
+                       "Read macOS's list of effect Audio Units: 2 in 0.01 s; new: Gate (Northwind Sound); "
+                       + "gone: Space Echo (Example Audio)")
+        let many = (0..<10).map { PluginInfo(subtype: "p\($0)xx", manufacturer: "Exmp", name: "P\($0)", vendor: "Ex") }
+        XCTAssertTrue(PluginCatalog.listedMessage(many, previous: [], seconds: 0)
+            .hasSuffix("new: P0 (Ex), P1 (Ex), P2 (Ex), P3 (Ex), P4 (Ex), P5 (Ex), P6 (Ex), P7 (Ex) and 2 more"))
+    }
+
     // MARK: Missing plugins
 
     func testMissingPluginIsLeftOutAndKeepsItsState() throws {

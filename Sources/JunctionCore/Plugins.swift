@@ -55,6 +55,23 @@ public enum PluginCatalog {
         })
     }
 
+    /// A line for the routing log after the picker read the list: how many, how long it took and, after the first
+    /// time, what changed. "Read macOS's list of effect Audio Units: 42 in 0.03 s; new: Space Echo (Acme)".
+    public static func listedMessage(_ plugins: [PluginInfo], previous: [PluginInfo]?, seconds: TimeInterval) -> String {
+        var line = "Read macOS's list of effect Audio Units: \(plugins.count) in " + String(format: "%.2f s", seconds)
+        guard let previous else { return line }
+        let before = Set(previous.map(\.id)), now = Set(plugins.map(\.id))
+        let added = plugins.filter { !before.contains($0.id) }, gone = previous.filter { !now.contains($0.id) }
+        func names(_ list: [PluginInfo]) -> String {
+            let shown = list.prefix(8).map { "\($0.name) (\($0.vendor))" }.joined(separator: ", ")
+            return list.count > 8 ? shown + " and \(list.count - 8) more" : shown
+        }
+        if added.isEmpty && gone.isEmpty { return line + "; no change since the last time" }
+        if !added.isEmpty { line += "; new: " + names(added) }
+        if !gone.isEmpty { line += "; gone: " + names(gone) }
+        return line
+    }
+
     static func sorted(_ plugins: [PluginInfo]) -> [PluginInfo] {
         plugins.sorted {
             let vendor = $0.vendor.localizedStandardCompare($1.vendor)

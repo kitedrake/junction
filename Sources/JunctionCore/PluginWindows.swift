@@ -39,8 +39,9 @@ public final class PluginWindows: NSObject, NSWindowDelegate {
     public var openEffects: Set<UUID> { Set(open.keys) }
 
     /// Opens (or brings forward) the window of `unit`, the running unit of `effect`. `onState` gets the unit's state
-    /// whenever it changed.
-    public func open(_ unit: EffectUnit, effect: UUID, title: String, onState: @escaping (Data) -> Void) {
+    /// whenever it changed; `onView` what the window shows, once it shows it (for the log).
+    public func open(_ unit: EffectUnit, effect: UUID, title: String, onView: ((String) -> Void)? = nil,
+                     onState: @escaping (Data) -> Void) {
         NSApp.activate()
         if let existing = open[effect], existing.unit === unit {
             existing.window.makeKeyAndOrderFront(nil)
@@ -57,9 +58,10 @@ public final class PluginWindows: NSObject, NSWindowDelegate {
         entry.timer = Timer.scheduledTimer(withTimeInterval: Self.stateInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.readState(effect) }
         }
-        Self.requestView(unit, entry: entry) { [weak self] view in
+        Self.requestView(unit, entry: entry) { [weak self] view, shows in
             guard let self, self.open[effect] === entry else { return }
             self.show(view, in: window)
+            onView?(shows)
         }
     }
 
@@ -104,9 +106,12 @@ public final class PluginWindows: NSObject, NSWindowDelegate {
     private typealias ViewControllerBlock = @convention(block) (AnyObject?) -> Void
 
     /// The unit's own view if it has one, else Apple's generic view of its parameters. `done` is called on the main
-    /// thread.
-    private static func requestView(_ effectUnit: EffectUnit, entry: Open, done: @escaping (NSView) -> Void) {
+    /// thread, with the view and what it is.
+    private static func requestView(_ effectUnit: EffectUnit, entry: Open, done: @escaping (NSView, String) -> Void) {
         let unit = effectUnit.unit
+        func fallback() {
+            if let view = cocoaView(unit) { done(view, ownControls) } else { done(genericView(unit), genericControls) }
+        }
         var size: UInt32 = 0
         var writable: DarwinBoolean = false
         if AudioUnitGetPropertyInfo(unit, kAudioUnitProperty_RequestViewController, kAudioUnitScope_Global, 0, &size,
@@ -118,9 +123,9 @@ public final class PluginWindows: NSObject, NSWindowDelegate {
                         if let controller = controller as? NSViewController {
                             controller.view.frame.size = controller.preferredContentSize.width > 10
                                 ? controller.preferredContentSize : controller.view.frame.size
-                            done(controller.view)
+                            done(controller.view, ownControls)
                         } else {
-                            done(cocoaView(unit) ?? genericView(unit))
+                            fallback()
                         }
                     }
                 }
@@ -133,8 +138,11 @@ public final class PluginWindows: NSObject, NSWindowDelegate {
             }
             entry.request = nil
         }
-        done(cocoaView(unit) ?? genericView(unit))
+        fallback()
     }
+
+    static let ownControls = "its own controls"
+    static let genericControls = "a slider for each setting (it has no window of its own)"
 
     /// A version 2 unit's Cocoa view, made by the factory class in the bundle it names.
     private static func cocoaView(_ unit: AudioUnit) -> NSView? {

@@ -480,6 +480,10 @@ narrow it down by name or maker, then pick one and click **Add** (or double-clic
   The virtual device's or output's **Delay** box counts **overloads**: buffers its routing didn't finish in time.
 - If a plugin is **missing** (removed, or the setup came from another Mac), its box says so, the sound passes through
   it, and its settings stay in the setup, so it works as before once it is installed again.
+- The **Routing Log** (⌥⌘L) shows what Junction does with plugins: how many effects macOS listed each time the list
+  opened (and which are new or gone), each plugin loaded (in its own process or inside Junction, how long it took,
+  for which device or output), its window opened, plugins closed when no longer used, and why one couldn't start,
+  with its codes for checking it with `auval -v`.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/missing-plugin-light.png">

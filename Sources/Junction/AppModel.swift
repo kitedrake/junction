@@ -157,6 +157,8 @@ final class AppModel {
     @ObservationIgnored private var capturedParameters: [UUID: [String: Double]] = [:]
     /// Whether each plugin is installed, by component, and when that was last looked up.
     @ObservationIgnored private var installedPlugins: [String: (installed: Bool, checked: Date)] = [:]
+    /// What the plugin picker last listed, so the routing log can say what changed.
+    @ObservationIgnored private var listedPlugins: [PluginInfo]?
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var timers: [Timer] = []
     @ObservationIgnored private var started = false
@@ -1561,9 +1563,18 @@ final class AppModel {
 
     // MARK: Plugins
 
-    /// Opens the plugin picker for a node's chain, with the effect Audio Units installed right now.
+    /// Opens the plugin picker for a node's chain, with the effect Audio Units installed right now (the routing log
+    /// says how many, and what changed since the picker last opened).
     func showPluginPicker(for node: UUID) {
-        plugins = isDemo ? Demo.plugins : PluginCatalog.installed()
+        if isDemo {
+            plugins = Demo.plugins
+        } else {
+            let started = Date()
+            let listed = PluginCatalog.installed()
+            note(PluginCatalog.listedMessage(listed, previous: listedPlugins, seconds: Date().timeIntervalSince(started)))
+            listedPlugins = listed
+            plugins = listed
+        }
         pluginPicker = PluginPickerRequest(node: node)
     }
 

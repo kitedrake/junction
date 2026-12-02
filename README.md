@@ -63,7 +63,8 @@ without your voice chat, step by step.
   with a search field. A plugin opens its own window (**Open Window**) in the process that routes, runs in a process
   of its own where macOS allows it, and is saved with the setup, settings made in its window included. One that keeps
   holding up the audio thread is offered for bypass; each destination counts its overloads. A plugin that isn't
-  installed shows as missing, passes the audio through and keeps its saved settings.
+  installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
+  plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
 - **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
   mute, solo, meters and effects, editing the same graph as the canvas; plus a **headphone monitor** per device with
   its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
@@ -346,7 +347,10 @@ Three parts (five with the helpers):
    peak and delay and each sink's overloads (carried across rebuilds), and `StallWatch` offers an effect for bypass
    after three stalls within 10 s, or one render longer than a whole buffer while its sink overloaded (never a
    bypassed one). A plugin whose component isn't installed is left out of its chain (the audio passes through) with
-   its saved state untouched; the plan still lists it, so it comes back once installed.
+   its saved state untouched; the plan still lists it, so it comes back once installed. `EffectPool` writes each
+   plugin it loads (out of process or not, load time, format, sink), each failure (once until the reason changes,
+   with the component codes) and each plugin it lets go of to the routing log; the router adds plugin windows opened
+   (own view or generic), and the app the list the picker read (count, time, what's new or gone).
 4. **Junction Helper** (`Sources/JunctionHelper`, `RoutingService.swift`, `RoutingClient.swift`, `RoutingXPC.swift`):
    in builds made for it, the planner and router run in a UI-element app (no Dock icon) at
    `Junction.app/Contents/Library/LoginItems/JunctionHelper.app`, which Junction registers with
@@ -446,7 +450,8 @@ and stops measurement takes while another thread runs the measurement IOProc wit
 units as stand-ins for third-party ones: the picker's list (AUDelay among the installed effects) and its search, a
 setting made directly on AUDelay surviving its state through `graph.json`, a missing component left out of its chain
 with its state kept, overloads counted per sink and stalls per stage (a fake effect that sleeps through its buffer),
-the cost read from two timings, and when `StallWatch` offers a bypass. They also print what AUDelay costs as a plugin
+the cost read from two timings, when `StallWatch` offers a bypass, and the routing log's plugin lines (loaded,
+reloaded for a new rate, a missing one logged once, closed, the picker list's changes). They also print what AUDelay costs as a plugin
 (where it ran, load time, CPU share at 256 frames, latency); `--self-test` prints the same for a 512-frame buffer. The driver harness (`Tests/DriverHarness/harness.c`) loads the driver into a test process with a stand-in Core Audio
 host and checks the device list, properties, configuration changes, saved state across a simulated restart (also a
 list saved by driver 0.1), bit-exact loopback, the volume and mute controls with their ramp, directions and their
