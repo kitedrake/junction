@@ -159,16 +159,29 @@ final class CaptureTests: XCTestCase {
             ["pid": 501, "bundleID": "com.spotify.client", "deviceUID": Demo.streamMix.uid, "channels": 2, "slot": 0],
             ["pid": 502, "bundleID": "com.spotify.client.helper", "deviceUID": Demo.streamMix.uid, "channels": 2],
             ["bundleID": "broken"],
+            ["pid": 90, "bundleID": "com.apple.controlcenter", "deviceUID": Demo.streamMix.uid, "channels": 2],
         ]
         let clients = DriverClient.deviceClients(from: list) { _, bundleID in
-            AppRef(bundleID: bundleID.hasPrefix("com.spotify") ? "com.spotify.client" : bundleID, name: "Spotify")
+            bundleID.hasPrefix("com.apple")
+                ? nil : AppRef(bundleID: bundleID.hasPrefix("com.spotify") ? "com.spotify.client" : bundleID, name: "Spotify")
         }
-        XCTAssertEqual(clients.map(\.pid), [501, 502])
+        XCTAssertEqual(clients.map(\.pid), [501, 502], "clients that aren't offered apps are left out")
         XCTAssertEqual(Set(clients.map(\.app.bundleID)), ["com.spotify.client"], "helpers belong to their app")
         var inventory = Demo.inventory
         inventory.deviceClients = clients
         XCTAssertEqual(inventory.appsThroughDevices([Demo.streamMix, Demo.chat]),
                        [AppThroughDevice(app: clients[0].app, device: Demo.streamMix.id)], "one entry per app and device")
+    }
+
+    func testOnlyRealAppsAreOfferedThroughADevice() {
+        XCTAssertTrue(HAL.isOfferedApp(bundleID: "com.spotify.client", appPath: "/Applications/Spotify.app"))
+        XCTAssertTrue(HAL.isOfferedApp(bundleID: "com.apple.Music", appPath: "/System/Applications/Music.app"))
+        XCTAssertTrue(HAL.isOfferedApp(bundleID: "com.apple.WebKit.GPU", appPath: nil), "web views count")
+        XCTAssertFalse(HAL.isOfferedApp(bundleID: "com.apple.controlcenter",
+                                        appPath: "/System/Library/CoreServices/ControlCenter.app"))
+        XCTAssertFalse(HAL.isOfferedApp(bundleID: "com.apple.loginwindow",
+                                        appPath: "/System/Library/CoreServices/loginwindow.app"))
+        XCTAssertFalse(HAL.isOfferedApp(bundleID: "com.apple.systemsoundserverd", appPath: nil), "services outside an app")
     }
 
     // MARK: Planning

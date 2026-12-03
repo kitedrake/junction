@@ -48,14 +48,15 @@ public enum DriverClient {
         return result.takeRetainedValue() as? [[String: Any]] ?? []
     }
 
-    /// Reads the driver's client list, naming each client's app with `appOf` (pid and bundle ID to the app).
-    static func deviceClients(from list: [[String: Any]], appOf: (Int32, String) -> AppRef) -> [DeviceClient] {
+    /// Reads the driver's client list, naming each client's app with `appOf` (pid and bundle ID to the app; nil leaves
+    /// the client out, for processes that aren't apps Junction offers, such as system services).
+    static func deviceClients(from list: [[String: Any]], appOf: (Int32, String) -> AppRef?) -> [DeviceClient] {
         list.compactMap { entry in
             guard let pid = (entry["pid"] as? NSNumber)?.int32Value, let bundleID = entry["bundleID"] as? String,
-                  let uid = entry["deviceUID"] as? String
+                  let uid = entry["deviceUID"] as? String, let app = appOf(pid, bundleID)
             else { return nil }
             let channels = (entry["channels"] as? NSNumber)?.intValue ?? 2
-            return DeviceClient(pid: pid, bundleID: bundleID, deviceUID: uid, channels: channels, app: appOf(pid, bundleID))
+            return DeviceClient(pid: pid, bundleID: bundleID, deviceUID: uid, channels: channels, app: app)
         }
     }
 

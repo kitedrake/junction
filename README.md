@@ -150,8 +150,9 @@ Junction**), so it is heard only where you route it.
 
 **Per-app capture through a virtual device**: when an app plays into one of Junction's virtual devices, the sidebar's
 Apps section and the + menu offer "*app* through *device*" on the other devices' canvases: just that app's sound
-from that device, taken in the driver before the device mixes its apps together. It counts as the device's own audio
-for the feedback rules. It needs Junction Driver Installer, so only builds made with `DRIVER_DAEMON=1` can hear it.
+from that device, taken in the driver before the device mixes its apps together. An app is offered from when it first
+plays into the device until it closes it; macOS's own services (Control Center, the login window…) aren't offered. It
+counts as the device's own audio for the feedback rules. It needs Junction Driver Installer, so only builds made with `DRIVER_DAEMON=1` can hear it.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/canvas-light.png">
@@ -527,9 +528,10 @@ list saved by driver 0.1), bit-exact loopback, the volume and mute controls with
 hidden companions, channel names, icons, hidden devices, property-change notifications, the shared clock (same
 clock domain and identical zero time stamps over many periods, also for a device added later or reformatted), and
 per-app capture: two fake clients play different signals and each ring holds only its own, Junction's own and
-nameless clients get no ring, clients come and go (a reader of one that left is told, a new one gets a fresh ring),
-gaps read as silence, an overlong cycle and a reader that fell behind are handled, a reader racing the writer never
-sees a torn frame, and clients past 32 aren't captured. The harness reaches the region through
+nameless clients get no ring, nor do clients that never start IO, a client keeps its ring while stopped, clients come
+and go (a reader of one that left is told, a new one gets a fresh ring), gaps read as silence, an overlong cycle and a
+reader that fell behind are handled, a reader racing the writer never sees a torn frame, clients past 32 aren't
+captured while all 32 play, and a client starting IO then takes the ring of the one stopped longest ago. The harness reaches the region through
 `JunctionDriver_CaptureRegion`, an exported function coreaudiod never calls. The Swift tests read a fake region written
 with the driver's own functions, pump it through the kernel into a converter, hand it from the daemon's broker to
 Junction over XPC (in one process) and plan and loop-check the new source. The
@@ -806,7 +808,10 @@ system-audio permissions and **Install Driver…** with the first one.
   the daemon from coreaudiod's sandbox, the daemon recognising coreaudiod's processes (identifiers
   `com.apple.audio.coreaudiod` and `com.apple.audio.Core-Audio-Driver-Service`, user `_coreaudiod`), the HAL calling
   `ProcessOutput` for every client and the audio itself are unverified. While it holds a region the daemon stays
-  running. At most 32 clients and 8 channels per client are captured; the device's own volume isn't applied to it.
+  running. At most 32 clients and 8 channels per client are captured. A client takes one of the 32 slots when it
+  first starts IO on a device, not when it opens it (macOS's services open the default output without playing), and
+  keeps it until it closes the device; when every slot is taken, the client that stopped longest ago gives its slot
+  up. A client that records from a device also takes a slot. The device's own volume isn't applied to it.
   Junction Helper notices apps starting or stopping on a device within 3 s (the app at once).
 - A virtual device's sample rate can also be set by other apps (Audio MIDI Setup, a DAW), and macOS puts back the rate
   it remembers for a device when it appears. Junction insists on its own rate for a few seconds after you create, turn

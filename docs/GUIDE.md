@@ -183,8 +183,9 @@ When an app plays **into one of Junction's virtual devices** (you picked that de
 example a "DJ Deck" speaker for your music player), the sidebar's **Apps** section and the **+** menu also offer
 **"Music through DJ Deck"**: only that app's sound, as it plays it into that device, before the device mixes it with
 everything else. Add it to another device's canvas like any source. It is offered on every canvas except that
-device's own, and only while the app is playing into the device; when the app stops, the node says "Not playing into
-DJ Deck" and its cables turn dashed until it plays again.
+device's own, from when the app first plays into the device until it quits or picks another output; then the node
+says "Not playing into DJ Deck" and its cables turn dashed until it plays again. macOS's own services (Control
+Center, the login window and the like) aren't offered.
 
 This needs the Junction driver and **Junction Driver Installer** (allowed in System Settings › General › Login Items &
 Extensions; see section 17): the driver keeps each app's sound in a buffer of its own and the installer hands it to

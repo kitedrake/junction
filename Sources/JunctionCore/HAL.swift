@@ -138,6 +138,7 @@ public enum HAL {
             driver: DriverClient.status(),
             deviceClients: DriverClient.deviceClients(from: DriverClient.capturedClients()) { pid, bundleID in
                 let owner = owningApp(pid: pid)
+                guard isOfferedApp(bundleID: bundleID, appPath: owner?.path) else { return nil }
                 let appID = owner?.bundleID ?? bundleID
                 return AppRef(bundleID: appID, name: owner?.name ?? displayName(forBundleID: appID))
             })
@@ -176,14 +177,20 @@ public enum HAL {
     static func audioApps() -> [AudioApp] {
         var apps: [String: AudioApp] = [:]
         for process in audioProcesses() where !ownBundleIDs.contains(process.appBundleID) && process.pid != getpid() {
-            // Real apps only: background services and system UI (Control Center, Siri…) aren't useful sources.
-            let isWebKit = process.bundleID.hasPrefix("com.apple.WebKit")
-            guard isWebKit || (process.appPath.map { !$0.hasPrefix("/System/Library/") } ?? false) else { continue }
+            guard isOfferedApp(bundleID: process.bundleID, appPath: process.appPath) else { continue }
             var app = apps[process.appBundleID] ?? AudioApp(bundleID: process.appBundleID, name: process.appName)
             app.isPlaying = app.isPlaying || process.isPlaying
             apps[process.appBundleID] = app
         }
         return apps.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Whether Junction offers a process as an app source: real apps only (inside an .app outside /System/Library, so
+    /// Music and other apps in /System/Applications count), and web views. Background services and system UI (Control
+    /// Center, Siri, the login window…) aren't useful sources; they also open the default output device without
+    /// playing anything.
+    static func isOfferedApp(bundleID: String, appPath: String?) -> Bool {
+        bundleID.hasPrefix("com.apple.WebKit") || (appPath.map { !$0.hasPrefix("/System/Library/") } ?? false)
     }
 
     /// Junction itself: this process's bundle, the app and its routing helper (which lives inside the app, so its

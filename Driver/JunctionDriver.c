@@ -20,8 +20,11 @@
 //
 // Per-app capture: what each app plays into a device is also kept on its own, before the device mixes it with
 // everything else, in a ring per client in one shared memory region (layout: JunctionCaptureRing.h). AddDeviceClient
-// gives each client a slot (Junction's own processes get none), DoIOOperation's ProcessOutput copies the client's
-// output into it, and RemoveDeviceClient frees it. The plug-in's 'jcli' property lists the clients being captured.
+// notes each client (Junction's own processes aside), StartIO gives it a slot the first time it starts IO,
+// DoIOOperation's ProcessOutput copies the client's output into it, and RemoveDeviceClient frees it. Clients that
+// open a device without ever starting IO (macOS's own services do, on the default output) take no slot; when every
+// slot is taken, the client that stopped longest ago gives its slot up. The plug-in's 'jcli' property lists the
+// clients being captured.
 // The driver hands the region to Junction Driver Installer (the privileged daemon, Mach service
 // kCaptureService, allowed by AudioServerPlugIn_MachServices in Info.plist), which gives it only to Junction's own
 // processes, signed by its team.
@@ -49,7 +52,7 @@
 
 #pragma mark - Constants
 
-#define kDriverVersion "0.3.0"
+#define kDriverVersion "0.3.1"
 #define kBundleID "com.kitedrake.junction.driver"
 #define kManufacturer "omso"
 #define kModelUID "com.kitedrake.junction.virtual-device"
@@ -65,6 +68,8 @@
 
 enum {
     kMaxDevices = 32,
+    /// Clients of all devices noted for capture at once (further ones aren't captured).
+    kMaxClients = 256,
     kMaxChannels = 64,
     kRingFrames = 16384,
     kZeroTimeStampPeriod = 16384,
@@ -137,10 +142,24 @@ static UInt64 gAnchorHostTime;
 static dispatch_queue_t gNotifyQueue;
 static pthread_once_t gOnce = PTHREAD_ONCE_INIT;
 
+/// A client of a device that may be captured (it has a bundle ID and isn't Junction's own), from AddDeviceClient to
+/// RemoveDeviceClient. Guarded by gClientMutex.
+typedef struct {
+    bool used;
+    UInt32 clientID;
+    UInt32 device;            // the device's slot in gSlots
+    pid_t pid;
+    char bundleID[JCAP_TEXT];
+    UInt32 running;           // StartIO calls not yet matched by StopIO
+    UInt64 stoppedAt;         // generation counter at its last StopIO, to give up the longest-stopped slot first
+    UInt32 capture;           // its capture slot, or JCAP_SLOTS
+} Client;
+
 /// A capture slot: which client of which device owns ring `index` of the shared region.
 typedef struct {
     // Guarded by gClientMutex.
     bool used;
+    UInt32 client;            // its entry in gClients
     UInt32 clientID;
     UInt32 device;            // the device's slot in gSlots
     pid_t pid;
@@ -157,6 +176,7 @@ typedef struct {
 
 static pthread_mutex_t gClientMutex = PTHREAD_MUTEX_INITIALIZER;
 static Capture gCaptures[JCAP_SLOTS];
+static Client gClients[kMaxClients];
 static UInt64 gCaptureGeneration;
 /// The shared region (JCAP_REGION_BYTES, allocated once; NULL if that failed: nothing is captured).
 static void *gCaptureRegion;
@@ -872,52 +892,120 @@ static bool CStringFrom(CFStringRef string, char *out, size_t size) {
     return string && CFStringGetCString(string, out, (CFIndex)size, kCFStringEncodingUTF8);
 }
 
-/// Gives a new client of a device a capture slot: the longest-free one. Clients without a bundle ID, Junction's own
-/// processes and clients past JCAP_SLOTS aren't captured.
+/// Notes a new client of a device, to capture it once it starts IO. Clients without a bundle ID, Junction's own
+/// processes and clients past kMaxClients aren't captured.
 static OSStatus AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID device, const AudioServerPlugInClientInfo *c) {
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
     UInt32 slot;
     if (!c || !gCaptureRegion || !IsDeviceKind(Resolve(device, &slot))) return noErr;
-    char bundleID[JCAP_TEXT], deviceUID[JCAP_TEXT];
+    char bundleID[JCAP_TEXT];
     if (!CStringFrom(c->mBundleID, bundleID, sizeof bundleID) || bundleID[0] == 0) return noErr;
     size_t own = strlen(kOwnBundleID);
     if (strncmp(bundleID, kOwnBundleID, own) == 0 && (bundleID[own] == 0 || bundleID[own] == '.')) return noErr;
-    pthread_mutex_lock(&gStateMutex);
-    bool named = gSlots[slot].uid && CStringFrom(gSlots[slot].uid, deviceUID, sizeof deviceUID);
-    UInt32 channels = gSlots[slot].channels;
-    pthread_mutex_unlock(&gStateMutex);
-    if (!named) return noErr;
 
     pthread_mutex_lock(&gClientMutex);
-    UInt32 best = JCAP_SLOTS;
+    UInt32 empty = kMaxClients;
     bool known = false;
-    for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
-        Capture *capture = &gCaptures[i];
-        if (capture->used && capture->clientID == c->mClientID && capture->device == slot) known = true;
-        if (capture->used) continue;
-        if (best == JCAP_SLOTS || capture->releasedAt < gCaptures[best].releasedAt) best = i;
+    for (UInt32 i = 0; i < kMaxClients && !known; i++) {
+        Client *client = &gClients[i];
+        if (client->used && client->clientID == c->mClientID && client->device == slot) known = true;
+        else if (!client->used && empty == kMaxClients) empty = i;
     }
-    bool added = !known && best < JCAP_SLOTS;
-    if (added) {
-        Capture *capture = &gCaptures[best];
-        WaitForCaptureWriters(capture);
-        capture->used = true;
-        capture->clientID = c->mClientID;
-        capture->device = slot;
-        capture->pid = c->mProcessID;
-        memcpy(capture->bundleID, bundleID, sizeof bundleID);
-        memcpy(capture->deviceUID, deviceUID, sizeof deviceUID);
-        jcap_claim(gCaptureRegion, best, c->mProcessID, bundleID, deviceUID, channels);
-        atomic_store(&capture->ioClientID, c->mClientID);
-        atomic_store(&capture->ioDevice, slot);
-        atomic_store(&capture->live, true);
+    if (!known && empty < kMaxClients) {
+        Client *client = &gClients[empty];
+        memset(client, 0, sizeof *client);
+        client->used = true;
+        client->clientID = c->mClientID;
+        client->device = slot;
+        client->pid = c->mProcessID;
+        memcpy(client->bundleID, bundleID, sizeof bundleID);
+        client->capture = JCAP_SLOTS;
     }
     pthread_mutex_unlock(&gClientMutex);
-    if (added) NotifyOne(kAudioObjectPlugInObject, kSelectorClients, kAudioObjectPropertyScopeGlobal);
     return noErr;
 }
 
-/// Frees the client's capture slot once no IO thread writes it any more.
+/// The noted client `clientID` of device `slot`, or NULL. Call with gClientMutex held.
+static Client *FindClient(UInt32 clientID, UInt32 slot) {
+    for (UInt32 i = 0; i < kMaxClients; i++) {
+        Client *client = &gClients[i];
+        if (client->used && client->clientID == clientID && client->device == slot) return client;
+    }
+    return NULL;
+}
+
+/// Takes capture slot `index` back from its client once no IO thread writes it any more. Call with gClientMutex held.
+static void ReleaseCapture(UInt32 index) {
+    Capture *capture = &gCaptures[index];
+    atomic_store(&capture->live, false);
+    WaitForCaptureWriters(capture);
+    jcap_release(gCaptureRegion, index);
+    if (capture->client < kMaxClients && gClients[capture->client].capture == index)
+        gClients[capture->client].capture = JCAP_SLOTS;
+    capture->used = false;
+    capture->releasedAt = ++gCaptureGeneration;
+}
+
+/// Gives a client that starts IO a capture slot if it has none: the longest-free one, or else the slot of the client
+/// that stopped IO longest ago (a client running IO keeps its slot). Called by StartIO, not on the IO path. Returns
+/// whether the list of captured clients changed.
+static bool CaptureStartedIO(UInt32 slot, UInt32 clientID, const char *deviceUID, UInt32 channels) {
+    if (!gCaptureRegion) return false;
+    bool changed = false;
+    pthread_mutex_lock(&gClientMutex);
+    Client *client = FindClient(clientID, slot);
+    if (client) {
+        client->running++;
+        if (client->capture == JCAP_SLOTS && deviceUID[0] != 0) {
+            UInt32 best = JCAP_SLOTS, stopped = JCAP_SLOTS;
+            for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
+                Capture *capture = &gCaptures[i];
+                if (!capture->used) {
+                    if (best == JCAP_SLOTS || capture->releasedAt < gCaptures[best].releasedAt) best = i;
+                } else if (capture->client < kMaxClients && gClients[capture->client].running == 0 &&
+                           (stopped == JCAP_SLOTS ||
+                            gClients[capture->client].stoppedAt < gClients[gCaptures[stopped].client].stoppedAt)) {
+                    stopped = i;
+                }
+            }
+            if (best == JCAP_SLOTS && stopped < JCAP_SLOTS) {
+                ReleaseCapture(stopped);
+                best = stopped;
+            }
+            if (best < JCAP_SLOTS) {
+                Capture *capture = &gCaptures[best];
+                WaitForCaptureWriters(capture);
+                capture->used = true;
+                capture->client = (UInt32)(client - gClients);
+                capture->clientID = clientID;
+                capture->device = slot;
+                capture->pid = client->pid;
+                memcpy(capture->bundleID, client->bundleID, sizeof capture->bundleID);
+                jcap_copy_text(capture->deviceUID, deviceUID);
+                jcap_claim(gCaptureRegion, best, client->pid, client->bundleID, deviceUID, channels);
+                atomic_store(&capture->ioClientID, clientID);
+                atomic_store(&capture->ioDevice, slot);
+                atomic_store(&capture->live, true);
+                client->capture = best;
+                changed = true;
+            }
+        }
+    }
+    pthread_mutex_unlock(&gClientMutex);
+    return changed;
+}
+
+/// A client stopped IO: it keeps its capture slot (it may start again soon) until it leaves, or until another client
+/// needs the slot.
+static void CaptureStoppedIO(UInt32 slot, UInt32 clientID) {
+    if (!gCaptureRegion) return;
+    pthread_mutex_lock(&gClientMutex);
+    Client *client = FindClient(clientID, slot);
+    if (client && client->running > 0 && --client->running == 0) client->stoppedAt = ++gCaptureGeneration;
+    pthread_mutex_unlock(&gClientMutex);
+}
+
+/// Forgets the client and frees its capture slot once no IO thread writes it any more.
 static OSStatus RemoveDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID device,
                                    const AudioServerPlugInClientInfo *c) {
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
@@ -925,15 +1013,13 @@ static OSStatus RemoveDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID d
     if (!c || !gCaptureRegion || !IsDeviceKind(Resolve(device, &slot))) return noErr;
     bool removed = false;
     pthread_mutex_lock(&gClientMutex);
-    for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
-        Capture *capture = &gCaptures[i];
-        if (!capture->used || capture->clientID != c->mClientID || capture->device != slot) continue;
-        atomic_store(&capture->live, false);
-        WaitForCaptureWriters(capture);
-        jcap_release(gCaptureRegion, i);
-        capture->used = false;
-        capture->releasedAt = ++gCaptureGeneration;
-        removed = true;
+    Client *client = FindClient(c->mClientID, slot);
+    if (client) {
+        if (client->capture < JCAP_SLOTS) {
+            ReleaseCapture(client->capture);
+            removed = true;
+        }
+        client->used = false;
     }
     pthread_mutex_unlock(&gClientMutex);
     if (removed) NotifyOne(kAudioObjectPlugInObject, kSelectorClients, kAudioObjectPropertyScopeGlobal);
@@ -1593,7 +1679,6 @@ static bool IODevice(AudioObjectID deviceID, UInt32 *slot) {
 }
 
 static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UInt32 clientID) {
-    (void)clientID;
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
     UInt32 slot;
     if (!IODevice(deviceID, &slot)) return kAudioHardwareBadObjectError;
@@ -1603,6 +1688,8 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UI
     UInt32 channels = s->channels;
     Float64 rate = s->sampleRate;
     bool active = s->active;
+    char deviceUID[JCAP_TEXT];
+    CStringFrom(s->uid, deviceUID, sizeof deviceUID);
     pthread_mutex_lock(&s->ioMutex);
     if (!active) {
         status = kAudioHardwareBadDeviceError;
@@ -1624,11 +1711,13 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UI
     }
     pthread_mutex_unlock(&s->ioMutex);
     pthread_mutex_unlock(&gStateMutex);
+    // The capture slots' lock is never held with the others.
+    if (status == noErr && CaptureStartedIO(slot, clientID, deviceUID, channels))
+        NotifyOne(kAudioObjectPlugInObject, kSelectorClients, kAudioObjectPropertyScopeGlobal);
     return status;
 }
 
 static OSStatus StopIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UInt32 clientID) {
-    (void)clientID;
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
     UInt32 slot;
     if (!IODevice(deviceID, &slot)) return kAudioHardwareBadObjectError;
@@ -1636,6 +1725,7 @@ static OSStatus StopIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UIn
     pthread_mutex_lock(&s->ioMutex);
     if (s->ioClients > 0) s->ioClients--;
     pthread_mutex_unlock(&s->ioMutex);
+    CaptureStoppedIO(slot, clientID);
     return noErr;
 }
 

@@ -762,6 +762,9 @@ static OSStatus RemoveClient(AudioObjectID device, UInt32 client, pid_t pid) {
     return (*gDriver)->RemoveDeviceClient(gDriver, device, &info);
 }
 
+static OSStatus StartClient(AudioObjectID device, UInt32 client) { return (*gDriver)->StartIO(gDriver, device, client); }
+static OSStatus StopClient(AudioObjectID device, UInt32 client) { return (*gDriver)->StopIO(gDriver, device, client); }
+
 /// Each test client plays its own signal: a value for every sample time and channel, never zero, and different
 /// for every client (`which`), so a ring holding anyone else's audio shows.
 static Float32 Signal(int which, UInt64 time, UInt32 channel) {
@@ -845,9 +848,15 @@ static void TestPerAppCapture(void) {
     CHECK(AddClient(device, 13, 1007, "com.kitedrake.junction") == noErr, "add Junction itself as a client");
     CHECK(AddClient(device, 14, 1008, "com.kitedrake.junctionist") == noErr, "add a client whose ID only starts alike");
     CHECK(AddClient(device, 10, 1004, NULL) == noErr, "add a client without a bundle ID");
-    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "new clients are announced");
-    CHECK(CountClients() == 3, "three clients captured (not Junction's own, not one without a bundle ID), got %d",
-          CountClients());
+    CHECK(AddClient(device, 15, 1009, "com.example.silent") == noErr, "add a client that never starts IO");
+    CHECK(CountClients() == 0, "clients that haven't started IO aren't captured, got %d", CountClients());
+    const UInt32 starting[] = {7, 8, 9, 13, 14, 10};
+    for (int i = 0; i < 6; i++) CHECK(StartClient(device, starting[i]) == noErr, "client %u starts IO", starting[i]);
+    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "clients starting IO are announced");
+    CHECK(CountClients() == 3, "three clients captured (not Junction's own, not one without a bundle ID, not one "
+          "that never started IO), got %d", CountClients());
+    CHECK(StartClient(device, 7) == noErr && StopClient(device, 7) == noErr && CountClients() == 3,
+          "starting IO again doesn't take a second slot");
     JCapClient music, call, own;
     UInt32 musicSlot = SlotOf(region, "com.example.music", &music);
     UInt32 callSlot = SlotOf(region, "com.example.call", &call);
@@ -855,6 +864,9 @@ static void TestPerAppCapture(void) {
     CHECK(SlotOf(region, "com.kitedrake.junction.helper", &own) == JCAP_SLOTS
           && SlotOf(region, "com.kitedrake.junction", &own) == JCAP_SLOTS, "Junction's own processes aren't captured");
     CHECK(SlotOf(region, "com.kitedrake.junctionist", &own) < JCAP_SLOTS, "an app whose ID only starts alike is captured");
+    CHECK(SlotOf(region, "com.example.silent", &own) == JCAP_SLOTS, "a client that never started IO has no slot");
+    StopClient(device, 13);
+    StopClient(device, 14);
     RemoveClient(device, 13, 1007);
     CHECK(RemoveClient(device, 14, 1008) == noErr && CountClients() == 2, "back to two captured clients, got %d",
           CountClients());
@@ -937,8 +949,10 @@ static void TestPerAppCapture(void) {
                     if (v != 0 && v != Signal(2, at + f, c)) torn++;
                 }
             reads++;
-            if (i % 400 == 0) {  // other clients come and go meanwhile
+            if (i % 400 == 0) {  // other clients come, play and go meanwhile
                 AddClient(device, 20, 2000, "com.example.other");
+                StartClient(device, 20);
+                StopClient(device, 20);
                 RemoveClient(device, 20, 2000);
                 adds++;
             }
@@ -950,9 +964,17 @@ static void TestPerAppCapture(void) {
         CHECK(reads > 0 && adds > 0, "the race ran");
     }
 
+    // A client that stops IO keeps its slot: it may start again soon.
+    UInt32 callSequence = call.sequence;
+    CHECK(StopClient(device, 8) == noErr && CountClients() == 2 && jcap_client(region, callSlot, &call) && call.live &&
+          call.sequence == callSequence, "a client that stopped IO keeps its slot");
+    CHECK(StartClient(device, 8) == noErr && SlotOf(region, "com.example.call", &call) == callSlot,
+          "starting again uses the same slot");
+
     // Clients come and go: a client that leaves frees its slot, readers see it's gone, and a new client's ring
     // carries only its own audio.
     clientNotes = Announced(kSelectorClients);
+    StopClient(device, 7);
     CHECK(RemoveClient(device, 7, 1001) == noErr, "remove a client");
     CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "a client leaving is announced");
     CHECK(CountClients() == 1, "one client left");
@@ -960,7 +982,8 @@ static void TestPerAppCapture(void) {
     CHECK(jcap_read(region, musicSlot, music.sequence, longEnd - 16, 16, scratch, 2) == JCAP_READ_GONE,
           "a reader of a client that left is told so");
     Play(device, 7, 1, longEnd + 20 * JCAP_FRAMES, 64, 2);  // a client that left isn't captured any more
-    CHECK(AddClient(device, 11, 1005, "com.example.game") == noErr, "add a third client");
+    CHECK(AddClient(device, 11, 1005, "com.example.game") == noErr && StartClient(device, 11) == noErr,
+          "add a third client, which starts IO");
     JCapClient game;
     UInt32 gameSlot = SlotOf(region, "com.example.game", &game);
     CHECK(gameSlot < JCAP_SLOTS && (gameSlot != musicSlot || game.sequence != music.sequence),
@@ -972,18 +995,47 @@ static void TestPerAppCapture(void) {
     CHECK(RingHolds(region, callSlot, call.sequence, 2, later, 512, 2), "the remaining client is unaffected");
     CHECK(CountClients() == 2, "two clients again");
 
-    // More clients than slots: the extra ones aren't captured.
+    // More clients playing than slots: the extra ones aren't captured, and clients playing keep their slots.
     for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) {
         char bundle[64];
         snprintf(bundle, sizeof bundle, "com.example.many%u", i);
         AddClient(device, 100 + i, (pid_t)(3000 + i), bundle);
+        StartClient(device, 100 + i);
     }
     CHECK(CountClients() == JCAP_SLOTS, "at most %d clients captured, got %d", JCAP_SLOTS, CountClients());
-    for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) RemoveClient(device, 100 + i, (pid_t)(3000 + i));
+    CHECK(SlotOf(region, "com.example.call", &call) == callSlot && SlotOf(region, "com.example.game", &game) == gameSlot,
+          "clients playing keep their slots");
+    CHECK(SlotOf(region, "com.example.many35", &own) == JCAP_SLOTS, "a client past the slots isn't captured");
+
+    // With every slot taken, a client starting IO takes the slot of the one that stopped longest ago.
+    StopClient(device, 100);  // many0 stops first
+    StopClient(device, 101);  // then many1
+    UInt32 many0Slot = SlotOf(region, "com.example.many0", &own);
+    clientNotes = Announced(kSelectorClients);
+    CHECK(StartClient(device, 135) == noErr && SlotOf(region, "com.example.many35", &own) == many0Slot,
+          "a client starting IO takes the slot of the one stopped longest ago");
+    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "the change is announced");
+    CHECK(SlotOf(region, "com.example.many0", &own) == JCAP_SLOTS && SlotOf(region, "com.example.many1", &own) < JCAP_SLOTS,
+          "only the longest-stopped client gave its slot up");
+    CHECK(CountClients() == JCAP_SLOTS, "still %d clients captured, got %d", JCAP_SLOTS, CountClients());
+    CHECK(StartClient(device, 100) == noErr && SlotOf(region, "com.example.many0", &own) < JCAP_SLOTS &&
+          SlotOf(region, "com.example.many1", &own) == JCAP_SLOTS,
+          "a client that gave its slot up gets one back when it starts again");
+
+    for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) {
+        if (i != 1) StopClient(device, 100 + i);
+        RemoveClient(device, 100 + i, (pid_t)(3000 + i));
+    }
+    StopClient(device, 135);  // started twice
+    StopClient(device, 8);
+    StopClient(device, 9);
+    StopClient(device, 10);
+    StopClient(device, 11);
     RemoveClient(device, 8, 1002);
     RemoveClient(device, 9, 1003);
     RemoveClient(device, 10, 1004);
     RemoveClient(device, 11, 1005);
+    RemoveClient(device, 15, 1009);
     CHECK(CountClients() == 0, "every client gone");
     (*gDriver)->StopIO(gDriver, device, 1);
 }

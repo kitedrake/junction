@@ -6,8 +6,9 @@ import XPC
 // Per-app capture through a virtual device: the driver keeps what each app plays into one of Junction's devices in a
 // ring of its own (JunctionCaptureRing.h), in one shared memory region. Junction Driver Installer (the privileged
 // daemon) takes the region from the driver over its Mach service `com.kitedrake.junction.driverd.capture` and hands it only to
-// Junction and Junction Helper signed by its own team. The canvas offers "<app> through <device>" for apps playing
-// into a virtual device right now (the driver's 'jcli' list); the router reads their rings.
+// Junction and Junction Helper signed by its own team. The driver captures a client once it starts playing (or
+// recording) on a virtual device, until it closes the device. The canvas offers "<app> through <device>" for the apps
+// among those clients (the driver's 'jcli' list, without system services); the router reads their rings.
 
 /// A client of one of Junction's virtual devices that the driver captures: an app's process playing into it.
 public struct DeviceClient: Hashable, Sendable {
