@@ -238,9 +238,9 @@ final class HeadphoneLibraryTests: XCTestCase {
                                                         date: Date(timeIntervalSinceReferenceDate: 800_000_000))
         var graph = Graph()
         let device = Templates.streamWithoutChat(&graph, excluding: [])
-        var output = Node(kind: .defaultOutput, canvas: device.id)
-        output.setCalibration(profile)
-        graph.nodes.append(output)
+        let calibration = Calibration(name: "Headphones", profile: profile)
+        graph.calibrations = [calibration]
+        graph.nodes.append(Node(kind: .calibration(calibration.id), canvas: device.id))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let json = try encoder.encode(graph)
@@ -249,14 +249,14 @@ final class HeadphoneLibraryTests: XCTestCase {
         XCTAssertTrue(text.contains(#""kind":"lowPass""#))
         var decoded = try JSONDecoder().decode(Graph.self, from: json)
         decoded.upgrade()
-        XCTAssertEqual(decoded.node(output.id)?.calibrationEffect?.calibration, profile)
+        XCTAssertEqual(decoded.calibration(calibration.id)?.profile, profile)
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("junction-library-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = Store(folder: folder)
         try store.save(graph)
         let loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.node(output.id)?.calibrationEffect?.calibration?.library, profile.library)
+        XCTAssertEqual(loaded.calibration(calibration.id)?.profile.library, profile.library)
         XCTAssertEqual(loaded, graph)
     }
 
@@ -285,8 +285,9 @@ final class HeadphoneLibraryTests: XCTestCase {
         var loaded = try XCTUnwrap(store.load())
         XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 5
-        XCTAssertEqual(loaded, graph, "nothing else changes")
-        XCTAssertEqual(try encoder.encode(loaded), old)
+        XCTAssertEqual(loaded, graph.convertingCalibrations(), "nothing else changes")
+        XCTAssertEqual(loaded.calibrations.first?.profile, profile)
+        XCTAssertEqual(try encoder.encode(loaded), try encoder.encode(graph.convertingCalibrations()))
 
         XCTAssertFalse(String(decoding: old, as: UTF8.self).contains("adjustment"))
 
@@ -302,11 +303,10 @@ final class HeadphoneLibraryTests: XCTestCase {
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
         XCTAssertEqual(development.scenes[0].nodes.last?.effects[1].calibration?.library, credit)
         XCTAssertEqual(development.scenes[0].nodes.last?.effects[1].calibration?.adjustment, adjustment)
+        let effect = development.nodes[last].effects[1].id
         development.upgrade()
         XCTAssertEqual(development.schema, Graph.currentSchema)
-        XCTAssertEqual(development.node(output.id)?.calibrationEffect?.calibration, profile)
-        XCTAssertTrue(development.scenes[0].nodes.flatMap(\.effects).allSatisfy { $0.calibration?.library == nil })
-        XCTAssertTrue(development.scenes[0].nodes.flatMap(\.effects).allSatisfy { $0.calibration?.adjustment == nil })
-        XCTAssertEqual(development.scenes[0].nodes.last?.effects[1].calibration, profile)
+        XCTAssertEqual(development.calibration(effect)?.profile, profile)
+        XCTAssertEqual(development.calibrations.count, 1, "the scene's copy is the same calibration")
     }
 }

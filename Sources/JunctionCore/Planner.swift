@@ -58,7 +58,8 @@ public struct SinkPlan: Equatable, Sendable, Identifiable {
     /// One per source node, in the order of its first cable: the lanes routes read (from `laneBase` on), each carrying
     /// one input channel, and the effects that process them before the mix.
     public var slots: [EffectSlot] = []
-    /// The sink node's effects, after the mix.
+    /// After the mix: the calibrations it plays through, each on the output channels it plays (`Effect.channels`), then
+    /// the sink node's own effects.
     public var effects: [Effect] = []
 
     /// The first lane: after the aggregate's inputs, the converted devices' and the captures' channels.
@@ -205,6 +206,7 @@ public enum Planner {
                 ? String(uid.dropLast(VirtualDevice.companionSuffix.count)) : uid
         }
         var feeds: [String: Set<String>] = [:]  // loopback device → loopback devices it is routed into
+        var usedFeeds = Set<UUID>()  // cables into calibrations that play somewhere
 
         func reaches(_ start: String, _ target: String) -> Bool {
             var seen: Set<String> = [], stack = [start]
@@ -232,24 +234,49 @@ public enum Planner {
             var converted: [SubDevice] = []
             var captures: [CapturePlan] = []
             enum Origin { case device(String), tap(Int), converted(String), capture(Int) }
-            var pending: [(cable: Cable, origin: Origin, gain: Float)] = []
+            var pending: [(cable: Cable, origin: Origin, gain: Float, feed: UUID?)] = []
 
+            // A calibration node isn't a sink: what goes into it from the device plays here, through it. Each cable out
+            // of it becomes one per device channel going into its channel, at both cables' levels (with the cable out's
+            // ID), and its correction runs after the mix on the output channels it plays.
+            var items: [(cable: Cable, extra: Float, feed: UUID?)] = []
+            var stages: [UUID: [Int]] = [:]
             for cable in cables {
+                guard let from = graph.node(cable.from.node), let calibration = from.calibrationID else {
+                    items.append((cable, 1, nil))
+                    continue
+                }
+                let feeds = graph.cables.filter { $0.to == cable.from }
+                guard graph.calibration(calibration) != nil, cable.to.channel < sinkDevice.outputChannels, !feeds.isEmpty else {
+                    plan.idleCables.insert(cable.id)
+                    continue
+                }
+                for feed in feeds {
+                    items.append((Cable(id: cable.id, from: feed.from, to: cable.to, gainDB: feed.gainDB),
+                                  Gain.linear(cable.gainDB), feed.id))
+                }
+                if !dry {
+                    stages[calibration, default: Array(repeating: -1, count: sinkDevice.outputChannels)][cable.to.channel]
+                        = cable.from.channel
+                }
+            }
+
+            for (cable, extra, feed) in items {
                 guard let source = graph.node(cable.from.node), cable.to.channel < sinkDevice.outputChannels else {
                     plan.idleCables.insert(cable.id)
                     continue
                 }
-                let gain = dry ? Gain.linear(cable.gainDB)
-                    : source.isMuted ? 0 : Gain.linear(source.gainDB) * Gain.linear(cable.gainDB)
+                let gain = extra * (dry ? Gain.linear(cable.gainDB)
+                    : source.isMuted ? 0 : Gain.linear(source.gainDB) * Gain.linear(cable.gainDB))
                 switch source.kind {
                 case .application(let app):
                     guard cable.from.channel < 2 else { plan.idleCables.insert(cable.id); continue }
                     let index = tapIndex(&taps, source, name: app.name, mode: .only([app.bundleID]))
-                    pending.append((cable, .tap(index), gain))
+                    pending.append((cable, .tap(index), gain, feed))
                 case .systemAudio(let excluded):
                     guard cable.from.channel < 2 else { plan.idleCables.insert(cable.id); continue }
                     let index = tapIndex(&taps, source, name: "System Audio", mode: .allExcept(excluded.map(\.bundleID)))
-                    pending.append((cable, .tap(index), gain))
+                    pending.append((cable, .tap(index), gain, feed))
                 case .appThroughDevice(let app, let deviceID):
                     guard let virtual = graph.virtualDevice(deviceID), virtual.isEnabled,
                           let device = inventory.device(virtual.uid), cable.from.channel < info.ports(source).outputs
@@ -284,7 +311,7 @@ public enum Planner {
                             sameClock: device.sharesClock(with: sinkDevice)))
                         index = captures.count - 1
                     }
-                    pending.append((cable, .capture(index), gain))
+                    pending.append((cable, .capture(index), gain, feed))
                 default:
                     guard let uid = info.returnUID(source), let device = inventory.device(uid),
                           cable.from.channel < device.inputChannels
@@ -319,7 +346,7 @@ public enum Planner {
                             plan.conversions[source.id] = ConversionNote(deviceRate: device.sampleRate,
                                                                          otherRate: sinkDevice.sampleRate, isSource: true)
                         }
-                        pending.append((cable, .converted(uid), gain))
+                        pending.append((cable, .converted(uid), gain, feed))
                         continue
                     }
                     if !subDevices.contains(where: { $0.uid == uid }) {
@@ -330,7 +357,7 @@ public enum Planner {
                     if mismatched {
                         plan.note(source.id, "Runs at \(formatSampleRate(device.sampleRate)) while \(info.title(sink)) runs at \(formatSampleRate(sinkDevice.sampleRate)), and sample-rate conversion is off. Set both to the same rate in Audio MIDI Setup, or turn conversion back to Automatic in \(info.title(sink))'s inspector.")
                     }
-                    pending.append((cable, .device(uid), gain))
+                    pending.append((cable, .device(uid), gain, feed))
                 }
             }
 
@@ -363,6 +390,7 @@ public enum Planner {
                 return Route(cable: item.cable.id, source: item.cable.from, input: input, output: item.cable.to.channel, gain: item.gain)
             }
             guard !routes.isEmpty else { return }
+            usedFeeds.formUnion(pending.compactMap(\.feed))
             // A slot per source node: a lane per channel its cables use. The virtual device's own effects run in its
             // own sink, after the mix, so as a source into outputs it has none here.
             var slots: [EffectSlot] = []
@@ -390,13 +418,24 @@ public enum Planner {
                 masterGain: sink.isMuted ? 0 : Gain.linear(sink.gainDB), bufferFrames: sink.bufferFrames,
                 inputChannels: inputChannels,
                 outputChannels: subDevices.reduce(0) { $0 + $1.outputChannels }, converted: converted,
-                captures: captures, slots: slots, effects: dry ? [] : sink.effects))
+                captures: captures, slots: slots,
+                effects: dry ? [] : graph.calibrations.compactMap { calibration in
+                    stages[calibration.id].map { map in
+                        var effect = calibration.effect
+                        effect.channels = map
+                        return effect
+                    }
+                } + sink.effects))
         }
 
-        for sink in graph.nodes {
+        for sink in graph.nodes where !sink.isCalibration {
             let cables = graph.cables.filter { $0.to.node == sink.id }
             guard !cables.isEmpty else { continue }
             planSink(sink, cables)
+        }
+        // A cable into a calibration plays only where the calibration plays.
+        for cable in graph.cables where graph.node(cable.to.node)?.isCalibration == true && !usedFeeds.contains(cable.id) {
+            plan.idleCables.insert(cable.id)
         }
         // Monitors last, so the device's own sinks come first in the loop guard; a monitor never plays into one of
         // Junction's devices (`Rules.monitorProblem`), so it can't close a loop either.
@@ -436,6 +475,8 @@ public enum Planner {
             if !inventory.driver.isInstalled { return "The Junction driver isn't installed, so \(device.name) doesn't exist yet." }
             if inventory.device(device.uid) == nil { return "\(device.name) isn't available yet." }
             return "\(app.name) isn't playing into \(device.name) right now."
+        case .calibration(let id):
+            return graph.calibration(id) == nil ? "This calibration was deleted." : ""
         }
     }
 
@@ -455,6 +496,13 @@ public enum Rules {
         case feedback
         /// A monitor would play into one of Junction's own devices.
         case monitorFeedback
+        /// A calibration connected anywhere but from the virtual device into it, or out of it to an output.
+        case calibrationPlacement
+        /// An output channel that plays a calibration would get another cable, or one with cables would get a
+        /// calibration.
+        case calibratedChannel
+        /// A calibration with fewer channels than the output channels it would play.
+        case calibrationTooNarrow
 
         public var message: String {
             switch self {
@@ -463,6 +511,11 @@ public enum Rules {
             case .bypassesDevice: "Connect sources into the virtual device, and the virtual device out to outputs."
             case .feedback: "That would feed a virtual device's audio back into itself."
             case .monitorFeedback: "A monitor can't play into one of Junction's own devices. Pick headphones or speakers."
+            case .calibrationPlacement:
+                "A calibration goes between the virtual device and outputs: connect the virtual device into it, and it out to outputs."
+            case .calibratedChannel:
+                "An output channel that plays through a calibration takes no other cable. Remove the cable already into it first."
+            case .calibrationTooNarrow: "This calibration has fewer channels than the outputs it would play. Give it more in its inspector."
             }
         }
     }
@@ -475,11 +528,19 @@ public enum Rules {
               from.channel < info.ports(source).outputs, to.channel < info.ports(target).inputs
         else { return .noSuchPort }
         if graph.cables.contains(where: { $0.from == from && $0.to == to }) { return .alreadyConnected }
-        // Each virtual device has its own canvas, and every cable runs into its device or out of it.
+        // Each virtual device has its own canvas, and every cable runs into its device or out of it, or through a
+        // calibration between the device and an output.
         guard let canvas = source.canvas, target.canvas == canvas else { return .bypassesDevice }
         let fromDevice = source.kind == .virtualDevice(canvas), toDevice = target.kind == .virtualDevice(canvas)
+        if target.isCalibration { return fromDevice ? nil : .calibrationPlacement }
+        if source.isCalibration, toDevice { return .calibrationPlacement }
         if fromDevice && toDevice { return .feedback }
-        if !fromDevice && !toDevice { return .bypassesDevice }
+        if !fromDevice && !toDevice && !source.isCalibration { return .bypassesDevice }
+        // An output channel that plays through a calibration plays only that.
+        let into = graph.cables.filter { $0.to == to }
+        if source.isCalibration ? !into.isEmpty : into.contains(where: { graph.node($0.from.node)?.isCalibration == true }) {
+            return .calibratedChannel
+        }
         // Audio only passes through loopback nodes: Junction's virtual devices, a hardware node standing for one, or
         // Default Output/Input while Sound settings point at one. A path back to the source through them would ring
         // forever. (Sound settings can change later; the planner checks again with the devices of the moment.)
@@ -495,12 +556,13 @@ public enum Rules {
             case .defaultInput: loopback(uid: inventory.defaultInputUID)
             case .appThroughDevice(_, let device): "vd:\(device)"  // the device's own audio, one app of it
             case .application, .systemAudio: nil
+            case .calibration: node.canvas.map { "vd:\($0)" }  // plays its canvas's device's audio
             }
         }
         guard let start = loopback(source), let end = loopback(target) else { return nil }
         if start == end { return .feedback }
         var edges: [String: Set<String>] = [:]
-        for cable in graph.cables {
+        for cable in graph.cables where graph.node(cable.to.node)?.isCalibration != true {
             guard let a = graph.node(cable.from.node).flatMap(loopback), let b = graph.node(cable.to.node).flatMap(loopback) else { continue }
             edges[a, default: []].insert(b)
         }

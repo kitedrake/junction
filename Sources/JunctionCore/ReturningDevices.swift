@@ -49,6 +49,10 @@ extension Graph {
             guard case .device(let ref) = monitors[index].output, let device = returned[ref.uid] else { continue }
             monitors[index].output = .device(device.ref)
         }
+        for index in calibrations.indices {
+            guard let uid = calibrations[index].effect.calibration?.deviceUID, let device = returned[uid] else { continue }
+            calibrations[index].effect.calibration?.deviceUID = device.uid
+        }
     }
 
     /// Every hardware device the setup names: on the canvases, in scenes, and as monitor outputs.

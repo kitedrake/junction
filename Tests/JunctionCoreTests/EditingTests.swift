@@ -249,13 +249,14 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(CanvasMetrics.height(mic, micPorts),
                        CanvasMetrics.header + CanvasMetrics.topPadding + Double(CanvasMetrics.rows(micPorts)) * CanvasMetrics.row
                            + CanvasMetrics.bottomPadding, "a node without effects has no label row")
-        // Calibration has a line of its own; the label row is for the other effects.
-        var calibrated = withEffects
-        calibrated.effects = [Effect(.calibration)]
-        XCTAssertEqual(CanvasMetrics.height(calibrated, info.ports(calibrated)), plain + CanvasMetrics.calibrationRow)
-        calibrated.effects.append(Effect(.limiter))
-        XCTAssertEqual(CanvasMetrics.height(calibrated, info.ports(calibrated)),
-                       plain + CanvasMetrics.calibrationRow + CanvasMetrics.effectsRow)
+        // A calibration node has a line of its own for what it plays.
+        graph.calibrations = [Calibration(name: "Speakers")]
+        let calibrated = Node(kind: .calibration(graph.calibrations[0].id), canvas: canvas)
+        let calibrationPorts = NodeInfo(graph: graph, inventory: Demo.inventory).ports(calibrated)
+        XCTAssertEqual(calibrationPorts, PortCounts(inputs: 2, outputs: 2))
+        let bare = CanvasMetrics.header + CanvasMetrics.topPadding + 2 * CanvasMetrics.row + CanvasMetrics.bottomPadding
+        XCTAssertEqual(CanvasMetrics.height(calibrated, calibrationPorts), bare + CanvasMetrics.calibrationRow)
+        graph.calibrations = []
 
         Editing.tidyUp(&graph, canvas: canvas, inventory: Demo.inventory)
         let tidied = try XCTUnwrap(graph.nodes.first { $0.id == system.id })

@@ -349,19 +349,22 @@ final class CalibrationEffectTests: XCTestCase {
         var graph = Graph()
         let device = Templates.streamWithoutChat(&graph, excluding: [])
         let profile = speakers()
-        let output = Node(kind: .defaultOutput, canvas: device.id,
-                          effects: [calibration(profile, amount: 80), calibration(nil), Effect(.gain)])
-        graph.nodes.append(output)
+        var calibration = Calibration(name: "Desk", channels: 2, profile: profile)
+        calibration.effect.set(EffectKind.calibration.parameters[0], 80)
+        graph.calibrations = [calibration, Calibration(name: "Spare", channels: 1)]
+        let node = Node(kind: .calibration(calibration.id), canvas: device.id)
+        graph.nodes.append(node)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("junction-calibration-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = Store(folder: folder)
         try store.save(graph)
         let text = try String(contentsOf: store.graphURL, encoding: .utf8)
         XCTAssertTrue(text.contains("\"schema\" : \(Graph.currentSchema)"))
-        XCTAssertTrue(text.contains("\"calibration\""))
+        XCTAssertTrue(text.contains("\"calibrations\""))
         let loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.node(output.id)?.effects, output.effects)
-        XCTAssertEqual(loaded.node(output.id)?.effects.first?.calibration, profile)
+        XCTAssertEqual(loaded.calibration(calibration.id)?.profile, profile)
+        XCTAssertEqual(loaded.calibration(calibration.id)?.amount, 80)
+        XCTAssertEqual(loaded.calibrations[1].profile.kind, .manual)
         XCTAssertEqual(loaded, graph)
     }
 
@@ -387,16 +390,18 @@ final class CalibrationEffectTests: XCTestCase {
         XCTAssertEqual(loaded, graph, "nothing else changes")
         XCTAssertEqual(try encoder.encode(loaded), old)
 
-        // A schema 4 file from a development build that had profiles keeps the effect, without its profile.
+        // A schema 4 file from a development build that had profiles keeps the effect (now a calibration), without
+        // its profile.
         var development = graph
-        development.nodes[development.nodes.count - 1].effects.append(calibration(headphones(), amount: 40))
+        let effect = calibration(headphones(), amount: 40)
+        development.nodes[development.nodes.count - 1].effects.append(effect)
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
         development.upgrade()
-        let effect = try XCTUnwrap(development.node(output.id)?.effects.last)
-        XCTAssertEqual(effect.kind, .calibration)
-        XCTAssertNil(effect.calibration)
-        XCTAssertEqual(effect.value(EffectKind.calibration.parameters[0]), 40)
-        XCTAssertTrue(development.scenes[0].nodes.flatMap(\.effects).allSatisfy { $0.calibration == nil })
+        let kept = try XCTUnwrap(development.calibration(effect.id))
+        XCTAssertEqual(kept.profile.kind, .manual, "no correction")
+        XCTAssertEqual(kept.amount, 40)
+        XCTAssertEqual(development.node(output.id)?.effects.map(\.kind), [.limiter, .gain])
+        XCTAssertEqual(development.placements(of: effect.id).count, 1)
         XCTAssertEqual(development.schema, Graph.currentSchema)
     }
 

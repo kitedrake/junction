@@ -175,6 +175,9 @@ public struct NodeInfo {
             return PortCounts(inputs: 0, outputs: 2)
         case .appThroughDevice(_, let id):
             return PortCounts(inputs: 0, outputs: min(graph.virtualDevice(id)?.channels ?? 2, CaptureRegion.maxChannels))
+        case .calibration(let id):
+            let channels = graph.calibration(id)?.channels ?? 0
+            return PortCounts(inputs: channels, outputs: channels)
         }
     }
 
@@ -194,6 +197,7 @@ public struct NodeInfo {
         case .application(let app): app.name
         case .systemAudio: "System Audio"
         case .appThroughDevice(let app, let id): "\(app.name) through \(graph.virtualDevice(id)?.name ?? "Deleted Device")"
+        case .calibration(let id): graph.calibration(id)?.name ?? "Deleted Calibration"
         }
     }
 
@@ -248,6 +252,9 @@ public struct NodeInfo {
             guard let device = graph.virtualDevice(id) else { return "App audio" }
             return inventory.clients(of: app.bundleID, through: device).isEmpty ? "Not playing into \(device.name)"
                                                                               : "App audio · playing into \(device.name)"
+        case .calibration(let id):
+            guard let calibration = graph.calibration(id) else { return "Deleted" }
+            return calibration.isOn ? "Calibration" : "Calibration · off"
         }
     }
 
@@ -298,7 +305,7 @@ public struct NodeInfo {
         case .device(let ref): return inventory.device(ref.uid) != nil ? ref.uid : nil
         case .defaultOutput: return inventory.device(inventory.defaultOutputUID) != nil ? inventory.defaultOutputUID : nil
         case .defaultInput: return inventory.device(inventory.defaultInputUID) != nil ? inventory.defaultInputUID : nil
-        case .application, .systemAudio, .appThroughDevice: return nil
+        case .application, .systemAudio, .appThroughDevice, .calibration: return nil
         }
     }
 }

@@ -96,10 +96,16 @@ final class DeviceSidesTests: XCTestCase {
         // The cables out of the node stay on its inputs; the ones into it go to its outputs, with their levels.
         XCTAssertEqual(graph.cables.filter { $0.from.node == inputs.id }.map(\.to.node), [mix.id, mix.id])
         XCTAssertFalse(graph.cables.contains { $0.to.node == inputs.id })
+        // Its Calibration is a calibration node between the mix and them now (schema 11), with the cables' levels.
+        let calibration = try XCTUnwrap(graph.nodes.first { $0.calibrationID == interface.effects[1].id })
         let into = graph.cables.filter { $0.to.node == outputs.id }
-        XCTAssertEqual(into.map(\.from.node), [mix.id, mix.id])
-        XCTAssertEqual(into.map(\.gainDB), [-1.5, -1.5])
-        XCTAssertEqual(Set(graph.cables.map(\.id)), Set(old.cables.map(\.id)), "no cable is lost or added")
+        XCTAssertEqual(into.map(\.from.node), [calibration.id, calibration.id])
+        XCTAssertEqual(into.map(\.gainDB), [0, 0])
+        let feeds = graph.cables.filter { $0.to.node == calibration.id }
+        XCTAssertEqual(feeds.map(\.from.node), [mix.id, mix.id])
+        XCTAssertEqual(feeds.map(\.gainDB), [-1.5, -1.5])
+        XCTAssertTrue(Set(old.cables.map(\.id)).isSubset(of: Set(graph.cables.map(\.id))), "no cable is lost")
+        XCTAssertEqual(graph.cables.count, old.cables.count + 2)
 
         // Level, mute and settings worked on both sides: both keep them. Calibration goes to the outputs only; the
         // limiter worked on both sides, so the outputs get a copy of it.
@@ -110,14 +116,18 @@ final class DeviceSidesTests: XCTestCase {
             XCTAssertEqual(half.canvas, device.id)
         }
         XCTAssertEqual(inputs.effects, [interface.effects[0]])
-        XCTAssertEqual(outputs.effects.map(\.kind), [.limiter, .calibration])
+        XCTAssertEqual(outputs.effects.map(\.kind), [.limiter])
         XCTAssertEqual(outputs.effects[0].id, Graph.splitID(interface.effects[0].id))
-        XCTAssertEqual(outputs.effects[1], interface.effects[1], "Calibration moves as it is")
+        XCTAssertEqual(graph.calibration(interface.effects[1].id)?.effect.bypass, interface.effects[1].bypass,
+                       "Calibration moves as it is")
 
-        // The inputs stay on the left; the outputs go to the right, below the headphones.
+        // The inputs stay on the left; the outputs go to the right, below the headphones, with their calibration
+        // before them.
         XCTAssertEqual(inputs.x, interface.x)
         XCTAssertEqual(inputs.y, interface.y)
-        XCTAssertEqual(outputs.x, CanvasColumn.outputs)
+        XCTAssertEqual(calibration.x, CanvasColumn.outputs)
+        XCTAssertEqual(outputs.x, CanvasColumn.outputsAfterCalibrations)
+        XCTAssertEqual(outputs.y, calibration.y)
         assertNothingOverlaps(graph, on: device.id)
 
         // One-sided nodes just get their side.
@@ -151,7 +161,11 @@ final class DeviceSidesTests: XCTestCase {
         graph.upgrade()
         let inputs = try XCTUnwrap(graph.node(interface.id))
         let outputs = try XCTUnwrap(graph.node(Graph.splitID(interface.id)))
-        XCTAssertEqual(outputs.x, interface.x)
+        // The interface's Calibration became a node in the outputs' spot, and the outputs moved one column right.
+        let calibration = try XCTUnwrap(graph.nodes.first { $0.isCalibration })
+        XCTAssertEqual(calibration.x, interface.x)
+        XCTAssertEqual(calibration.y, interface.y)
+        XCTAssertEqual(outputs.x, interface.x + 290)
         XCTAssertEqual(outputs.y, interface.y)
         XCTAssertEqual(inputs.x, CanvasColumn.sources)
         assertNothingOverlaps(graph, on: device.id)
@@ -169,9 +183,11 @@ final class DeviceSidesTests: XCTestCase {
         let before = Planner.plan(graph, inventory: inventory)
         graph.upgrade()
         let after = Planner.plan(graph, inventory: inventory)
-        func routed(_ plan: RoutingPlan) -> Set<UUID> { Set(plan.sinks.flatMap(\.routes).map(\.cable)) }
+        func routed(_ plan: RoutingPlan) -> Set<String> {
+            Set(plan.sinks.flatMap { sink in sink.routes.map { "\(sink.sinkUID):\($0.input)>\($0.output)@\($0.gain)" } })
+        }
         XCTAssertEqual(routed(after), routed(before))
-        XCTAssertEqual(routed(after), Set(graph.cables.map(\.id)), "every cable carries audio")
+        XCTAssertTrue(after.idleCables.isEmpty, "every cable carries audio")
 
         // Into the mix, the interface's inputs: before, its Calibration ran on them too.
         func slotEffects(_ plan: RoutingPlan) -> [EffectKind?] {
@@ -179,10 +195,12 @@ final class DeviceSidesTests: XCTestCase {
         }
         XCTAssertEqual(slotEffects(before), [.limiter, .calibration])
         XCTAssertEqual(slotEffects(after), [.limiter])
-        // Out of the mix, the interface's outputs: the same chain as before, now on its own node.
+        // Out of the mix, the interface's outputs: the same effects as before, on its own node, the calibration
+        // (now a node before it) first, on the channels it plays.
         let outputs = try XCTUnwrap(after.sinks.first { $0.sinkUID == "card" })
         XCTAssertEqual(outputs.sinkNode, Graph.splitID(interface.id))
-        XCTAssertEqual(outputs.effects.map(\.kind), before.sinks.first { $0.sinkUID == "card" }?.effects.map(\.kind))
+        XCTAssertEqual(outputs.effects.map(\.kind), [.calibration, .limiter])
+        XCTAssertEqual(outputs.effects.first?.channels, [0, 1, -1, -1])
         XCTAssertEqual(outputs.masterGain, before.sinks.first { $0.sinkUID == "card" }?.masterGain)
     }
 

@@ -168,6 +168,9 @@ public enum NodeKind: Codable, Hashable, Sendable {
     /// device's first channels, at most `CaptureRegion.maxChannels`. Audio passes through that device, so the
     /// feedback rules treat it as the device's own audio.
     case appThroughDevice(AppRef, device: UUID)
+    /// One of the graph's calibrations (`Graph.calibrations`), placed between the virtual device and an output: the
+    /// device's channels go in, and it plays them corrected into the output (see Calibrations.swift).
+    case calibration(UUID)
 
     /// Process taps: their source is app audio rather than a device.
     public var isTap: Bool {
@@ -276,11 +279,14 @@ public enum RateConversion: String, Codable, CaseIterable, Sendable {
     case off
 }
 
-/// Where nodes go on a canvas: sources, the virtual device, outputs.
+/// Where nodes go on a canvas: sources, the virtual device, outputs. On a canvas with calibrations they go where the
+/// outputs would, and the outputs one column further right.
 public enum CanvasColumn {
     public static let sources = 40.0
     public static let device = 330.0
     public static let outputs = 620.0
+    public static let calibrations = outputs
+    public static let outputsAfterCalibrations = 910.0
 }
 
 /// One channel of one node.
@@ -333,8 +339,11 @@ public struct Graph: Codable, Equatable, Sendable {
     /// filters, custom ones included, can be high-passes ("low cuts"); schema 8 files load unchanged. 10: the graph
     /// keeps the scene last switched to, saved or updated (`activeScene`; absent when there is none), so a setup changed
     /// since can show as that scene changed, and a plugin that doesn't take all of its channels keeps the ones chosen
-    /// for it (`Effect.channels`; absent: chosen automatically); schema 9 files load unchanged.
-    public static let currentSchema = 10
+    /// for it (`Effect.channels`; absent: chosen automatically); schema 9 files load unchanged. 11: Calibration is a
+    /// node between the virtual device and an output (`NodeKind.calibration`) standing for one of the graph's
+    /// calibrations (`calibrations`: each one's correction, On, Amount, name and channels; absent in older files, which
+    /// means none), no longer an effect; `upgrade` turns older files' Calibration effects into calibrations and nodes.
+    public static let currentSchema = 11
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -350,9 +359,12 @@ public struct Graph: Codable, Equatable, Sendable {
     public var midi: [MIDIMapping] = []
     /// Headphone monitors, at most one per virtual device (see Mixer.swift).
     public var monitors: [MonitorMix] = []
+    /// Speaker and headphone corrections, each placed as nodes on any canvas (see Calibrations.swift).
+    public var calibrations: [Calibration] = []
 
     public init(virtualDevices: [VirtualDevice] = [], nodes: [Node] = [], cables: [Cable] = [], isRoutingOn: Bool = true,
-                scenes: [RoutingScene] = [], midi: [MIDIMapping] = [], monitors: [MonitorMix] = []) {
+                scenes: [RoutingScene] = [], midi: [MIDIMapping] = [], monitors: [MonitorMix] = [],
+                calibrations: [Calibration] = []) {
         self.virtualDevices = virtualDevices
         self.nodes = nodes
         self.cables = cables
@@ -360,10 +372,12 @@ public struct Graph: Codable, Equatable, Sendable {
         self.scenes = scenes
         self.midi = midi
         self.monitors = monitors
+        self.calibrations = calibrations
     }
 
     /// Files from before scenes have no `scenes`, files from before MIDI control no `midi`, files from before
-    /// monitors no `monitors`, and files from before schema 10 no `activeScene`: they load with none (see `upgrade`).
+    /// monitors no `monitors`, files from before schema 10 no `activeScene`, and files from before schema 11 no
+    /// `calibrations`: they load with none (see `upgrade`).
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         schema = try values.decode(Int.self, forKey: .schema)
@@ -375,6 +389,27 @@ public struct Graph: Codable, Equatable, Sendable {
         activeScene = try values.decodeIfPresent(UUID.self, forKey: .activeScene)
         midi = try values.decodeIfPresent([MIDIMapping].self, forKey: .midi) ?? []
         monitors = try values.decodeIfPresent([MonitorMix].self, forKey: .monitors) ?? []
+        calibrations = try values.decodeIfPresent([Calibration].self, forKey: .calibrations) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schema, virtualDevices, nodes, cables, isRoutingOn, scenes, activeScene, midi, monitors, calibrations
+    }
+
+    /// As decoded; `activeScene` is left out when there is none and `calibrations` when there are none, so a setup
+    /// that doesn't use them saves as it did before they existed.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(schema, forKey: .schema)
+        try values.encode(virtualDevices, forKey: .virtualDevices)
+        try values.encode(nodes, forKey: .nodes)
+        try values.encode(cables, forKey: .cables)
+        try values.encode(isRoutingOn, forKey: .isRoutingOn)
+        try values.encode(scenes, forKey: .scenes)
+        try values.encodeIfPresent(activeScene, forKey: .activeScene)
+        try values.encode(midi, forKey: .midi)
+        try values.encode(monitors, forKey: .monitors)
+        if !calibrations.isEmpty { try values.encode(calibrations, forKey: .calibrations) }
     }
 
     public func node(_ id: UUID) -> Node? { nodes.first { $0.id == id } }
@@ -392,8 +427,10 @@ public struct Graph: Codable, Equatable, Sendable {
         return cables.filter { ids.contains($0.from.node) && ids.contains($0.to.node) }
     }
 
-    /// Removes a node, its cables, and the MIDI mappings of both (unless a scene still holds them).
+    /// Removes a node, its cables, and the MIDI mappings of both (unless a scene still holds them). A calibration node's
+    /// device channels go straight to the outputs it played (see `bridging`).
     public mutating func removeNode(_ id: UUID) {
+        if node(id)?.isCalibration == true { cables = Self.bridging([id], cables) }
         nodes.removeAll { $0.id == id }
         cables.removeAll { $0.from.node == id || $0.to.node == id }
         pruneMIDI()
@@ -424,6 +461,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// ranged preset is put back as it came, over the whole range. Schema 8 splits hardware devices' nodes into their
     /// two sides (see `splitDevices`). Schema 9 adds node names and high-passes, which a schema 8 file can't have: any
     /// there (from a development build) are dropped. Schema 10 adds the active scene; it goes if its scene is gone.
+    /// Schema 11 makes Calibration effects calibrations and nodes (see `convertCalibrationNodes`).
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -439,7 +477,9 @@ public struct Graph: Codable, Equatable, Sendable {
         if schema < 7 { convertCustomFilters() }
         if schema < 8 { splitDevices() }
         if schema < 9 { convertNamesAndCuts() }
+        if schema < 11 { convertCalibrationNodes() }
         schema = Graph.currentSchema
+        tidyCalibrations()
         tidyCanvases()
         let devices = Set(virtualDevices.map(\.id))
         for index in scenes.indices { scenes[index].keepOnly(devices) }
@@ -664,12 +704,16 @@ public struct Graph: Codable, Equatable, Sendable {
     }
 
     /// Keeps the canvases consistent: every virtual device has exactly one device node on its own canvas; nodes on no
-    /// canvas (or a deleted one) go, and so do cables that don't run into or out of their canvas's device.
+    /// canvas (or a deleted one) go, and so do calibration nodes of a deleted calibration, and cables that don't run
+    /// into or out of their canvas's device, except from the device into a calibration and from a calibration out to
+    /// an output. An output channel that plays a calibration keeps only that cable.
     public mutating func tidyCanvases() {
         let devices = Set(virtualDevices.map(\.id))
+        let calibrationIDs = Set(calibrations.map(\.id))
         var hasDeviceNode = Set<UUID>()
         nodes.removeAll { node in
             guard let canvas = node.canvas, devices.contains(canvas) else { return true }
+            if let calibration = node.calibrationID { return !calibrationIDs.contains(calibration) }
             guard case .virtualDevice(let id) = node.kind else { return false }
             return id != canvas || !hasDeviceNode.insert(id).inserted
         }
@@ -680,7 +724,17 @@ public struct Graph: Codable, Equatable, Sendable {
         cables.removeAll { cable in
             guard let a = byID[cable.from.node], let b = byID[cable.to.node], let canvas = a.canvas, b.canvas == canvas
             else { return true }
-            return (a.kind == .virtualDevice(canvas)) == (b.kind == .virtualDevice(canvas))
+            let fromDevice = a.kind == .virtualDevice(canvas), toDevice = b.kind == .virtualDevice(canvas)
+            if b.isCalibration { return !fromDevice }
+            if a.isCalibration { return toDevice }
+            return fromDevice == toDevice
+        }
+        var calibrated = Set<PortRef>(), dropped = Set<UUID>()
+        for cable in cables where byID[cable.from.node]?.isCalibration == true {
+            if !calibrated.insert(cable.to).inserted { dropped.insert(cable.id) }
+        }
+        cables.removeAll { cable in
+            dropped.contains(cable.id) || (calibrated.contains(cable.to) && byID[cable.from.node]?.isCalibration != true)
         }
     }
 

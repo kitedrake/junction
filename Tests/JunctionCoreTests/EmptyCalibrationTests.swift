@@ -117,3 +117,15 @@ final class EmptyCalibrationTests: XCTestCase {
         XCTAssertEqual(decoded, profile)
     }
 }
+
+extension Graph {
+    /// What schema 11 makes of an older graph's Calibration effects, and nothing else (see `convertCalibrationNodes`):
+    /// what an older file loads as, apart from the conversions for older schemas.
+    func convertingCalibrations() -> Graph {
+        var graph = self
+        graph.convertCalibrationNodes()
+        graph.tidyCalibrations()
+        graph.tidyCanvases()
+        return graph
+    }
+}

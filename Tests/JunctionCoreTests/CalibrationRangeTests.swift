@@ -129,8 +129,9 @@ final class CalibrationRangeTests: XCTestCase {
         var loaded = try XCTUnwrap(store.load())
         XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 6
-        XCTAssertEqual(loaded, graph, "nothing else changes")
-        XCTAssertEqual(try encoder.encode(loaded), old)
+        XCTAssertEqual(loaded, graph.convertingCalibrations(), "nothing else changes")
+        XCTAssertEqual(loaded.calibrations.first?.profile, output.calibrationEffect?.calibration)
+        XCTAssertEqual(try encoder.encode(loaded), try encoder.encode(graph.convertingCalibrations()))
 
         // A schema 6 file from a development build with a ranged preset and custom filters gets the preset back as
         // it came, without them, in the scenes too.
@@ -142,10 +143,11 @@ final class CalibrationRangeTests: XCTestCase {
             .withCustomFilters([.custom(.peaking, frequency: 1_000)])
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
         XCTAssertNotNil(development.scenes[0].nodes.last?.effects[calibration].calibration?.fullRange)
+        let effect = development.nodes[index].effects[calibration].id
         development.upgrade()
         XCTAssertEqual(development.schema, Graph.currentSchema)
-        XCTAssertEqual(development.nodes[index].effects[calibration].calibration, original)
-        XCTAssertEqual(development.scenes[0].nodes.last?.effects[calibration].calibration, original)
+        XCTAssertEqual(development.calibration(effect)?.profile, original)
+        XCTAssertEqual(development.calibrations.count, 1, "the scene's copy is the same calibration")
     }
 
     func testTheOfferedRangesAreInOrder() {

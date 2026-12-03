@@ -121,26 +121,40 @@ final class SceneTests: XCTestCase {
 
     // MARK: What a scene leaves as it is
 
-    func testPlacesNamesAndCalibrationDontCountAndStayWhenSwitching() throws {
+    /// Headphones on Chat's canvas, wired from the virtual device through a "Cans" calibration.
+    private func calibrated(_ graph: inout Graph, _ inventory: Inventory, chatNode: Node,
+                            profile: CalibrationProfile = .empty()) throws -> (phones: Node, calibration: UUID, node: Node) {
+        let phones = Node(kind: .defaultOutput, x: CanvasColumn.outputs, y: 60, canvas: Demo.chat.id)
+        graph.nodes.append(phones)
+        for channel in 0..<2 {
+            graph.cables.append(Cable(from: PortRef(node: chatNode.id, channel: channel), to: PortRef(node: phones.id, channel: channel)))
+        }
+        let cans = graph.addCalibration(named: "Cans", profile: profile)
+        let node = Node(kind: .calibration(cans), canvas: Demo.chat.id)
+        graph.nodes.append(node)
+        XCTAssertNil(Editing.spliceCalibration(node.id, into: phones.id, channels: [0, 1], graph: &graph, inventory: inventory))
+        return (phones, cans, try XCTUnwrap(graph.node(node.id)))
+    }
+
+    func testPlacesNamesAndCalibrationsDontCountAndStayWhenSwitching() throws {
         var (graph, inventory, chatNode, mic) = setup()
         let preset = ParametricPreset(preamp: -3, filters: [CalibrationFilter(.peaking, frequency: 3_000, gain: -3, q: 2)])
-        let saved = CalibrationProfile(name: "Old Cans", preset: preset)
-        var phones = Node(kind: .defaultOutput, x: CanvasColumn.outputs, y: 60, canvas: Demo.chat.id)
-        phones.setCalibration(saved)
-        graph.nodes.append(phones)
-        graph.cables.append(Cable(from: PortRef(node: chatNode.id, channel: 0), to: PortRef(node: phones.id, channel: 0)))
+        let (phones, cans, cansNode) = try calibrated(&graph, inventory, chatNode: chatNode,
+                                                       profile: CalibrationProfile(name: "Old Cans", preset: preset))
         let talk = RoutingScene(name: "Talk", capturing: graph)
         graph.scenes = [talk]
         graph.activeScene = talk.id
 
-        // Moving a node, naming it and changing or switching off Calibration leave the setup in its scene.
+        // Moving a node, naming it, and changing, switching off or renaming a calibration leave the setup in its scene.
         let micIndex = try XCTUnwrap(graph.nodes.firstIndex { $0.id == mic.id })
         graph.nodes[micIndex].x += 140
         graph.nodes[micIndex].name = "Desk Mic"
-        let phonesIndex = try XCTUnwrap(graph.nodes.firstIndex { $0.id == phones.id })
-        graph.nodes[phonesIndex].setCalibration(CalibrationProfile(name: "New Cans", preset: preset))
-        graph.nodes[phonesIndex].effects[0].bypass = true
-        let now = try XCTUnwrap(graph.nodes[phonesIndex].calibrationEffect)
+        graph.updateCalibration(cans) {
+            $0.profile = CalibrationProfile(name: "New Cans", preset: preset)
+            $0.isOn = false
+            $0.name = "Studio Cans"
+        }
+        let now = try XCTUnwrap(graph.calibration(cans))
         XCTAssertTrue(Scenes.isCurrent(talk, in: graph))
         XCTAssertEqual(Scenes.current(in: graph), talk.id)
         XCTAssertNil(Scenes.changed(in: graph))
@@ -150,31 +164,75 @@ final class SceneTests: XCTestCase {
         XCTAssertNil(Scenes.current(in: graph))
         XCTAssertEqual(Scenes.changed(in: graph), talk.id)
 
-        // Going back to it brings the level back; the place, the name and Calibration stay as they are now.
+        // Going back to it brings the level back; the place, the name and the calibration stay as they are now.
         var back = graph
         Scenes.apply(talk, to: &back, inventory: inventory)
         let backMic = try XCTUnwrap(back.node(mic.id))
         XCTAssertEqual(backMic.gainDB, 0)
         XCTAssertEqual(backMic.x, graph.nodes[micIndex].x)
         XCTAssertEqual(backMic.name, "Desk Mic")
-        XCTAssertEqual(back.node(phones.id)?.calibrationEffect, now)
+        XCTAssertEqual(back.calibration(cans), now)
         XCTAssertEqual(Scenes.current(in: back), talk.id)
         XCTAssertNil(Scenes.changed(in: back))
 
-        // The headphones put back as a new node without Calibration: the scene's headphones stay without it.
-        var replaced = graph
-        replaced.removeNode(phones.id)
-        let plain = Node(kind: .defaultOutput, x: CanvasColumn.outputs, y: 200, canvas: Demo.chat.id)
-        replaced.nodes.append(plain)
-        Scenes.apply(talk, to: &replaced, inventory: inventory)
-        XCTAssertNil(replaced.node(phones.id)?.calibrationEffect)
-        XCTAssertEqual(replaced.node(phones.id)?.y, 60, "a node that isn't there now takes the scene's place")
+        // Where a calibration is wired counts: taking its node away wires the device straight to the headphones (the
+        // setup leaves the scene), and going back puts the node back, playing the calibration as it is now.
+        var unwired = back
+        unwired.removeNode(cansNode.id)
+        XCTAssertEqual(Set(unwired.cables.filter { $0.to.node == phones.id }.map(\.from.node)), [chatNode.id])
+        XCTAssertNil(Scenes.current(in: unwired))
+        Scenes.apply(talk, to: &unwired, inventory: inventory)
+        XCTAssertEqual(unwired.calibrationNodes(feeding: phones.id).map(\.node.id), [cansNode.id])
+        XCTAssertEqual(unwired.calibration(cans), now)
+        XCTAssertEqual(Scenes.current(in: unwired), talk.id)
 
-        // Headphones the scene brings back, with none there now, have the Calibration they had.
-        var removed = graph
-        removed.removeNode(phones.id)
-        Scenes.apply(talk, to: &removed, inventory: inventory)
-        XCTAssertEqual(removed.node(phones.id)?.calibrationEffect?.calibration, saved)
+        // A calibration deleted since leaves the scenes too: switching doesn't bring it back, and the headphones play
+        // straight from the device.
+        var deleted = back
+        deleted.removeCalibration(cans)
+        XCTAssertFalse(deleted.scenes[0].nodes.contains { $0.isCalibration })
+        XCTAssertEqual(Scenes.current(in: deleted), talk.id, "the scene was bridged the same way")
+        Scenes.apply(deleted.scenes[0], to: &deleted, inventory: inventory)
+        XCTAssertNil(deleted.calibration(cans))
+        XCTAssertFalse(deleted.nodes.contains { $0.isCalibration })
+        XCTAssertEqual(Set(deleted.cables.filter { $0.to.node == phones.id }.map(\.from.node)), [chatNode.id])
+    }
+
+    func testSwitchingBetweenSpeakersAndHeadphonesKeepsBothEQs() throws {
+        var (graph, inventory, chatNode, _) = setup()
+        let (output, headphones, headphonesNode) = try calibrated(&graph, inventory, chatNode: chatNode)
+        let headphonesScene = RoutingScene(name: "Headphones", capturing: graph)
+        // The same output through a "Speakers" calibration instead.
+        graph.removeNode(headphonesNode.id)
+        let speakers = graph.addCalibration(named: "Speakers")
+        let speakersNode = Node(kind: .calibration(speakers), canvas: Demo.chat.id)
+        graph.nodes.append(speakersNode)
+        XCTAssertNil(Editing.spliceCalibration(speakersNode.id, into: output.id, channels: [0, 1], graph: &graph, inventory: inventory))
+        let speakersScene = RoutingScene(name: "Speakers", capturing: graph)
+        graph.scenes = [headphonesScene, speakersScene]
+        XCTAssertEqual(Scenes.current(in: graph), speakersScene.id)
+
+        // With the speakers playing, the headphones' EQ changes (it isn't placed now) and the speakers are switched off.
+        var bands = CalibrationProfile.starterBands
+        bands[1].isOn = true
+        bands[1].gain = -3
+        graph.updateCalibration(headphones) { $0.profile = $0.profile.withCustomFilters(bands) }
+        graph.updateCalibration(speakers) { $0.isOn = false }
+        XCTAssertEqual(Scenes.current(in: graph), speakersScene.id)
+        let calibrations = graph.calibrations
+
+        Scenes.apply(headphonesScene, to: &graph, inventory: inventory)
+        XCTAssertEqual(Scenes.current(in: graph), headphonesScene.id)
+        XCTAssertEqual(graph.calibrations, calibrations)
+        XCTAssertEqual(graph.calibrationNodes(feeding: output.id).map(\.node.calibrationID), [headphones])
+        let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == output.id })
+        XCTAssertEqual(sink.effects.first?.id, headphones, "the headphones' correction plays, with the EQ changed meanwhile")
+        XCTAssertEqual(sink.effects.first?.calibration?.customFilters, bands)
+
+        Scenes.apply(speakersScene, to: &graph, inventory: inventory)
+        XCTAssertEqual(graph.calibrations, calibrations)
+        XCTAssertEqual(graph.calibrationNodes(feeding: output.id).map(\.node.calibrationID), [speakers])
+        XCTAssertEqual(graph.calibration(speakers)?.isOn, false)
     }
 
     func testTheActiveSceneWinsAmongScenesThatMatch() throws {

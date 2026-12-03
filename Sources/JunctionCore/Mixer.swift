@@ -101,12 +101,13 @@ public struct MixerStrip: Identifiable, Equatable, Sendable {
 
 public enum Mixer {
     /// The strips of a canvas: its sources (top to bottom, as on the canvas), the device, then its outputs. Nodes not
-    /// wired to the device yet count by their sides: something with outputs only is a source.
+    /// wired to the device yet count by their sides: something with outputs only is a source. Calibrations have none:
+    /// an output shows the ones it plays through.
     public static func strips(on canvas: UUID, graph: Graph, inventory: Inventory) -> [MixerStrip] {
         guard let device = graph.deviceNode(canvas) else { return [] }
         let info = NodeInfo(graph: graph, inventory: inventory)
         var sources: [Node] = [], outputs: [Node] = []
-        for node in graph.nodes(on: canvas) where node.id != device.id {
+        for node in graph.nodes(on: canvas) where node.id != device.id && !node.isCalibration {
             switch role(of: node, device: device, graph: graph, info: info) {
             case .source: sources.append(node)
             case .output: outputs.append(node)
@@ -128,20 +129,21 @@ public enum Mixer {
     static func role(of node: Node, device: Node, graph: Graph, info: NodeInfo) -> StripRole {
         if node.id == device.id { return .device }
         if graph.cables.contains(where: { $0.from.node == node.id && $0.to.node == device.id }) { return .source }
-        if graph.cables.contains(where: { $0.from.node == device.id && $0.to.node == node.id }) { return .output }
+        if graph.cables.contains(where: { $0.to.node == node.id }) { return .output }
         let ports = info.ports(node)
         return ports.outputs > 0 && ports.inputs == 0 ? .source : .output
     }
 
     /// The cables a strip's pan balances: a source's cables into the device's channels 1 and 2, or an output's cables
-    /// arriving at its own channels 1 and 2. Nil unless there are some on both sides.
+    /// arriving at its own channels 1 and 2 (from the device or a calibration). Nil unless there are some on both sides.
     public static func panCables(_ node: UUID, graph: Graph) -> (left: [Cable], right: [Cable])? {
-        guard let canvas = graph.node(node)?.canvas, let device = graph.deviceNode(canvas), device.id != node else { return nil }
+        guard let target = graph.node(node), !target.isCalibration, let canvas = target.canvas,
+              let device = graph.deviceNode(canvas), device.id != node else { return nil }
         let cables: [Cable]
         if graph.cables.contains(where: { $0.from.node == node && $0.to.node == device.id }) {
             cables = graph.cables.filter { $0.from.node == node && $0.to.node == device.id }
         } else {
-            cables = graph.cables.filter { $0.from.node == device.id && $0.to.node == node }
+            cables = graph.cables.filter { $0.to.node == node }
         }
         let left = cables.filter { $0.to.channel == 0 }, right = cables.filter { $0.to.channel == 1 }
         return left.isEmpty || right.isEmpty ? nil : (left, right)
@@ -215,8 +217,15 @@ public enum Mixer {
                 guard let node = graph.node(port.node), node.canvas == monitor.device else { continue }
                 if role(of: node, device: device, graph: graph, info: info) == .output {
                     guard !node.isMuted else { continue }
-                    for cable in graph.cables where cable.from.node == device.id && cable.to == port {
-                        heard.append((cable.from, cable.gainDB + node.gainDB))
+                    for cable in graph.cables where cable.to == port {
+                        if cable.from.node == device.id {
+                            heard.append((cable.from, cable.gainDB + node.gainDB))
+                        } else if graph.node(cable.from.node)?.isCalibration == true {
+                            // Through a calibration: the device channels going into it (heard without its correction).
+                            for feed in graph.cables where feed.to == cable.from && feed.from.node == device.id {
+                                heard.append((feed.from, Graph.combinedLevel(feed.gainDB, cable.gainDB) + node.gainDB))
+                            }
+                        }
                     }
                 } else if port.channel < info.ports(node).outputs {
                     heard.append((port, 0))

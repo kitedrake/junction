@@ -289,8 +289,9 @@ final class CalibrationTargetTests: XCTestCase {
         var loaded = try XCTUnwrap(store.load())
         XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 8
-        XCTAssertEqual(loaded, graph, "nothing else changes")
-        XCTAssertEqual(try encoder.encode(loaded), old)
+        XCTAssertEqual(loaded, graph.convertingCalibrations(), "nothing else changes")
+        XCTAssertEqual(loaded.calibrations.first?.profile, output.calibrationEffect?.calibration)
+        XCTAssertEqual(try encoder.encode(loaded), try encoder.encode(graph.convertingCalibrations()))
 
         // A schema 8 file from a development build with names and low cuts loses them, in the scenes too.
         var development = graph
@@ -302,19 +303,19 @@ final class CalibrationTargetTests: XCTestCase {
         cut.channels[0].filters.append(CalibrationFilter(.highPass, frequency: 20, gain: 0))
         development.nodes[index].effects[calibration].calibration = cut
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
+        let effect = development.nodes[index].effects[calibration].id
         development.upgrade()
         XCTAssertEqual(development.schema, Graph.currentSchema)
         XCTAssertNil(development.nodes[index].name)
-        XCTAssertEqual(development.nodes[index].effects[calibration].calibration, original)
-        XCTAssertNil(development.scenes[0].nodes.last?.name)
-        XCTAssertEqual(development.scenes[0].nodes.last?.effects[calibration].calibration, original)
+        XCTAssertEqual(development.calibration(effect)?.profile, original)
+        XCTAssertNil(development.scenes[0].nodes.first { $0.id == output.id }?.name)
 
         // From schema 9 on they stay.
         var current = development
         current.nodes[index].name = "Speakers"
-        current.nodes[index].effects[calibration].calibration = cut
+        current.updateCalibration(effect) { $0.profile = cut }
         current.upgrade()
         XCTAssertEqual(current.nodes[index].name, "Speakers")
-        XCTAssertEqual(current.nodes[index].effects[calibration].calibration, cut)
+        XCTAssertEqual(current.calibration(effect)?.profile, cut)
     }
 }

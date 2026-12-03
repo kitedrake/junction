@@ -59,9 +59,9 @@ public enum CanvasMetrics {
     public static let row = 24.0
     public static let topPadding = 6.0
     public static let bottomPadding = 10.0
-    /// The row of effect labels under the channels, on nodes that have effects other than Calibration.
+    /// The row of effect labels under the channels, on nodes that have effects.
     public static let effectsRow = 24.0
-    /// The Calibration line under the channels (and above the effect labels), on outputs that have the effect.
+    /// The Calibration line under a calibration node's channels.
     public static let calibrationRow = 24.0
     /// Space left between nodes stacked in a column.
     public static let gap = 30.0
@@ -71,10 +71,8 @@ public enum CanvasMetrics {
     public static func rows(_ ports: PortCounts) -> Int { max(1, max(ports.inputs, ports.outputs)) }
 
     public static func height(_ node: Node, _ ports: PortCounts) -> Double {
-        let calibration = node.calibrationEffect != nil
-        let others = node.effects.contains { $0.kind != .calibration }
-        return header + topPadding + Double(rows(ports)) * row + bottomPadding + (calibration ? calibrationRow : 0)
-            + (others ? effectsRow : 0)
+        header + topPadding + Double(rows(ports)) * row + bottomPadding + (node.isCalibration ? calibrationRow : 0)
+            + (node.effects.isEmpty ? 0 : effectsRow)
     }
 
     public static func frame(_ node: Node, _ ports: PortCounts) -> CGRect {
@@ -122,7 +120,8 @@ public enum Editing {
     }
 
     /// Pastes onto a canvas: every node and cable gets a new ID, cables to the copied device go to this canvas's
-    /// device, and cables that Rules.check refuses here (a missing channel, a loop) are dropped. The nodes move down
+    /// device, and cables that Rules.check refuses here (a missing channel, a loop) are dropped. A pasted calibration
+    /// node plays the same calibration as the copied one. The nodes move down
     /// and right while they would land exactly on nodes already there. Returns the new nodes' IDs.
     @discardableResult
     public static func paste(_ clipboard: Clipboard, into graph: inout Graph, canvas: UUID, inventory: Inventory) -> Set<UUID> {
@@ -137,7 +136,8 @@ public enum Editing {
         while occupied(offset) { offset += pasteStep }
         var ids: [UUID: UUID] = [:]
         if let copied = clipboard.device { ids[copied] = device.id }
-        for node in clipboard.nodes {
+        // A calibration deleted since it was copied isn't pasted.
+        for node in clipboard.nodes where node.calibrationID.map({ graph.calibration($0) != nil }) ?? true {
             var copy = node
             copy.id = UUID()
             copy.canvas = canvas
@@ -158,11 +158,13 @@ public enum Editing {
     }
 
     /// Removes the selected nodes and their cables, with their MIDI mappings; a canvas's virtual device stays (deleting
-    /// it is a separate, confirmed step). Returns whether anything went.
+    /// it is a separate, confirmed step). The device channels that went into a calibration node go straight to the
+    /// outputs it played. Returns whether anything went.
     @discardableResult
     public static func remove(_ ids: Set<UUID>, from graph: inout Graph) -> Bool {
         let gone = Set(graph.nodes.filter { ids.contains($0.id) && !isDeviceNode($0) }.map(\.id))
         guard !gone.isEmpty else { return false }
+        graph.cables = Graph.bridging(Set(graph.nodes.filter { gone.contains($0.id) && $0.isCalibration }.map(\.id)), graph.cables)
         graph.nodes.removeAll { gone.contains($0.id) }
         graph.cables.removeAll { gone.contains($0.from.node) || gone.contains($0.to.node) }
         graph.pruneMIDI()
@@ -174,7 +176,8 @@ public enum Editing {
     /// run removed). Otherwise it joins the run on the device's side: a node dropped on cables into the device feeds
     /// the same device channels, one dropped on cables out of it plays the same channels. Cables that are already
     /// there are skipped; any other refusal (a missing side, a feedback loop) leaves the graph unchanged and is
-    /// returned.
+    /// returned. A calibration goes onto a cable from the virtual device to an output only, taking the output channel
+    /// the cable plays and the other one of its pair (see `spliceCalibration`).
     @discardableResult
     public static func insert(_ node: UUID, onto cable: UUID, graph: inout Graph, inventory: Inventory) -> Rules.Problem? {
         guard let hit = graph.cables.first(where: { $0.id == cable }), let dropped = graph.node(node),
@@ -182,6 +185,12 @@ public enum Editing {
         else { return .noSuchPort }
         let a = hit.from.node, b = hit.to.node
         if node == a || node == b { return .alreadyConnected }
+        if dropped.isCalibration {
+            guard a == graph.deviceNode(canvas)?.id,
+                  let group = calibrationGroups(b, graph: graph).first(where: { $0.contains(hit.to.channel) })
+            else { return .calibrationPlacement }
+            return spliceCalibration(node, into: b, channels: group, graph: &graph, inventory: inventory)
+        }
         let run = graph.cables.filter { $0.from.node == a && $0.to.node == b }
         let ports = NodeInfo(graph: graph, inventory: inventory).ports(dropped)
 
@@ -243,15 +252,20 @@ public enum Editing {
     }
 
     /// Tidy Up: sources (what feeds the device, or unwired nodes that only provide audio) in a column on the left, the
-    /// virtual device in the middle, outputs on the right. Each column keeps its top-to-bottom order and its nodes
-    /// sit one under the other, so nothing overlaps.
+    /// virtual device in the middle, outputs on the right, and calibrations between the device and the outputs when
+    /// the canvas has any. Each column keeps its top-to-bottom order and its nodes sit one under the other, so nothing
+    /// overlaps.
     public static func tidyUp(_ graph: inout Graph, canvas: UUID, inventory: Inventory) {
         guard let device = graph.deviceNode(canvas) else { return }
         let info = NodeInfo(graph: graph, inventory: inventory)
-        var sources: [Node] = [], outputs: [Node] = []
+        var sources: [Node] = [], calibrations: [Node] = [], outputs: [Node] = []
         for node in graph.nodes(on: canvas) where node.id != device.id {
+            if node.isCalibration {
+                calibrations.append(node)
+                continue
+            }
             let feeds = graph.cables.contains { $0.from.node == node.id && $0.to.node == device.id }
-            let plays = graph.cables.contains { $0.from.node == device.id && $0.to.node == node.id }
+            let plays = graph.cables.contains { $0.to.node == node.id }
             let ports = info.ports(node)
             if feeds || (!plays && ports.inputs == 0 && ports.outputs > 0) { sources.append(node) } else { outputs.append(node) }
         }
@@ -264,7 +278,9 @@ public enum Editing {
             }
             return y - CanvasMetrics.gap - CanvasMetrics.top
         }
-        let tallest = max(stack(sources, x: CanvasColumn.sources), stack(outputs, x: CanvasColumn.outputs))
+        let outputColumn = calibrations.isEmpty ? CanvasColumn.outputs : CanvasColumn.outputsAfterCalibrations
+        let tallest = max(stack(sources, x: CanvasColumn.sources), stack(calibrations, x: CanvasColumn.calibrations),
+                          stack(outputs, x: outputColumn))
         let deviceHeight = CanvasMetrics.height(device, info.ports(device))
         positions[device.id] = (CanvasColumn.device, CanvasMetrics.top + max(0, (tallest - deviceHeight) / 2).rounded())
         for index in graph.nodes.indices {

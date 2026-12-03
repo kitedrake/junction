@@ -211,6 +211,7 @@ public enum MIDIAction: Codable, Equatable, Sendable {
                 guard let index = graph.nodes[node].effects.firstIndex(where: { $0.id == id }) else { continue }
                 graph.nodes[node].effects[index].bypass = bypass
             }
+            graph.updateCalibration(id) { $0.effect.bypass = bypass }
         case .deviceEnabled(let id, let enabled):
             if let index = graph.virtualDevices.firstIndex(where: { $0.id == id }) { graph.virtualDevices[index].isEnabled = enabled }
         case .scene(let id):
@@ -370,7 +371,8 @@ public struct MIDIControl: Sendable {
     static func isOn(_ target: MIDITarget, in graph: Graph) -> Bool? {
         switch target {
         case .nodeMute(let id): graph.node(id)?.isMuted
-        case .effectBypass(let id): graph.nodes.lazy.compactMap { $0.effects.first { $0.id == id }?.bypass }.first
+        case .effectBypass(let id):
+            graph.calibration(id)?.effect.bypass ?? graph.nodes.lazy.compactMap { $0.effects.first { $0.id == id }?.bypass }.first
         case .deviceEnabled(let id): graph.virtualDevice(id)?.isEnabled
         case .cableLevel, .scene: nil
         }
@@ -385,7 +387,7 @@ extension Graph {
         let allNodes = nodes + scenes.flatMap(\.nodes)
         let nodeIDs = Set(allNodes.map(\.id))
         let cableIDs = Set((cables + scenes.flatMap(\.cables)).map(\.id))
-        let effectIDs = Set(allNodes.flatMap { $0.effects.map(\.id) })
+        let effectIDs = Set(allNodes.flatMap { $0.effects.map(\.id) } + calibrations.map(\.id))
         let deviceIDs = Set(virtualDevices.map(\.id)), sceneIDs = Set(scenes.map(\.id))
         midi.removeAll { mapping in
             switch mapping.target {
@@ -420,6 +422,7 @@ extension Graph {
         case .nodeMute(let id):
             return "\(title(id) ?? "A deleted node") · Mute"
         case .effectBypass(let id):
+            if let calibration = calibration(id) { return "Calibration \u{201C}\(calibration.name)\u{201D} · Bypass" }
             let holder = (nodes + scenes.flatMap(\.nodes)).first { $0.effects.contains { $0.id == id } }
             let effect = holder?.effects.first { $0.id == id }
             return "\(effect?.title ?? "An effect") on \(holder.map(info.name) ?? "a deleted node") · Bypass"
