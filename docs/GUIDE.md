@@ -506,6 +506,10 @@ narrow it down by name or maker, then pick one and click **Add** (or double-clic
   connected). Whatever you change there is saved with your setup.
 - Where macOS allows it, a plugin runs in a **process of its own**: if it crashes, the sound passes through it
   unprocessed instead of stopping Junction.
+- Most plugins take only **mono or stereo**. On an interface's outputs, a plugin that can't take all of them runs on
+  the outputs your cables play into (outputs 3–4 for headphones there, say); a mono source goes through a stereo
+  plugin on both sides. If you play into more outputs than the plugin takes, it processes the first two and its box
+  says which outputs pass through unprocessed.
 - A plugin that keeps **holding up the audio** (it takes more than half of the time each buffer lasts, three times
   within ten seconds) is flagged in its box with **Bypass** and **Keep Running**. Bypass it if you hear dropouts.
   The virtual device's or output's **Delay** box counts **overloads**: buffers its routing didn't finish in time.

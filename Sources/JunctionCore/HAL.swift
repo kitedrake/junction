@@ -1,4 +1,5 @@
 import AppKit
+import AudioToolbox
 import CoreAudio
 import Darwin
 import Foundation
@@ -84,6 +85,7 @@ public enum HAL {
             kAudioHardwareIllegalOperationError: "Core Audio refused the request",
             kAudioDevicePermissionsError: "permission denied",
             kAudioHardwareUnsupportedOperationError: "not supported",
+            kAudioUnitErr_FormatNotSupported: "it doesn't take this number of channels or this format",
         ]
         if let text = known[status] { return text }
         let bytes = withUnsafeBytes(of: UInt32(bitPattern: status).bigEndian) { Array($0) }

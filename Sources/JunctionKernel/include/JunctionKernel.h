@@ -152,6 +152,12 @@ uint32_t jk_chain_count(const JKChain *_Nonnull chain);
 int jk_chain_add(JKChain *_Nonnull chain, JKEffectKind kind);
 int jk_chain_add_custom(JKChain *_Nonnull chain, JKEffectProcess _Nonnull process, void *_Nullable context);
 int jk_chain_add_unit(JKChain *_Nonnull chain, JKUnit *_Nonnull unit);
+/// Adds a unit that renders some of the chain's channels: unit channel i gets chain channel `map[i]` (`count` entries,
+/// the unit's channel count). The others pass through it. A chain channel given to several unit channels gets their
+/// average back (a mono channel through a stereo-only plugin). Off the audio thread; the map is copied. Returns -1 if
+/// the chain is full, an entry is out of range or memory runs out.
+int jk_chain_add_unit_channels(JKChain *_Nonnull chain, JKUnit *_Nonnull unit, const uint32_t *_Nonnull map,
+                               uint32_t count);
 /// A bypassed stage leaves the audio as it is. Any thread.
 void jk_chain_set_bypass(JKChain *_Nonnull chain, uint32_t stage, int bypass);
 int jk_chain_bypassed(const JKChain *_Nonnull chain, uint32_t stage);

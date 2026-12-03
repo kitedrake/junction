@@ -324,7 +324,15 @@ public final class EffectUnit: @unchecked Sendable {
     public let kind: EffectKind?
     let codes: [String]
     public let title: String
+    /// The unit's own channel count: the chain's, or fewer when it doesn't take that many (see `map`).
     public let channels: Int
+    /// The chain's channel count it was made for.
+    public let chainChannels: Int
+    /// The chain channels that carry sound, as asked for (nil: all of them).
+    let used: [Int]?
+    /// The chain channel each of the unit's channels renders, when it renders only some (nil: all, in order). The
+    /// others pass through it; a channel listed twice (a mono channel through a stereo-only plugin) gets their average.
+    public let map: [Int]?
     public let sampleRate: Double
     /// Whether macOS loaded the unit into a process of its own.
     public let isOutOfProcess: Bool
@@ -334,8 +342,11 @@ public final class EffectUnit: @unchecked Sendable {
     /// How long a plugin may take to load before it is given up on.
     static let loadTimeout: TimeInterval = 10
 
-    /// Makes, configures and initialises the unit, restores `effect.state` and applies its parameters.
-    public init(_ effect: Effect, channels: Int, sampleRate: Double, loading: Loading = .automatic) throws {
+    /// Makes, configures and initialises the unit, restores `effect.state` and applies its parameters. A unit that
+    /// doesn't take `channels` (most plugins take only mono or stereo) gets the `used` channels instead, then a
+    /// stereo pair of them (see `channelChoices`).
+    public init(_ effect: Effect, channels: Int, used: [Int]? = nil, sampleRate: Double,
+                loading: Loading = .automatic) throws {
         let title = effect.title
         guard var componentDescription = effect.component else { throw EffectError.notInstalled(title) }
         guard let component = AudioComponentFindNext(nil, &componentDescription) else { throw EffectError.notInstalled(title) }
@@ -347,29 +358,43 @@ public final class EffectUnit: @unchecked Sendable {
             AudioComponentInstanceDispose(unit)
             return EffectError.failed(title, status)
         }
-        var format = AudioStreamBasicDescription(
-            mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
-            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: UInt32(channels),
-            mBitsPerChannel: 32, mReserved: 0)
-        for scope in [kAudioUnitScope_Input, kAudioUnitScope_Output] {
-            status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, scope, 0, &format,
-                                          UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
-            guard status == noErr else { throw fail(status) }
+        func configure(_ count: Int) -> OSStatus {
+            var format = AudioStreamBasicDescription(
+                mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+                mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: UInt32(count),
+                mBitsPerChannel: 32, mReserved: 0)
+            for scope in [kAudioUnitScope_Input, kAudioUnitScope_Output] {
+                let status = AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, scope, 0, &format,
+                                                  UInt32(MemoryLayout<AudioStreamBasicDescription>.size))
+                guard status == noErr else { return status }
+            }
+            var maximumFrames = UInt32(JK_MAX_FRAMES)
+            let status = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
+                                              &maximumFrames, UInt32(MemoryLayout<UInt32>.size))
+            guard status == noErr else { return status }
+            if effect.kind == .equalizer {
+                var bands = UInt32(EffectKind.equalizerBands)
+                AudioUnitSetProperty(unit, kAUNBandEQProperty_NumberOfBands, kAudioUnitScope_Global, 0, &bands,
+                                     UInt32(MemoryLayout<UInt32>.size))
+            }
+            return AudioUnitInitialize(unit)
         }
-        var maximumFrames = UInt32(JK_MAX_FRAMES)
-        status = AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
-                                      &maximumFrames, UInt32(MemoryLayout<UInt32>.size))
-        guard status == noErr else { throw fail(status) }
-        if effect.kind == .equalizer {
-            var bands = UInt32(EffectKind.equalizerBands)
-            AudioUnitSetProperty(unit, kAUNBandEQProperty_NumberOfBands, kAudioUnitScope_Global, 0, &bands,
-                                 UInt32(MemoryLayout<UInt32>.size))
+        // The chain's channels if it takes them, else the fewest it does take of those that carry sound. The first
+        // refusal is the one reported if it takes none.
+        var chosen: (count: Int, map: [Int]?)?
+        var refusal: OSStatus = noErr
+        for choice in Self.channelChoices(channels: channels, used: used) {
+            status = configure(choice.count)
+            if status == noErr {
+                chosen = choice
+                break
+            }
+            if refusal == noErr { refusal = status }
         }
-        status = AudioUnitInitialize(unit)
-        guard status == noErr else { throw fail(status) }
+        guard let chosen else { throw fail(refusal) }
         if let state = effect.state { _ = Self.restore(state, into: unit) }
-        guard let kernel = jk_unit_create(unit, UInt32(channels)) else {
+        guard let kernel = jk_unit_create(unit, UInt32(chosen.count)) else {
             AudioUnitUninitialize(unit)
             throw fail(kAudio_MemFullError)
         }
@@ -378,10 +403,35 @@ public final class EffectUnit: @unchecked Sendable {
         self.kind = effect.kind
         self.codes = effect.codes
         self.title = title
-        self.channels = channels
+        self.channels = chosen.count
+        self.chainChannels = channels
+        self.used = used
+        self.map = chosen.map
         self.sampleRate = sampleRate
         self.isOutOfProcess = loadedOutOfProcess
         apply(effect)
+    }
+
+    /// The channel counts to try, in order, each with the chain channels it renders (nil: all of them): the chain's
+    /// own count; the channels that carry sound (`used`), when fewer; then the first two of those, or a single one
+    /// fed to both sides of a stereo unit. A stereo pair is never split into one channel.
+    static func channelChoices(channels: Int, used: [Int]?) -> [(count: Int, map: [Int]?)] {
+        guard channels > 0 else { return [] }
+        let sounding = Array(Set((used ?? []).filter { (0..<channels).contains($0) })).sorted()
+        let carrying = sounding.isEmpty ? Array(0..<channels) : sounding
+        var choices: [(count: Int, map: [Int]?)] = [(channels, nil)]
+        if carrying.count < channels { choices.append((carrying.count, carrying)) }
+        if carrying.count >= 3 { choices.append((2, Array(carrying.prefix(2)))) }
+        if carrying.count == 1 { choices.append((2, [carrying[0], carrying[0]])) }
+        var seen = Set<Int>()
+        return choices.filter { seen.insert($0.count).inserted }
+    }
+
+    /// The chain channels that carry sound but that this unit doesn't render (they pass through it).
+    var skipped: [Int] {
+        guard let map else { return [] }
+        let carrying = used.map { Array(Set($0.filter { (0..<chainChannels).contains($0) })).sorted() } ?? []
+        return (carrying.isEmpty ? Array(0..<chainChannels) : carrying).filter { !map.contains($0) }
     }
 
     /// Makes an instance: out of process when asked and macOS allows it (AudioComponentInstantiate, waited for here,
@@ -523,12 +573,16 @@ final class EffectPool {
 
     /// The unit for an effect, made if needed, or remade when the channels or rate changed (a running unit is never
     /// reconfigured: an older chain may still render it). Nil, with the reason in `problems`, when it can't be made.
-    /// `sink` names where it runs, for the log.
-    func unit(for effect: Effect, position: ChainPosition, channels: Int, sampleRate: Double,
-              sink: String? = nil) -> EffectUnit? {
+    /// `used` lists the chain channels that carry sound (nil: all), for a unit that doesn't take them all; `numbers`
+    /// the channel numbers the user sees for the chain's channels (nil: 1, 2, …). When it renders only some of the
+    /// channels that carry sound, `problems` says which. `sink` names where it runs, for the log.
+    func unit(for effect: Effect, position: ChainPosition, channels: Int, used: [Int]? = nil, numbers: [Int]? = nil,
+              sampleRate: Double, sink: String? = nil) -> EffectUnit? {
         let key = Key(effect: effect.id, position: position)
-        if let unit = units[key], unit.codes == effect.codes, unit.channels == channels, unit.sampleRate == sampleRate {
+        if let unit = units[key], unit.codes == effect.codes, unit.chainChannels == channels, unit.sampleRate == sampleRate,
+           unit.map == nil || unit.used == used {
             unit.apply(effect)
+            problems[effect.id] = Self.skippedMessage(unit, position: position, numbers: numbers)
             return unit
         }
         var seeded = effect
@@ -536,14 +590,15 @@ final class EffectPool {
         let reloading = units[key] != nil
         let started = clock()
         do {
-            let unit = try EffectUnit(seeded, channels: channels, sampleRate: sampleRate)
+            let unit = try EffectUnit(seeded, channels: channels, used: used, sampleRate: sampleRate)
             units[key] = unit
-            problems[effect.id] = nil
+            problems[effect.id] = Self.skippedMessage(unit, position: position, numbers: numbers)
             if effect.isPlugin {
-                events?.add(unit.isOutOfProcess ? .info : .warning,
-                            Self.loadedMessage(effect, outOfProcess: unit.isOutOfProcess, seconds: clock().timeIntervalSince(started),
-                                               channels: channels, sampleRate: sampleRate, position: position, sink: sink,
-                                               reloaded: reloading))
+                var line = Self.loadedMessage(effect, outOfProcess: unit.isOutOfProcess,
+                                              seconds: clock().timeIntervalSince(started), channels: unit.channels,
+                                              sampleRate: sampleRate, position: position, sink: sink, reloaded: reloading)
+                if let fit = Self.fitMessage(unit, position: position, numbers: numbers) { line += "; " + fit }
+                events?.add(unit.isOutOfProcess ? .info : .warning, line)
             }
             return unit
         } catch {
@@ -581,6 +636,45 @@ final class EffectPool {
             + " (\(channels) ch at \(Int(sampleRate)) Hz, \(position == .source ? "before" : "after") the mix)"
         if !outOfProcess { line += "; macOS couldn't run it in a process of its own, so if it crashes, so does \(hostName)" }
         return line
+    }
+
+    /// "it couldn't take 8 channels, so it runs on outputs 1–2", or nil when it takes the chain's channels.
+    static func fitMessage(_ unit: EffectUnit, position: ChainPosition, numbers: [Int]?) -> String? {
+        guard let map = unit.map else { return nil }
+        let refused = "it couldn't take \(unit.chainChannels) channel\(unit.chainChannels == 1 ? "" : "s")"
+        if Set(map).count < map.count {
+            return refused + ", so it runs in stereo with " + channelText(Array(Set(map)), position: position, numbers: numbers)
+                + " on both sides, averaged back"
+        }
+        return refused + ", so it runs on " + channelText(map, position: position, numbers: numbers)
+    }
+
+    /// For the inspector, when the unit leaves out channels that carry sound: "It couldn't take 4 channels, so it
+    /// runs on outputs 1–2 only; outputs 3–4 pass through unchanged."
+    static func skippedMessage(_ unit: EffectUnit, position: ChainPosition, numbers: [Int]?) -> String? {
+        let skipped = unit.skipped
+        guard !skipped.isEmpty, let map = unit.map else { return nil }
+        let other = channelText(skipped, position: position, numbers: numbers)
+        return "It couldn't take \(unit.chainChannels) channels, so it runs on "
+            + channelText(map, position: position, numbers: numbers) + " only; \(other) "
+            + (skipped.count == 1 ? "passes" : "pass") + " through unchanged."
+    }
+
+    /// "outputs 1–2, 5" after the mix, "channels 3–4" before it, "output 3" for one; chain channels by `numbers`.
+    static func channelText(_ channels: [Int], position: ChainPosition, numbers: [Int]?) -> String {
+        let shown = Array(Set(channels.map { channel in
+            numbers.flatMap { channel < $0.count ? $0[channel] : nil } ?? channel + 1
+        })).sorted()
+        var ranges: [String] = []
+        var index = 0
+        while index < shown.count {
+            var end = index
+            while end + 1 < shown.count, shown[end + 1] == shown[end] + 1 { end += 1 }
+            ranges.append(end > index ? "\(shown[index])–\(shown[end])" : "\(shown[index])")
+            index = end + 1
+        }
+        let word = position == .mix ? "output" : "channel"
+        return word + (shown.count == 1 ? " " : "s ") + ranges.joined(separator: ", ")
     }
 
     /// "AirPods Pro: Space Echo couldn't start (…). The sound passes through it. Tried for 0.05 s (aufx echo ACME)."
@@ -630,6 +724,8 @@ final class LiveChain {
     /// Stage index per effect (nil: the effect couldn't be made and is left out).
     let stages: [Int32?]
     let effects: [Effect]
+    /// The channels that carry sound it was built for (units that take only some of the channels render those).
+    let used: [Int]?
     let latency: TimeInterval
     /// The rate the chain runs at (Calibration's coefficients are made for it).
     let sampleRate: Double
@@ -642,9 +738,10 @@ final class LiveChain {
         var amount: Double
     }
 
-    /// Builds a chain for `channels` channels, or nil when no effect in it could be made.
-    init?(_ effects: [Effect], position: ChainPosition, channels: Int, sampleRate: Double, pool: EffectPool,
-          sink: String? = nil) {
+    /// Builds a chain for `channels` channels, or nil when no effect in it could be made. `used` and `numbers` are
+    /// passed to the pool for units that don't take every channel.
+    init?(_ effects: [Effect], position: ChainPosition, channels: Int, used: [Int]? = nil, numbers: [Int]? = nil,
+          sampleRate: Double, pool: EffectPool, sink: String? = nil) {
         let sampleRate = sampleRate > 0 ? sampleRate : 48_000
         guard !effects.isEmpty, channels > 0,
               let chain = jk_chain_create(UInt32(channels), sampleRate, UInt32(effects.count))
@@ -655,9 +752,16 @@ final class LiveChain {
             var stage: Int32 = -1
             if let kind = effect.kind?.kernelKind {
                 stage = jk_chain_add(chain, kind)
-            } else if let unit = pool.unit(for: effect, position: position, channels: channels, sampleRate: sampleRate,
-                                           sink: sink) {
-                stage = jk_chain_add_unit(chain, unit.kernel)
+            } else if let unit = pool.unit(for: effect, position: position, channels: channels, used: used,
+                                           numbers: numbers, sampleRate: sampleRate, sink: sink) {
+                if let map = unit.map {
+                    let channels = map.map { UInt32($0) }
+                    stage = channels.withUnsafeBufferPointer {
+                        jk_chain_add_unit_channels(chain, unit.kernel, $0.baseAddress!, UInt32($0.count))
+                    }
+                } else {
+                    stage = jk_chain_add_unit(chain, unit.kernel)
+                }
                 if stage >= 0 {
                     units.append(unit)
                     latency += unit.latency
@@ -673,6 +777,7 @@ final class LiveChain {
         self.units = units
         self.stages = stages
         self.effects = effects
+        self.used = used
         self.latency = latency
         self.sampleRate = sampleRate
         update(effects, pool: nil, position: position)
@@ -684,8 +789,9 @@ final class LiveChain {
     }
 
     /// Whether `effects` can be applied to this chain without building another (the same effects in the same order).
-    func fits(_ effects: [Effect]) -> Bool {
+    func fits(_ effects: [Effect], used: [Int]? = nil) -> Bool {
         effects.map(\.id) == self.effects.map(\.id) && effects.map(\.codes) == self.effects.map(\.codes)
+            && (used == self.used || units.allSatisfy { $0.map == nil })
     }
 
     /// How long each effect in the chain took to render so far, by effect (left-out ones have none). Takes the peaks.

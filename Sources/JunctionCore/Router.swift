@@ -557,14 +557,14 @@ final class SinkRunner: @unchecked Sendable {
     /// other change builds a new chain and swaps it in.
     private func updateChains(_ plan: SinkPlan, pool: EffectPool) {
         var problems: [UUID: String] = [:]
-        func chain(_ current: LiveChain?, _ effects: [Effect], position: ChainPosition, channels: Int,
-                   slot: UInt32) -> LiveChain? {
-            if let current, current.fits(effects) {
+        func chain(_ current: LiveChain?, _ effects: [Effect], position: ChainPosition, channels: Int, used: [Int]? = nil,
+                   numbers: [Int]? = nil, slot: UInt32) -> LiveChain? {
+            if let current, current.fits(effects, used: used) {
                 current.update(effects, pool: pool, position: position)
                 return current
             }
-            let built = LiveChain(effects, position: position, channels: channels, sampleRate: plan.sampleRate, pool: pool,
-                                  sink: plan.name)
+            let built = LiveChain(effects, position: position, channels: channels, used: used, numbers: numbers,
+                                  sampleRate: plan.sampleRate, pool: pool, sink: plan.name)
             var ticket: UInt64 = 0
             _ = jk_renderer_swap_chain(renderer, slot, built?.pointer, &ticket)
             if let current { retired.append((current, ticket)) }
@@ -572,9 +572,11 @@ final class SinkRunner: @unchecked Sendable {
         }
         for (index, slot) in plan.slots.enumerated() where index < slotChains.count {
             slotChains[index] = chain(slotChains[index], slot.effects, position: .source, channels: slot.inputs.count,
-                                      slot: UInt32(index))
+                                      numbers: slot.inputs.map { $0 + 1 }, slot: UInt32(index))
         }
-        mixChain = chain(mixChain, plan.effects, position: .mix, channels: plan.sinkOutputChannels, slot: JK_OUTPUT_CHAIN)
+        // After the mix, a plugin that can't take all of the device's outputs gets the ones the cables play into.
+        mixChain = chain(mixChain, plan.effects, position: .mix, channels: plan.sinkOutputChannels,
+                         used: plan.playedOutputs, slot: JK_OUTPUT_CHAIN)
         for effect in plan.slots.flatMap(\.effects) + plan.effects {
             if let problem = pool.problems[effect.id] { problems[effect.id] = problem }
         }

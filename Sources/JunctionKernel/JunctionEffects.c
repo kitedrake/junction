@@ -13,11 +13,23 @@
 
 typedef struct Correction Correction;
 
+// A unit that renders some of a chain's channels (jk_chain_add_unit_channels).
+typedef struct {
+    JKUnit *unit;
+    uint32_t count;
+    uint32_t *map;                   // chain channel per unit channel
+    float *weights;                  // per unit channel: 1 / how many unit channels share its chain channel
+    uint8_t *first;                  // whether a unit channel is the first to write its chain channel back
+    float *storage;                  // the unit's copies, JK_MAX_FRAMES per channel
+    float **pointers;
+} ChannelUnit;
+
 typedef struct {
     JKEffectKind kind;
     JKEffectProcess process;         // custom stages and units
     void *context;
     Correction *correction;          // a correction stage's state (made with the stage)
+    ChannelUnit *channelUnit;        // a unit on some of the channels (made with the stage)
     _Atomic uint32_t bypass;
     _Atomic uint32_t parameters[JK_EFFECT_MAX_PARAMETERS];  // float bit patterns
     // Audio thread only.
@@ -86,9 +98,14 @@ JKChain *jk_chain_create(uint32_t channels, double sampleRate, uint32_t capacity
 
 static void CorrectionFree(Correction *state);
 
+static void ChannelUnitFree(ChannelUnit *mapped);
+
 void jk_chain_destroy(JKChain *chain) {
     if (!chain) return;
-    for (uint32_t s = 0; s < chain->count; s++) CorrectionFree(chain->stages[s].correction);
+    for (uint32_t s = 0; s < chain->count; s++) {
+        CorrectionFree(chain->stages[s].correction);
+        ChannelUnitFree(chain->stages[s].channelUnit);
+    }
     free(chain->stages);
     free(chain);
 }
@@ -140,6 +157,80 @@ int jk_chain_add_custom(JKChain *chain, JKEffectProcess process, void *context) 
 
 int jk_chain_add_unit(JKChain *chain, JKUnit *unit) {
     return Append(chain, JK_EFFECT_CUSTOM, jk_unit_process, unit);
+}
+
+static void ChannelUnitFree(ChannelUnit *mapped) {
+    if (!mapped) return;
+    free(mapped->map);
+    free(mapped->weights);
+    free(mapped->first);
+    free(mapped->storage);
+    free(mapped->pointers);
+    free(mapped);
+}
+
+// Copies the mapped channels in, renders them (a busy or failing unit leaves the copies as they are) and writes them
+// back, averaging unit channels that share a chain channel.
+static void ChannelUnitProcess(void *context, float *const *channels, uint32_t channelCount, uint32_t frames) {
+    ChannelUnit *mapped = context;
+    for (uint32_t i = 0; i < mapped->count; i++) {
+        if (mapped->map[i] >= channelCount) return;
+    }
+    for (uint32_t i = 0; i < mapped->count; i++) {
+        memcpy(mapped->pointers[i], channels[mapped->map[i]], (size_t)frames * sizeof(float));
+    }
+    jk_unit_process(mapped->unit, mapped->pointers, mapped->count, frames);
+    for (uint32_t i = 0; i < mapped->count; i++) {
+        float *out = channels[mapped->map[i]];
+        const float *in = mapped->pointers[i];
+        float weight = mapped->weights[i];
+        if (weight == 1.0f) {
+            memcpy(out, in, (size_t)frames * sizeof(float));
+        } else if (mapped->first[i]) {
+            for (uint32_t f = 0; f < frames; f++) out[f] = in[f] * weight;
+        } else {
+            for (uint32_t f = 0; f < frames; f++) out[f] += in[f] * weight;
+        }
+    }
+}
+
+int jk_chain_add_unit_channels(JKChain *chain, JKUnit *unit, const uint32_t *map, uint32_t count) {
+    if (!unit || !map || count == 0 || count != unit->channels || chain->count >= chain->capacity) return -1;
+    for (uint32_t i = 0; i < count; i++) {
+        if (map[i] >= chain->channels) return -1;
+    }
+    ChannelUnit *mapped = calloc(1, sizeof *mapped);
+    if (!mapped) return -1;
+    mapped->unit = unit;
+    mapped->count = count;
+    mapped->map = calloc(count, sizeof *mapped->map);
+    mapped->weights = calloc(count, sizeof *mapped->weights);
+    mapped->first = calloc(count, sizeof *mapped->first);
+    mapped->storage = calloc((size_t)count * JK_MAX_FRAMES, sizeof *mapped->storage);
+    mapped->pointers = calloc(count, sizeof *mapped->pointers);
+    if (!mapped->map || !mapped->weights || !mapped->first || !mapped->storage || !mapped->pointers) {
+        ChannelUnitFree(mapped);
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        mapped->map[i] = map[i];
+        mapped->pointers[i] = mapped->storage + (size_t)i * JK_MAX_FRAMES;
+        uint32_t sharing = 0;
+        mapped->first[i] = 1;
+        for (uint32_t j = 0; j < count; j++) {
+            if (map[j] != map[i]) continue;
+            sharing++;
+            if (j < i) mapped->first[i] = 0;
+        }
+        mapped->weights[i] = 1.0f / (float)sharing;
+    }
+    int stage = Append(chain, JK_EFFECT_CUSTOM, ChannelUnitProcess, mapped);
+    if (stage < 0) {
+        ChannelUnitFree(mapped);
+        return -1;
+    }
+    chain->stages[stage].channelUnit = mapped;
+    return stage;
 }
 
 void jk_chain_set_bypass(JKChain *chain, uint32_t stage, int bypass) {

@@ -545,3 +545,10 @@ public enum Rules {
         return result
     }
 }
+
+extension SinkPlan {
+    /// The sink's output channels that cables play into, in order.
+    public var playedOutputs: [Int] {
+        Array(Set(routes.map(\.output).filter { (0..<sinkOutputChannels).contains($0) })).sorted()
+    }
+}

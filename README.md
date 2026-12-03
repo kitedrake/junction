@@ -333,6 +333,12 @@ Three parts (five with the helpers):
    began before the swap has finished (counted by the IOProc), or once the IOProc is gone. Units live in a pool keyed
    by effect (before or after the mix), so a rebuilt sink and a new chain reuse them with their state; a unit two
    sinks reach during a cross-fade is rendered by one at a time (a try-lock; the other passes the audio through).
+   A chain before the mix has the source's channels its cables use; after the mix, all of the sink's outputs. A unit
+   that refuses that count (most plugins take only mono or stereo: `kAudioUnitErr_FormatNotSupported`, -10868) is
+   set up again with the outputs the cables play into, then the first two of those, or a single channel fed to both
+   sides of a stereo unit (`EffectUnit.channelChoices`). The kernel renders it on just those channels
+   (`jk_chain_add_unit_channels`: copied in and back, a shared channel averaged); the others pass through it, and
+   when that leaves out channels that carry sound, the effect's box says which.
    **Calibration** (`CalibrationEffect.swift`, the correction stage in `JunctionEffects.c`): per channel, a cascade
    of up to 32 biquads in direct form I with double-precision state, then a delay of up to 50 ms (its buffer is made
    with the chain), the channel's level and the preamp. Its settings are an immutable block of coefficients made for
@@ -467,7 +473,10 @@ build/Junction.app/Contents/MacOS/Junction --device-test     # with the driver i
 The kernel stress test (`Tests/KernelHarness/stress.c`) runs the sample-rate converter and the renderer under
 address and undefined-behaviour sanitizers with random buffer sizes, stalls on either side and every pair of common
 rates, then swaps effect chains (random built-in effects, before and after the mix) from one thread while another
-renders through them, so a chain freed too early shows up as a use-after-free. The device-side tests split an old
+renders through them, so a chain freed too early shows up as a use-after-free. The plugin-channel tests register a
+stand-in Audio Unit that takes only stereo and check it runs on an interface's played outputs, on a mono source (both
+sides, averaged) and on two of four played outputs (with the note), leaving the other channels as they were. The
+device-side tests split an old
 setup's interface wired both ways (cables, effects, level, MIDI, monitor send, scene, places without overlaps) and
 check the plan routes the same cables, with Calibration no longer on the inputs. The returning-device tests bring an
 interface back under a new UID (nodes, scene, monitor, Calibration, the plan) and check that names shared by two
@@ -681,11 +690,15 @@ system-audio permissions and **Install Driver…** with the first one.
   of at most 4096 frames (longer ones pass the audio through unprocessed). While a rebuilt sink cross-fades with the
   one it replaces, an Audio Unit both reach renders for one of them at a time; the other passes that buffer through.
   Pan is a balance between pairs of channels and does nothing on a mono source.
-- Third-party plugins haven't been tried yet: only Apple's units have stood in for them, and only in tests, where
-  plugin windows don't open. Which plugins macOS hosts out of process (and how their views appear from there), how
-  plugins that need a license prompt, network access or a DAW-style host behave, and plugins with side chains,
-  MIDI or a channel layout other than the node's (each runs with the node's channel count, non-interleaved) are
-  unverified; a plugin that refuses that format shows the error and is left out. Out of process, every buffer makes
+- Third-party plugins have been tried on a real Mac after an interface's outputs, where every one failed to
+  start (-10868: they took only stereo, and Junction gave them all of the interface's outputs). That is fixed (they
+  run on the outputs the cables play into) but not yet confirmed there; since then, a stereo-only stand-in and
+  Apple's units have stood in for them, only in tests, where plugin windows don't open. A plugin that takes only
+  mono on a stereo pair still can't run (it isn't split into two copies), and one that takes only stereo on four
+  or more played outputs renders the first two of them. Which plugins macOS hosts out of process (and how their
+  views appear from there), how plugins that need a license prompt, network access or a DAW-style host behave, and
+  plugins with side chains or MIDI are unverified; a plugin that takes none of the channel counts Junction tries
+  shows the error and is left out. Out of process, every buffer makes
   a round trip to the plugin's process. Measured so far only with Apple's AUDelay standing in (on an Apple silicon
   Mac, from `--self-test` and the tests, which print it): macOS hosted it out of process, it took about 0.2 s to
   load, and rendering cost about 30 µs per 512-frame buffer at 48 kHz (0.3 % of the buffer's duration, round trip
