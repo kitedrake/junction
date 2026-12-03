@@ -34,6 +34,8 @@ public struct Effect: Codable, Identifiable, Hashable, Sendable {
     /// For a plugin that doesn't take all of its chain's channels: the chain channels (from 0) the user chose for it
     /// to run on, a pair for a stereo plugin or one channel for a mono one (absent: chosen automatically, see
     /// `EffectUnit.channelChoices`). Ignored while it takes every channel or when they no longer carry sound.
+    /// For a calibration as planned into an output's chain (never saved this way): per chain channel, the calibration
+    /// channel it plays, or −1 to pass untouched (see `CalibrationKernel.block`).
     public var channels: [Int]?
 
     public init(id: UUID = UUID(), type: String, subtype: String, manufacturer: String, bypass: Bool = false,
@@ -796,6 +798,7 @@ final class LiveChain {
     private struct CorrectionKey: Equatable {
         var profile: CalibrationProfile?
         var amount: Double
+        var map: [Int]?
     }
 
     /// Builds a chain for `channels` channels, or nil when no effect in it could be made. `used` and `numbers` are
@@ -905,12 +908,13 @@ final class LiveChain {
     /// Gives a Calibration stage coefficients for the chain's rate when its profile or Amount changed: a new block,
     /// which the kernel cross-fades to over one buffer.
     private func correct(_ stage: Int32, _ effect: Effect) {
-        let key = CorrectionKey(profile: effect.calibration, amount: effect.value(EffectKind.calibration.parameters[0]))
+        let key = CorrectionKey(profile: effect.calibration, amount: effect.value(EffectKind.calibration.parameters[0]),
+                                map: effect.channels)
         guard corrections[stage] != key else { return }
         let block = key.profile.flatMap {
             CalibrationKernel.block($0, amount: key.amount / 100, channels: Int(jk_chain_channels(pointer)),
                                     sampleRate: sampleRate,
-                                    maxDelayFrames: Int(jk_chain_correction_max_delay(pointer, UInt32(stage))))
+                                    maxDelayFrames: Int(jk_chain_correction_max_delay(pointer, UInt32(stage))), map: key.map)
         }
         var ticket: UInt64 = 0
         if let old = jk_chain_swap_correction(pointer, UInt32(stage), block, &ticket) {

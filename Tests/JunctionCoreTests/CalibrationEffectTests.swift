@@ -439,3 +439,81 @@ final class CalibrationEffectTests: XCTestCase {
         jk_correction_destroy(after)
     }
 }
+
+// MARK: A calibration on some of an output's channels
+
+extension CalibrationEffectTests {
+    private func placed(_ profile: CalibrationProfile, map: [Int]) -> Effect {
+        var effect = calibration(profile)
+        effect.channels = map
+        return effect
+    }
+
+    /// Whether a response is the impulse itself: 1, then silence.
+    private func isUntouched(_ response: [Double]) -> Bool {
+        response.first == 1 && response.dropFirst().allSatisfy { $0 == 0 }
+    }
+
+    private func assertPlays(_ profile: CalibrationProfile, channel: Int, in response: [Double],
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let grid = frequencies(48_000)
+        for (frequency, level) in zip(grid, profile.curve(channel: channel, sampleRate: 48_000, at: grid)) {
+            XCTAssertEqual(magnitude(response, at: frequency, sampleRate: 48_000), level, accuracy: 0.1,
+                           "profile channel \(channel + 1) at \(Int(frequency)) Hz", file: file, line: line)
+        }
+    }
+
+    func testACalibrationOnSomeChannelsLeavesTheOthersUntouched() throws {
+        let profile = speakers()
+        XCTAssertLessThan(profile.playedPreamp, 0)
+        let chain = try XCTUnwrap(LiveChain([placed(profile, map: [-1, -1, 0, 1])], position: .mix, channels: 4,
+                                            sampleRate: 48_000, pool: EffectPool()))
+        let responses = impulseResponse(chain, channels: 4, length: 32_768)
+        XCTAssertTrue(isUntouched(responses[0]), "no preamp on a channel the calibration doesn't own")
+        XCTAssertTrue(isUntouched(responses[1]))
+        assertPlays(profile, channel: 0, in: responses[2])
+        assertPlays(profile, channel: 1, in: responses[3])
+    }
+
+    func testAPresetPlaysOnEveryChannelItIsPlacedOn() throws {
+        let profile = headphones()
+        let chain = try XCTUnwrap(LiveChain([placed(profile, map: [-1, 0, 1, -1])], position: .mix, channels: 4,
+                                            sampleRate: 48_000, pool: EffectPool()))
+        let responses = impulseResponse(chain, channels: 4, length: 16_384)
+        XCTAssertTrue(isUntouched(responses[0]))
+        XCTAssertTrue(isUntouched(responses[3]))
+        assertPlays(profile, channel: 0, in: responses[1])
+        assertPlays(profile, channel: 0, in: responses[2])
+    }
+
+    func testTwoCalibrationsOnOneOutputStayApart() throws {
+        // Speakers on outputs 1–2, headphones on 3–4: one interface, two corrections.
+        let chain = try XCTUnwrap(LiveChain([placed(speakers(), map: [0, 1]), placed(headphones(), map: [-1, -1, 0, 1])],
+                                            position: .mix, channels: 4, sampleRate: 48_000, pool: EffectPool()))
+        let responses = impulseResponse(chain, channels: 4, length: 32_768)
+        assertPlays(speakers(), channel: 0, in: responses[0])
+        assertPlays(speakers(), channel: 1, in: responses[1])
+        assertPlays(headphones(), channel: 0, in: responses[2])
+        assertPlays(headphones(), channel: 0, in: responses[3])
+        // A per-channel profile placed on more channels than it has leaves the extra ones alone.
+        let wide = try XCTUnwrap(LiveChain([placed(speakers(), map: [0, 1, 2])], position: .mix, channels: 3,
+                                           sampleRate: 48_000, pool: EffectPool()))
+        XCTAssertTrue(isUntouched(impulseResponse(wide, channels: 3, length: 4_096)[2]))
+    }
+
+    func testMovingACalibrationToOtherChannelsSwapsItsBlockWithoutRebuilding() throws {
+        let profile = headphones()
+        let first = placed(profile, map: [0, 1, -1, -1])
+        let chain = try XCTUnwrap(LiveChain([first], position: .mix, channels: 4, sampleRate: 48_000, pool: EffectPool()))
+        var moved = first
+        moved.channels = [-1, -1, 0, 1]
+        XCTAssertTrue(chain.fits([moved]), "the same effect: no new chain")
+        chain.update([moved], pool: nil, position: .mix)
+        let responses = impulseResponse(chain, channels: 4, length: 16_384 + 512)
+        // After the one-buffer cross-fade, outputs 1–2 are untouched and 3–4 corrected.
+        let settled = responses.map { Array($0.dropFirst(512)) }
+        XCTAssertTrue(settled[0].allSatisfy { $0 == 0 })
+        XCTAssertTrue(settled[1].allSatisfy { $0 == 0 })
+        XCTAssertGreaterThan(settled[2].map(abs).max() ?? 0, 0)
+    }
+}

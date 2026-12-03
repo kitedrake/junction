@@ -93,22 +93,34 @@ enum CalibrationKernel {
     /// A kernel block (JKCorrection) for `channels` output channels at `sampleRate`, at `amount` (0…1): each corrected
     /// channel's biquads, the adjustment's included (the first JK_CORRECTION_MAX_SECTIONS the rate can carry), its delay in frames (at most
     /// `maxDelayFrames`) and level, and the preamp. Nil when memory runs out. The caller hands it to a chain or frees it.
+    ///
+    /// With a `map` (a calibration placed on some of an output's channels), chain channel `c` plays the profile's
+    /// channel `map[c]`, or passes untouched when it is negative (or beyond a per-channel profile's channels): the
+    /// preamp goes into each played channel's level, so it never reaches the channels the calibration doesn't own.
     static func block(_ profile: CalibrationProfile, amount: Double, channels: Int, sampleRate: Double,
-                      maxDelayFrames: Int) -> OpaquePointer? {
+                      maxDelayFrames: Int, map: [Int]? = nil) -> OpaquePointer? {
         let profile = profile.scaled(by: amount)
-        let corrected = profile.correctedChannels(of: channels)
-        guard corrected > 0, let block = jk_correction_create(UInt32(corrected)) else { return nil }
-        for c in 0..<corrected {
-            let channel = profile.channel(c)
-            let biquads = profile.coefficients(channel: c, sampleRate: sampleRate).prefix(Int(JK_CORRECTION_MAX_SECTIONS))
+        let plays: (Int) -> Bool = { $0 >= 0 && (profile.channels.count <= 1 || $0 < profile.channels.count) }
+        let size = map.map { map in (map.prefix(channels).lastIndex(where: plays) ?? -1) + 1 }
+            ?? profile.correctedChannels(of: channels)
+        guard size > 0, let block = jk_correction_create(UInt32(size)) else { return nil }
+        let preamp = map == nil ? 0 : profile.playedPreamp
+        for c in 0..<size {
+            let index = map?[c] ?? c
+            guard plays(index) else {
+                jk_correction_set_channel(block, UInt32(c), nil, 0, 0, 1)
+                continue
+            }
+            let channel = profile.channel(index)
+            let biquads = profile.coefficients(channel: index, sampleRate: sampleRate).prefix(Int(JK_CORRECTION_MAX_SECTIONS))
             let coefficients = biquads.flatMap { [$0.b0, $0.b1, $0.b2, $0.a1, $0.a2] }
             let delay = min(max(0, Int((channel.delay * sampleRate).rounded())), max(0, maxDelayFrames))
-            let level = Float(pow(10, channel.level / 20))
+            let level = Float(pow(10, (channel.level + preamp) / 20))
             if jk_correction_set_channel(block, UInt32(c), coefficients, UInt32(biquads.count), UInt32(delay), level) == 0 {
                 jk_correction_set_channel(block, UInt32(c), nil, 0, UInt32(delay), level)  // unusable filters: none
             }
         }
-        jk_correction_set_preamp(block, Float(pow(10, profile.playedPreamp / 20)))
+        jk_correction_set_preamp(block, map == nil ? Float(pow(10, profile.playedPreamp / 20)) : 1)
         return block
     }
 }
