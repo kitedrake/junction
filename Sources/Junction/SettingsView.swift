@@ -22,6 +22,7 @@ enum DockIcon {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(DockIcon.key) private var showsDockIcon = true
+    @AppStorage(QuitWarning.key) private var asksBeforeQuitting = true
     @State private var loginStatus = SMAppService.Status.notRegistered
     @State private var loginError: String?
 
@@ -53,8 +54,11 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Show in Dock", isOn: $showsDockIcon)
+                Toggle("Ask before quitting", isOn: $asksBeforeQuitting)
             } footer: {
-                Text("Junction keeps routing from the menu bar when its window is closed. Without the Dock icon, open the window and these settings from the menu bar icon.")
+                Text(model.placement.usesHelper && model.keepRoutingAfterQuit
+                     ? "Junction keeps routing from the menu bar when its window is closed, and Junction Helper keeps it going after you quit, so Junction doesn't ask. Without the Dock icon, open the window and these settings from the menu bar icon."
+                     : "Junction keeps routing from the menu bar when its window is closed; quitting stops the sound until it opens again, so it asks first and offers to close the window instead. Without the Dock icon, open the window and these settings from the menu bar icon.")
             }
             if model.driverInstaller != nil {
                 DriverInstallerSection()

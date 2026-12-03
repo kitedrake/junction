@@ -20,12 +20,13 @@ final class Updates: ObservableObject {
         return Updates()
     }()
 
+    private let delegate = UpdaterDelegate()
     private let controller: SPUStandardUpdaterController
     @Published private(set) var canCheck = false
     @Published private(set) var checksAutomatically = false
 
     private init() {
-        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        controller = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: delegate, userDriverDelegate: nil)
         let updater = controller.updater
         updater.publisher(for: \.canCheckForUpdates).receive(on: RunLoop.main).assign(to: &$canCheck)
         updater.publisher(for: \.automaticallyChecksForUpdates).receive(on: RunLoop.main).assign(to: &$checksAutomatically)
@@ -34,6 +35,13 @@ final class Updates: ObservableObject {
     func checkNow() { controller.checkForUpdates(nil) }
 
     func setChecksAutomatically(_ on: Bool) { controller.updater.automaticallyChecksForUpdates = on }
+}
+
+/// An update relaunching Junction quits it without asking first (see QuitWarning).
+private final class UpdaterDelegate: NSObject, SPUUpdaterDelegate {
+    func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+        MainActor.assumeIsolated { QuitWarning.quitsByItself = true }
+    }
 }
 
 /// "Check for Updates…" and "Check Automatically" in the app menu.

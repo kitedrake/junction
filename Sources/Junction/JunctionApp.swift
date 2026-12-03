@@ -139,6 +139,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Routing keeps running from the menu bar when the window is closed.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
+    /// Quitting silences the devices: Junction asks first and offers to close the window instead.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { QuitWarning.reply(model: AppModel.shared) }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated { AppModel.shared.stop() }
     }

@@ -125,7 +125,10 @@ without your voice chat, step by step.
   the devices as they are, which needs them set to the same rate.
 - **Routing** (toolbar power button, menu bar, ⇧⌘R) starts and stops everything. Junction keeps routing from the menu
   bar when the window is closed. **Settings** (⌘,) can open Junction at login (`SMAppService`; it then starts in the
-  menu bar without its window) and hide its Dock icon so it lives in the menu bar only.
+  menu bar without its window) and hide its Dock icon so it lives in the menu bar only. Quitting stops routing, so
+  while something plays ⌘Q asks first and offers **Close Window** instead (`QuitPrompt` in JunctionCore decides;
+  **Ask before quitting** in Settings, or "Don't ask again", turns it off). It never asks when macOS logs out,
+  restarts or shuts down, or when Junction quits by itself (an update relaunching it, uninstalling, snapshot mode).
 - **Routing in the background** (builds made with `ROUTING_HELPER=1`; off by default, release builds included, until
   it has been tried on a real Mac): routing runs in **Junction Helper**, a small helper without a Dock icon inside
   Junction.app. Settings says "Routing runs in the background" and has **Keep routing after quitting Junction**: with

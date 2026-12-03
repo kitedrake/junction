@@ -883,11 +883,16 @@ is.
 - The **power button** in the toolbar, **Routing › Routing On** (⇧⌘R), or the **menu bar icon** turn all routing on
   or off. When it's off, your virtual devices still exist but stay silent.
 - **Closing the window** keeps routing going from the menu bar. **Quitting** Junction stops it, unless routing runs in
-  the background with **Keep routing after quitting Junction** on (see below).
+  the background with **Keep routing after quitting Junction** on (see below). Your virtual devices stay, but no sound
+  passes through them until Junction opens again.
+- While something is playing, **⌘Q** (or Quit in the Dock or the menu bar icon) asks first: **Close Window** keeps
+  routing from the menu bar, **Quit** (or ⌘Q again) quits, **Cancel** keeps everything as it is. Tick **Don't ask
+  again**, or turn off **Ask before quitting** in Settings, to quit straight away. Junction doesn't ask when nothing is
+  playing, or when your Mac logs out, restarts or shuts down.
 - The menu bar icon also switches scenes and each virtual device on or off, and offers driver updates.
 - **Junction › Settings…** (also in the menu bar icon's menu) has **Open at login**, so routing is ready after a
-  restart (Junction then starts in the menu bar, without its window), and **Show in Dock**: turn it off to keep
-  Junction in the menu bar only. It also turns crash reports on (section 18) and uninstalls Junction (section 17); in
+  restart (Junction then starts in the menu bar, without its window), **Show in Dock**: turn it off to keep
+  Junction in the menu bar only, and **Ask before quitting**. It also turns crash reports on (section 18) and uninstalls Junction (section 17); in
   a Junction built with its driver installer, it shows whether the driver installs without a password (section 2). Its
   **MIDI** section lists your MIDI mappings (section 13).
 

@@ -1024,7 +1024,7 @@ final class AppModel {
                 ? "Its driver, helpers, saved setup and settings are gone. Move Junction to the Bin to finish."
                 : "Its driver and helpers are gone; your setup stays in case you install Junction again. Move Junction to the Bin to finish."
             done.runModal()
-            NSApp.terminate(nil)
+            QuitWarning.quitWithoutAsking()
             return
         }
         uninstall(rest)
