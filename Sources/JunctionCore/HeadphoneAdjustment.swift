@@ -56,8 +56,9 @@ extension CalibrationTarget {
 }
 
 extension CalibrationProfile {
-    /// Whether the profile offers tilt, bass and treble on top: a headphone preset (from the library or a file).
-    public var isAdjustable: Bool { kind == .headphones }
+    /// Whether the profile offers tilt, bass and treble on top: a headphone preset (from the library or a file), or
+    /// the user's own EQ.
+    public var isAdjustable: Bool { kind == .headphones || kind == .manual }
 
     /// The most sections the preset's own filters take on a channel (switched-off filters take none).
     public var presetSections: Int { channels.map { $0.filters.filter(\.isOn).count }.max() ?? 0 }

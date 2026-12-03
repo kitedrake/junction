@@ -79,6 +79,16 @@ extension Node {
     }
 }
 
+extension Node {
+    /// Puts a correction into the Calibration effect `effect` (or the first one, added when there is none), keeping
+    /// the user's own filters, tilt, bass and treble already on it (see `replacingCorrection`).
+    @discardableResult
+    public mutating func useCorrection(_ correction: CalibrationProfile, effect: UUID? = nil) -> UUID {
+        let current = effects.first { $0.id == effect && $0.kind == .calibration }?.calibration ?? calibrationEffect?.calibration
+        return setCalibration(current?.replacingCorrection(with: correction) ?? correction, effect: effect)
+    }
+}
+
 enum CalibrationKernel {
     /// A kernel block (JKCorrection) for `channels` output channels at `sampleRate`, at `amount` (0…1): each corrected
     /// channel's biquads, the adjustment's included (the first JK_CORRECTION_MAX_SECTIONS the rate can carry), its delay in frames (at most

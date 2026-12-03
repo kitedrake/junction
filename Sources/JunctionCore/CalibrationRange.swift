@@ -135,6 +135,44 @@ extension CalibrationProfile {
     }
 }
 
+extension CalibrationProfile {
+    /// Where a new calibration's own filters start: a low shelf, three bells and a high shelf across the range, all
+    /// switched off and flat, ready to switch on and move.
+    public static let starterBands: [CalibrationFilter] = [
+        (CalibrationFilter.Kind.lowShelf, 100.0), (.peaking, 250), (.peaking, 1_000), (.peaking, 4_000), (.highShelf, 8_000),
+    ].map { kind, frequency in
+        var filter = CalibrationFilter.custom(kind, frequency: frequency, gain: 0)
+        filter.isOn = false
+        return filter
+    }
+
+    /// A calibration with no correction yet: the user's own EQ, on a flat target, with the starter bands switched off.
+    /// It plays every channel exactly as it is until a band is switched on.
+    public static func empty(name: String = "Own EQ", date: Date = Date()) -> CalibrationProfile {
+        CalibrationProfile(name: name, kind: .manual, date: date, channels: [CalibrationChannel(filters: [])], preamp: 0,
+                           customFilters: starterBands)
+    }
+
+    /// Whether it corrects something of its own (a preset or a measurement), rather than being the user's own EQ only.
+    public var hasCorrection: Bool { kind != .manual }
+
+    /// A correction (a headphone preset, a measurement or an imported file) put into this calibration: the user's own
+    /// filters stay (unless the correction brings its own), and so do the tilt, bass and treble on a preset.
+    public func replacingCorrection(with correction: CalibrationProfile) -> CalibrationProfile {
+        var profile = correction
+        if profile.customFilters == nil { profile.customFilters = customFilters }
+        if profile.isAdjustable, profile.adjustment == nil, isAdjustable { profile.adjustment = adjustment }
+        return profile
+    }
+
+    /// The correction taken out: the user's own EQ again, with their filters, tilt, bass and treble.
+    public func withoutCorrection() -> CalibrationProfile {
+        var profile = CalibrationProfile.empty(date: date)
+        profile.customFilters = customFilters
+        return profile.adjusted(targetShape)
+    }
+}
+
 extension CalibrationFilter {
     /// A custom filter's starting point: a bell 3 dB up at Q 1.4, a shelf 3 dB up, or a cut (no gain) at Q 0.707.
     public static func custom(_ kind: Kind, frequency: Double, gain: Double = 3) -> CalibrationFilter {

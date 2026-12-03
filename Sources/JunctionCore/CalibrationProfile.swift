@@ -13,6 +13,9 @@ public struct CalibrationProfile: Codable, Hashable, Identifiable, Sendable {
         case headphones
         /// Fitted to a measurement exported by another program.
         case imported
+        /// No correction: the user's own EQ (their filters, tilt, bass and treble) and nothing else. Every calibration
+        /// starts this way (see `CalibrationProfile.empty`).
+        case manual
     }
 
     public var id: UUID

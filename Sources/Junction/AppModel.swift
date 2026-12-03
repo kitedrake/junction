@@ -1486,7 +1486,7 @@ final class AppModel {
                 profile.deviceUID = device.uid
                 profile.deviceName = device.name
             }
-            updateNode(node, "Import EQ File") { $0.setCalibration(profile, effect: effect) }
+            updateNode(node, "Import EQ File") { $0.useCorrection(profile, effect: effect) }
             endEditing()
         } catch {
             alert = error.localizedDescription
@@ -2394,7 +2394,7 @@ extension AppModel: SpeakerCalibrationHost {
     }
 
     func save(_ profile: CalibrationProfile, node: UUID, effect: UUID) {
-        updateNode(node, "Calibrate Speakers") { $0.setCalibration(profile, effect: effect) }
+        updateNode(node, "Calibrate Speakers") { $0.useCorrection(profile, effect: effect) }
         endEditing()
         speakerCalibration = nil
     }
@@ -2402,7 +2402,7 @@ extension AppModel: SpeakerCalibrationHost {
 
 extension AppModel: HeadphonePickerHost {
     func use(_ profile: CalibrationProfile, node: UUID, effect: UUID?) {
-        updateNode(node, "Use Headphone Preset") { $0.setCalibration(profile, effect: effect) }
+        updateNode(node, "Use Headphone Preset") { $0.useCorrection(profile, effect: effect) }
         endEditing()
         headphonePicker = nil
     }

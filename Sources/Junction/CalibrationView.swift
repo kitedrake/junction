@@ -917,6 +917,7 @@ private struct CalibrationFooter: View {
         case .speakers: "Speakers, measured in the room"
         case .headphones: profile.library == nil ? "Headphones, from an EQ file" : "Headphones, from the headphone library"
         case .imported: "From an imported measurement"
+        case .manual: "Your own EQ, no correction"
         }
         var parts = [kind, profile.date.formatted(date: .abbreviated, time: .omitted)]
         if let device = profile.deviceName ?? profile.deviceUID { parts.append("for \(device)") }
