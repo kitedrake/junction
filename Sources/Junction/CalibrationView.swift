@@ -426,9 +426,9 @@ struct CalibrateOutputsMenu: View {
             ForEach(outputs) { output in
                 let groups = model.calibrationGroups(output.id)
                 if groups.count == 1 {
-                    Button(model.info.name(output)) { model.calibrate(output.id, channels: groups[0]) }
+                    Button(model.info.title(output)) { model.calibrate(output.id, channels: groups[0]) }
                 } else {
-                    Menu(model.info.name(output)) {
+                    Menu(model.info.title(output)) {
                         ForEach(groups, id: \.self) { group in
                             Button(Editing.outputsTitle(group)) { model.calibrate(output.id, channels: group) }
                         }

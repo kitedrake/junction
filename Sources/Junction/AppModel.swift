@@ -1603,7 +1603,7 @@ final class AppModel {
     @discardableResult
     func calibrate(_ output: UUID, channels: [Int]) -> UUID? {
         guard let node = node(output), let canvas = node.canvas, !channels.isEmpty else { return nil }
-        let title = info.name(node)
+        let title = info.title(node)
         let name = calibrationGroups(output).count > 1 || graph.calibrationNodes(feeding: output).count > 0
             ? "\(title) \(Editing.outputsTitle(channels))" : title
         let inventory = inventory
@@ -1680,7 +1680,7 @@ final class AppModel {
             let outputs = wiring.channels.compactMap { $0 }
             let device = graph.virtualDevice(wiring.node.canvas ?? UUID())
             let here = wiring.node.canvas == canvas || device == nil ? "" : " (\(device!.name))"
-            return "\(Editing.outputsTitle(outputs)) of \(info.name(wiring.output))\(here)"
+            return "\(Editing.outputsTitle(outputs)) of \(info.title(wiring.output))\(here)"
         }
         let placed = graph.placements(of: id)
         if placed.isEmpty { return "Not placed" }
@@ -1894,7 +1894,7 @@ final class AppModel {
             return (0..<(graph.calibration(calibration)?.channels ?? 0)).map { k in outs.first { $0.from.channel == k }?.to.channel }
         })
         let note = wirings.count > 1
-            ? "This calibration plays on more than one output. Junction measures \(Editing.outputsTitle(channels)) of \(info.name(wiring.output))."
+            ? "This calibration plays on more than one output. Junction measures \(Editing.outputsTitle(channels)) of \(info.title(wiring.output))."
             : nil
         return (wiring.output, channels, note)
     }

@@ -63,8 +63,10 @@ enum Demo {
     static var speakerProfile: CalibrationProfile {
         var limits = CalibrationLimits()
         limits.highFrequency = 500
+        // `speakerPositions` is by position, then speaker; a profile takes each speaker's positions.
+        let captures = (0..<2).map { speaker in speakerPositions.map { $0[speaker] } }
         let profile = CalibrationProfile.speakers(name: "Desk", deviceUID: "demo.desk", deviceName: "Desk Interface",
-                                                  captures: speakerPositions, target: CalibrationTarget(tilt: -0.3),
+                                                  captures: captures, target: CalibrationTarget(tilt: -0.3),
                                                   limits: limits, sampleRate: 48_000,
                                                   date: Date(timeIntervalSinceReferenceDate: 815_000_000))
         return profile.withCustomFilters([CalibrationFilter.custom(.highPass, frequency: 45)])
@@ -388,7 +390,25 @@ enum Snapshot {
                            inventory: model.inventory)
                 let phones = Demo.place(Demo.calibration("Headphones", Demo.targetProfile, amount: 80), into: output,
                                         channels: [2, 3], graph: &graph, inventory: model.inventory)
+                // Saved into the Streaming scene (it doesn't show as changed), playing, and all of it in view.
+                if let scene = graph.scenes.first {
+                    graph.scenes[0] = RoutingScene(id: scene.id, name: scene.name, capturing: graph)
+                }
                 model.graph = graph
+                let savedMeters = model.meters, savedStatuses = model.statuses
+                var meters = savedMeters, statuses = savedStatuses
+                for node in graph.nodes where node.canvas == canvas && (node.isCalibration || node.id == output.id) {
+                    let channels = node.isCalibration ? 2 : 4
+                    for channel in 0..<channels {
+                        let level: Float = node.id == output.id ? (channel < 2 ? 0.3 : 0.16) : (node.id == phones.id ? 0.22 : 0.34)
+                        meters[PortKey(node: node.id, isOutput: false, channel: channel)] = level
+                        if node.isCalibration { meters[PortKey(node: node.id, isOutput: true, channel: channel)] = level * 0.9 }
+                    }
+                }
+                statuses[output.id] = SinkStatus(state: .running, latency: 0.0104, bufferFrames: 256)
+                model.setDemoState(inventory: model.inventory, statuses: statuses, meters: meters)
+                try? await Task.sleep(for: .milliseconds(300))
+                model.zoomToFit()
                 if let id = phones.calibrationID {
                     model.selection = .node(phones.id)
                     await both("calibration")
@@ -410,6 +430,8 @@ enum Snapshot {
                 }
                 model.workspace = .canvas
                 model.graph = saved
+                model.setDemoState(inventory: model.inventory, statuses: savedStatuses, meters: savedMeters)
+                model.viewport = CanvasViewport()
                 model.selection = nil
             }
             // A node renamed in place on the canvas.
