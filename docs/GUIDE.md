@@ -80,8 +80,8 @@ the sidebar and the canvas offer **Install Driver…**.
 </picture>
 
 - **Sidebar** (left): your **virtual devices**, each with an on/off switch, and your **scenes** (section 12). Below
-  them, everything you can add: **Sources** (System Audio, your input devices), **Apps** that have played sound, and
-  **Outputs** (speakers, headphones, interfaces).
+  them, everything you can add: **Sources** (System Audio, your input devices), **Apps** that have played sound,
+  **Outputs** (speakers, headphones, interfaces) and **Calibrations** (section 8).
 - **Canvas** (middle): every virtual device has its own canvas. Click a device in the sidebar to see it. Sources sit
   on the left and feed the device; outputs sit on the right and let you hear it. An audio interface with inputs and
   outputs appears as two items, its inputs on the left and its outputs on the right.
@@ -174,13 +174,15 @@ go; other virtual devices can't be dropped there, because devices never feed eac
 An audio interface or sound card with both inputs and outputs is listed twice in the sidebar: under **Sources** for
 its inputs and under **Outputs** for its outputs. On the canvas each is an item of its own, the inputs on the left and
 the outputs on the right, so your microphones can feed the device and the device can play on the same interface
-without cables crossing it. Each side has its own level, mute and effects; **Calibration** goes on the outputs.
+without cables crossing it. Each side has its own level, mute and effects; calibrations (section 8) go before the
+outputs.
 
 Setups from earlier versions of Junction had one item for both sides; they are converted when Junction opens them.
 An interface wired only one way becomes that side. One wired both ways becomes two items: its inputs where it was,
 and its outputs on the other side of the device, below what is there. Both keep the level, mute and effects the one
 item had (they used to work on both sides; remove any you don't want on one side), except **Calibration**, which
-goes to the outputs only. MIDI controls of its mute and effects work on both.
+goes to the outputs only (section 8 says how older setups' Calibration is converted). MIDI controls of its mute and
+effects work on both.
 
 ### An app through another virtual device
 
@@ -335,10 +337,9 @@ levels after the effects (the meters on the canvas do too). Some effects, such a
 little delay: the box says how much, and the delay under **Delay** includes it. Effects are saved with the setup and
 with scenes, and they keep working when Junction routes in the background.
 
-**Calibration** is offered on outputs only and has its own view: see section 8.
+Calibration isn't an effect: it is an item of its own on the canvas, with its own view (section 8).
 
-On the canvas, an item with effects lists them under its channels, in order (an output's Calibration has a line of
-its own, above them): a green dot when an effect is on, struck
+On the canvas, an item with effects lists them under its channels, in order: a green dot when an effect is on, struck
 through when it's bypassed. Click one to bypass it or turn it back on. When they don't all fit, the names get shorter,
 then the last ones show as **+2** (or the item says **4 effects**): click that to select the item and see them all in
 the inspector.
@@ -418,8 +419,9 @@ Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see 
   the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
 - The **effects** box lists the chain: click an effect to bypass it or turn it back on, and **Add Effect** to add one. Click
-  the strip's name to edit the effects' settings in the inspector. An output's **Calibration** chip opens the
-  Calibration view; right-click it to turn Calibration off or on.
+  the strip's name to edit the effects' settings in the inspector. An output's strip has a chip for each
+  calibration playing into it: click it to open the Calibration view, right-click it to
+  turn the calibration off or on. Calibrations have no strip of their own; their level is the cables' and **Amount**.
 
 Everything you change in the mixer changes the canvas, and the other way round, with the same undo.
 
@@ -440,58 +442,97 @@ Solo isn't kept when Junction restarts, and scenes don't change the monitor.
 
 ## 8. Calibrate headphones and speakers
 
-**Calibration** makes headphones or speakers sound flat, or the way you like them. Headphones use a parametric EQ
-preset for your model, chosen from the headphone library that comes with Junction or read from a file; speakers are
-measured in your room with a measurement microphone. Then you shape the **target**, what the output should sound
-like, with a tilt, bass, treble and filters of your own, right on the graph. Everything happens inside Junction: the
-only download is the headphone library's, and only when you ask for it.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-view-light.png">
-  <img src="screenshots/calibration-view-dark.png" alt="The Calibration view on the headphones: the output, correction and target menus and Amount along the top, a large graph of the preset, the target and the correction with two filter points, and the range, filter and target controls under it">
-</picture>
-
-### The Calibration view
-
-Click **Calibration** in the toolbar (or choose **View › Show Calibration**, ⌘3). You can also get there from:
-
-- the **Calibration line** on an output's node on the canvas, under its channels: click the name to open the view, or
-  the dot to turn Calibration off or on;
-- an output's context menu: **Calibrate…** (or **Edit Calibration…** once it has one);
-- an output's **Calibration** chip in the mixer (right-click it to turn Calibration off or on);
-- **Edit in Calibration View** in the inspector, which shows a small graph of the correction and the target's name.
+**Calibration** makes headphones or speakers sound flat, or the way you like them. A calibration is an EQ you place
+on the canvas between the virtual device and an output. It starts as an EQ of your own; you can then correct
+headphones with a parametric EQ preset for your model, chosen from the headphone library that comes with Junction or
+read from a file, or speakers with a measurement in your room with a measurement microphone. Then you shape the
+**target**, what they should sound like, with a tilt, bass, treble and filters of your own, right on the graph.
+Everything happens inside Junction: the only download is the headphone library's, and only when you ask for it.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-light.png">
-  <img src="screenshots/calibration-dark.png" alt="The headphones on the canvas with their Calibration line, and the inspector's Calibration summary: the preset's name, the target, a small graph and Edit in Calibration View">
+  <img src="screenshots/calibration-dark.png" alt="Stream Mix playing into an audio interface through two calibrations, Speakers on its outputs 1–2 and Headphones on 3–4, the Headphones calibration selected and its inspector showing its place, On, Amount, channels and a small graph">
 </picture>
 
-Pick the output from the menu at the top left. It lists the canvas's outputs (headphones, speakers, an interface's
-playback channels and **Default Output**) and follows the output you select on the canvas. An output without a
-correction offers **Choose Headphones…**, **Calibrate Speakers…** and **Import EQ File…**.
+### Calibrations on the canvas
+
+A calibration sits between the virtual device and some of an output's channels: the device's cables go into it, and
+it plays into those outputs. One audio interface can have speakers on outputs 1–2 with one calibration and headphones
+on outputs 3–4 with another, on the same output item.
+
+- **Calibrate…**: right-click an output on the canvas. When the virtual device plays into more than one pair of its
+  channels, pick the pair: **Outputs 1–2**, **Outputs 3–4**… A new calibration goes into those cables (their levels
+  stay), named after the output, and the Calibration view opens on it. It sounds the same as before until you switch
+  on a band, or choose headphones or measure speakers. **Calibrate Output** in the Calibration view does the same.
+- The sidebar's **Calibrations** section lists every calibration with where it plays. **New Calibration** makes one
+  that isn't placed yet. Drag one onto a cable from the virtual device to an output to put it into that cable's pair
+  of channels, or anywhere else on the canvas to wire it yourself. Its **+** places it on the canvas you are looking
+  at: into the selected output's first pair of channels the virtual device plays into straight, or beside the outputs.
+  Double-click it to open it in the Calibration view.
+- **Wiring by hand**: a calibration takes cables only from the virtual device, and plays only into outputs. An output
+  channel that a calibration plays into plays only that calibration: to change what it plays, connect into the
+  calibration instead. Cables keep their levels: a cable into the calibration and one out of it multiply.
+- A calibration's item shows a line under its channels: the dot turns it off or on, and the name (the correction's,
+  or **Own EQ**) opens the Calibration view. Its context menu has **Edit in Calibration View**, **Choose
+  Headphones…** and **Calibrate Speakers…**.
+- Its **inspector** renames it, turns it on or off, sets **Amount** and how many channels it has (two by default), and
+  shows a small graph with **Edit in Calibration View**. **Remove from Canvas** takes the item away and keeps the
+  calibration; **Delete…** deletes the calibration from every canvas.
+- **One calibration, several places**: the same calibration can be placed on several canvases (or copied and
+  pasted): it is one EQ, so a change shows everywhere it is placed, and so do On and Amount.
+- Removing a calibration's item, or deleting the calibration, wires the virtual device straight to the outputs it
+  played, at the same levels: you keep hearing them, uncorrected.
+- Calibration is controlled by MIDI like an effect: map its **On** switch in the inspector.
+
+Setups from earlier versions of Junction had Calibration as an effect on an output. They are converted when Junction
+opens them: each output's Calibration becomes a calibration named after the output, placed between the virtual device
+and the output, in the setup and in every scene, sounding the same. A Calibration that wasn't the first on its output,
+or wasn't on an output, becomes a calibration that isn't wired, so nothing is lost. A converted calibration now plays
+before the output's other effects.
+
+### The Calibration view
+
+Click **Calibration** in the toolbar (or choose **View › Show Calibration**, ⌘3). You can also get there from a
+calibration's item or chip (in the mixer), **Edit in Calibration View** in its inspector, or the sidebar.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-view-light.png">
+  <img src="screenshots/calibration-view-dark.png" alt="The Calibration view on the Headphones calibration: its menu, Amount and On along the top, the correction and target menus, a large graph of the preset, the target and the correction with two filter points, and the range, filter and target controls under it">
+</picture>
+
+The menu at the top left shows the calibration and where it plays. It follows the calibration you select on the
+canvas (or the first one playing into a selected output), and lists the others to pick instead (those on this canvas
+first); it also has **New Calibration**, **Calibrate Output**, **Rename…** and **Delete…**.
 
 Along the top:
 
-- **On** turns Calibration off and back on, to compare.
-- **Correction** shows the correction's name. Its menu chooses another one (**Choose Headphones…**, **Calibrate
-  Speakers…**, **Import EQ File…**), opens a speaker measurement's results again (**Adjust Measurement…**), saves the
-  correction as a text file (**Export EQ File…**) or takes Calibration off the output (**Remove Calibration**).
-- **Target** shows what the output aims for: **Flat**, a saved target's name, or **Custom** (see below). The save
-  button beside it keeps the current target.
 - **Amount** sets how much of the correction you hear: 100 % is the whole correction, 50 % half of every boost and
   cut, 0 % none. It scales the tilt, bass and treble too; your own filters always play in full. A low or high cut has
   no boost or cut to scale: it stays whole above 0 %.
+- **On** turns the calibration off and back on, to compare.
+- **Correction** shows the correction's name, or **None**. Its menu chooses one (**Choose Headphones…**, **Calibrate
+  Speakers…**, **Import EQ File…**), opens a speaker measurement's results again (**Adjust Measurement…**), saves the
+  correction as a text file (**Export EQ File…**) or takes it off (**Remove Correction**: your own filters, tilt, bass
+  and treble stay).
+- **Target** shows what the calibration aims for: **Flat**, a saved target's name, or **Custom** (see below). The save
+  button beside it keeps the current target.
+
+**Your own EQ.** A new calibration has no correction: it is an EQ of your own, with five bands ready on the graph, all
+switched off and flat (a low shelf at 100 Hz, bells at 250 Hz, 1 kHz and 4 kHz, a high shelf at 8 kHz). Switch one on
+and drag it (see [Target and your own filters](#target-and-your-own-filters)), or add others. When you later choose
+headphones, measure speakers or import an EQ file, the correction goes under your filters: they stay.
 
 The graph shows the curves its legend names, from 20 Hz to 20 kHz:
 
+- **your own EQ**: your **Target** (dashed) and what plays;
 - **headphones**: the **Preset** as it came (faint), your **Target** (dashed) and the **Correction** that plays;
 - **speakers**: what was **Measured**, the **Target**, the **Correction** (one per speaker where they differ) and the
   **Result** it should give.
 
-Under the graph are the range, your filters and the target's tilt, bass and treble. The bottom line credits a
-preset's author, warns when the output now plays on another device than the correction was made for, and counts the
-filters in use and the preamp (how far the level comes down to leave room for boosts). **Edit › Undo** takes back any
-change.
+Under the graph are the range (with a correction), your filters and the target's tilt, bass and treble. The bottom
+line credits a preset's author, warns when the calibration now plays on another device than the correction was made
+for, and counts the filters in use and the preamp (how far the level comes down to leave room for boosts). **Edit ›
+Undo** takes back any change.
 
 ### Headphones
 
@@ -505,17 +546,20 @@ change.
    with less of a peak that bothers you; the preset's own filters stay as they are, and **Reset** plays it exactly as
    it came.
 
-A correction is made for one device. When the output plays on another one (for example **Default Output** after you
-pick other headphones in Sound settings), the view warns you; choose the preset for those headphones (or measure
-those speakers) instead.
+A correction is made for one device. When the calibration plays on another one (for example into **Default Output**
+after you pick other headphones in Sound settings), the view warns you; choose the preset for those headphones (or
+measure those speakers) instead.
 
 ### Speakers
 
 You need a measurement microphone (one made for measuring, ideally with its own calibration file) on a stand or
 something steady, and a quiet room.
 
-1. In the Calibration view, choose **Calibrate Speakers…** (or right-click the speakers' output on the canvas and
-   choose **Calibrate Speakers…**). Calibration is added to the output if it has none.
+1. Put a calibration in front of the speakers (right-click their output and choose **Calibrate…**). Then choose
+   **Calibrate Speakers…** in the Calibration view's **Correction** menu, or in the calibration item's context menu.
+   Junction measures the outputs the calibration plays into: on an interface with speakers on outputs 3–4, it plays
+   its tones on outputs 3 and 4. (When the same calibration is placed on several outputs, the sheet says which one it
+   measures.)
 2. **Setup**: choose the microphone and, for an interface, the input it's plugged into. Click **Load…** beside
    **Calibration file** and pick the text file that came with your microphone (frequency and dB lines); without one,
    the microphone's own response is measured too, which matters most in the deep bass and the treble. Choose the
@@ -551,8 +595,8 @@ something steady, and a quiet room.
    measurements already made.
 6. While the results show you hear the correction. Switch **Before/After** to compare: **Before** turns the correction
    off and plays at the same loudness, so neither sounds better just for being louder.
-7. Click **Save**. The correction goes into the output's Calibration, with its measurements; **Edit › Undo** takes it
-   back. Later, **Adjust Measurement…** in the **Correction** menu opens the results again without measuring. The
+7. Click **Save**. The correction goes into the calibration, under your own filters, with its measurements; **Edit ›
+   Undo** takes it back. Later, **Adjust Measurement…** in the **Correction** menu opens the results again without measuring. The
    target, range and filters can also be changed straight in the Calibration view: the correction is fitted again
    from the same measurements.
 
@@ -614,19 +658,18 @@ don't fit don't play, and the view says so.
 </picture>
 
 **Saved targets.** Click the save button beside **Target** and give the target a name: it keeps the tilt, bass,
-treble and your filters, to use on any output (another pair of headphones, the speakers, another device's canvas).
+treble and your filters, to use on any calibration (another pair of headphones, the speakers).
 Saving under a name you already have replaces that target. The **Target** menu then lists it: choose it to put it on
-the output you're looking at, or **Flat** to take everything off. **Rename** and **Delete** in the same menu tidy the
-list; an output using a deleted target keeps sounding the same. When you change a saved target on an output, the
-menu says **Custom** until you save it again.
+the calibration you're looking at, or **Flat** to take everything off. **Rename** and **Delete** in the same menu tidy
+the list; a calibration using a deleted target keeps sounding the same. When you change a saved target on a
+calibration, the menu says **Custom** until you save it again.
 
 **Export EQ File…** saves the correction at full amount, with the target and your filters as extra filters after it,
 as a text file in the same format, to use elsewhere or keep. A speaker correction with different filters per channel
 asks which channel to export.
 
-Calibration adds no delay, works on every channel of the output (a correction made per channel works on those
-channels and leaves the others alone), and is switched off and controlled by MIDI like an effect. It sits in the
-output's effect chain in the inspector, so you can move it before or after other effects there.
+Calibration adds no delay and plays before the output's own effects. A headphone preset corrects every channel of
+the calibration alike; a speaker correction made per channel corrects each speaker on its own channel.
 
 ### Headphone presets
 
@@ -639,8 +682,8 @@ names them.
   <img src="screenshots/headphones-presets-dark.png" alt="Choose Headphones: the search results on the left, and on the right one model's two presets with their authors, both drawn on the graph">
 </picture>
 
-1. Choose **Choose Headphones…** in the Calibration view, or right-click an output on the canvas and choose **Choose
-   Headphones…** (an output without Calibration gets it when you use a preset).
+1. Choose **Choose Headphones…** in the Calibration view's **Correction** menu, or in a calibration item's context menu
+   (put a calibration in front of the headphones first: right-click their output and choose **Calibrate…**).
 2. Type your headphones' brand or model in the search field (case, accents and spaces don't matter: "studio40"
    finds "Studio 40"), and narrow the list with the type menu (over-ear, in-ear, earbuds…) if you like. Each result shows the
    brand, the model, its type and how many presets it has.
@@ -648,8 +691,8 @@ names them.
    for, and a link to the author's page when there is one. The selected preset's correction is drawn on the graph;
    tick others to draw them too (dashed) and compare them. A preset Junction can't run (one with a filter type it
    doesn't have) says why and can't be used.
-4. Pick a preset and click **Use**. It goes into the output's Calibration, named after the headphones; **Edit ›
-   Undo** takes it back out. **Amount** works as for any other preset.
+4. Pick a preset and click **Use**. It goes into the calibration, under your own filters, named after the headphones;
+   **Edit › Undo** takes it back out. **Amount** works as for any other preset.
 
 The Calibration view then shows who made the preset, its details, a link to the author's page and where it came from.
 Open **Choose Headphones…** again and it starts on the preset in use, marked **In use**.
@@ -757,7 +800,9 @@ cables, levels, mutes and effects.
 **What it leaves as it is**, so changing these never takes you out of a scene:
 
 - where nodes sit on the canvas, and the names you gave them;
-- **Calibration**: it belongs to your speakers or headphones, not to one setup, so switching never changes it;
+- what a **calibration** does: its EQ, correction, On and Amount belong to your speakers or headphones, not to one
+  setup, so switching never changes them. Where calibrations are placed and wired is part of the scene, like any
+  other item;
 - a device's name, channels, sample rate and direction, and the headphone monitor.
 
 **Using scenes**:
@@ -896,6 +941,7 @@ Sending a device's sound back into itself would make it ring louder and louder. 
   **Default Input** while that's the same device;
 - an app *through* a device counts as that device's sound: "Music through DJ Deck" can't go into DJ Deck, nor into a
   device that already feeds DJ Deck;
+- a calibration plays its virtual device's sound, so what comes out of it counts as that device's sound too;
 - a headphone monitor never plays into one of Junction's devices: if Sound settings point Default Output at one, the
   monitor stops and says why in its strip.
 

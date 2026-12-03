@@ -24,9 +24,12 @@ without your voice chat, step by step.
   it on another channel to move it, or on empty canvas (it turns red) to remove it. Clicking a cable and pressing
   Delete works too, and right-clicking the device offers **Disconnect** for each node wired to it. Meters show levels;
   cables glow with the audio they carry; dashed cables carry nothing right now (an end is missing or routing is off).
-- **Calibration** (⌘3): makes headphones or speakers sound flat, or the way you like them, in a view of its own
-  beside the canvas and the mixer. Pick an output at the top of the view (it follows the output selected on the
-  canvas); one without a correction offers the ways to get one. **Headphones** use a parametric EQ preset, chosen
+- **Calibration** (⌘3): makes headphones or speakers sound flat, or the way you like them. A calibration is an EQ
+  placed on the canvas between the virtual device and some of an output's channels, so one audio interface can have
+  speakers on outputs 1–2 and headphones on 3–4, each with its own (see below). It is edited in a view of its own
+  beside the canvas and the mixer, whose menu picks the calibration (it follows the selection on the canvas). A new
+  calibration is an EQ of your own: five bands (a low shelf, three bells, a high shelf) ready on the graph, switched
+  off and flat. A correction goes under your filters: **Headphones** use a parametric EQ preset, chosen
   from a library of thousands of ready-made presets (**Choose Headphones…**, below) or read from a text file
   (**Import EQ File…**; the usual "Preamp: …" and "Filter 1: ON PK Fc … Gain … Q …" lines, with bells, shelves and
   12 dB/octave low and high cuts). **Speakers** are measured in the room: **Calibrate Speakers…** opens a guided
@@ -37,8 +40,9 @@ without your voice chat, step by step.
   Last** and dropping a position. The results show, per speaker, the average and each position, the target, the
   correction and the predicted result; tilt, bass and treble shelves, the range (dragged on the graph), the most
   boost, the number of filters and lining the speakers up (delay and level) refit at once from the saved
-  measurements, and a **Before/After** switch compares with the correction off at matched loudness. **Save** puts
-  the profile into the output (undoable); **Adjust Measurement…** reopens the results later without measuring.
+  measurements, and a **Before/After** switch compares with the correction off at matched loudness. The sweep
+  plays on the device outputs the calibration is wired to (outputs 3–4 on an interface, say). **Save** puts the
+  profile into the calibration (undoable); **Adjust Measurement…** reopens the results later without measuring.
   - **The graph** fills most of the view: the preset, your target and the correction that plays (headphones), or
     the measurement, the target, the correction and the predicted result (speakers), from 20 Hz to 20 kHz.
   - **Range**: drag the graph's two edges to limit the correction (only the bass, say); outside them the sound
@@ -51,19 +55,25 @@ without your voice chat, step by step.
     right-click it to change its type, turn it off or delete it (Delete works too). The bar under the graph takes
     exact values for the selected filter. On headphones the target plays on top of the preset; a speaker
     correction is fitted again to reach it. The **Target** menu shows Flat, a saved target's name or Custom;
-    **Save Target…** (the save button beside it) keeps the current one by name, to use on any output, and the menu
+    **Save Target…** (the save button beside it) keeps the current one by name, to use on any calibration, and the menu
     renames and deletes them. Saved targets live in `targets.json` beside the setup.
   - **Amount** scales the correction with its tilt and shelves (your filters always play in full), the switch turns
     it off, and **Export EQ File…** saves it as text (per channel for speakers), target included. The footer credits
-    a preset's author, warns when the output now plays on another device than the profile's (Default Output
-    follows Sound settings), and counts the filters in use and the preamp.
+    a preset's author, warns when the calibration now plays on another device than the profile's (Default Output
+    follows Sound settings), and counts the filters in use and the preamp. **Remove Correction** goes back to your
+    own EQ.
 
-  Calibration belongs to its output: the output's node shows a Calibration line under its channels (the dot turns
-  it on or off, the name opens the view), the node's context menu has **Calibrate…** or **Edit Calibration…**, the
-  mixer strip's Calibration chip opens the view, and the inspector shows a small graph with **Edit in Calibration
-  View**. It stays in the output's effect chain, so it can still be moved before or after other effects. The
-  correction is a cascade of minimum-phase filters, so it adds no delay. Everything runs inside Junction: the only
-  download is the headphone library's, when you ask for it.
+  **Calibrations on the canvas**: right-click an output and choose **Calibrate…** (by channel pair when the device
+  plays into several): a new calibration goes into those cables, levels kept, and the view opens on it. The sidebar's
+  **Calibrations** section lists them with where they play; drag one onto a device-to-output cable, or click **+**,
+  to place it. A calibration takes cables only from the virtual device and plays only into outputs; an output
+  channel it plays into plays only it. Its node shows a line under its channels (the dot turns it on or off, the name
+  opens the view); its inspector renames it and sets On, Amount and its channel count, with a small graph; the mixer
+  shows a chip per calibration on the output strip it plays into. The same calibration can be placed on several
+  canvases: it is one EQ, and On and Amount apply everywhere. Removing its node, or deleting it, wires the device
+  straight to those outputs again at the same levels. It plays before the output's own effects; the correction is a
+  cascade of minimum-phase filters, so it adds no delay. Where calibrations are wired is part of a scene; their EQ is
+  not. Everything runs inside Junction: the only download is the headphone library's, when you ask for it.
 - **Effects**: every node has an effect chain in its inspector. On a source it processes that source before the mix;
   on the virtual device, the mix before it goes into the device (what apps recording it hear); on an output, what it
   receives. Gain, pan, mono and a noise gate are built in; a high-pass filter, a three-band equalizer, a compressor
@@ -71,11 +81,11 @@ without your voice chat, step by step.
   levels after the chain and the delay it adds (also counted in the destination's delay), and each effect's CPU share
   and delay while it runs. On the canvas, a node with effects lists them in a row under its channels; clicking one
   bypasses it or turns it back on.
-- **Headphone presets**: **Choose Headphones…** (in the Calibration view, or an output's context menu, which adds
-  Calibration if there is none) opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
+- **Headphone presets**: **Choose Headphones…** (in the Calibration view, or a calibration node's context menu)
+  opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
   an open headphone EQ database, credited in the app. Search by brand or model and filter by type; each result shows
   its brand, model, type and number of presets. The chosen headphones' presets show their authors first, with their
-  details and links, and are compared as curves on one graph. **Use** loads one into Calibration (undoable), and the
+  details and links, and are compared as curves on one graph. **Use** loads one into the calibration (undoable), and the
   sheet reopens on the preset in use; the Calibration view credits its author. The library updates only when you click
   **Update Library** (in the sheet or Settings, with progress, Cancel and errors), which keeps the current copy if the
   download fails its checks. Settings › Headphone Library shows the copy in use and the licences of its data and code.
@@ -86,7 +96,7 @@ without your voice chat, step by step.
   installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
   plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
 - **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
-  mute, solo, meters and effects (an output's Calibration chip opens the Calibration view), editing the same graph as
+  mute, solo, meters and effects (an output's calibration chips open the Calibration view), editing the same graph as
   the canvas; plus a **headphone monitor** per device with
   its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
 - **Navigation**: zoom about the pointer with a pinch or ⌘-scroll, or with ⌘+, ⌘−, ⌘0 (actual size) and ⌥⌘0 (fit);
@@ -190,9 +200,9 @@ Next to it, three more sheets build a virtual microphone (an input-only device) 
 ### Scenes
 
 A **scene** is a saved copy of the setup to switch back to in one step: which virtual devices are on, their volumes
-and mutes, and every canvas with its cables, levels, mutes and effects. Where nodes sit, their names and Calibration
-(which belongs to the speakers or headphones) don't count: changing them keeps you in the scene, and switching leaves
-them as they are. **New Scene from Current Setup…** (Routing menu, the sidebar's Scenes section) saves one; switch
+and mutes, and every canvas with its cables, levels, mutes and effects, calibration nodes and their wiring included.
+Where nodes sit, their names and what a calibration does (its EQ, On and Amount, which belong to the speakers or
+headphones) don't count: changing them keeps you in the scene, and switching leaves them as they are. **New Scene from Current Setup…** (Routing menu, the sidebar's Scenes section) saves one; switch
 between them from the **Routing** menu (⌃⌘1…⌃⌘9), the **menu bar** icon or the sidebar, where a scene's context menu
 also updates, renames or deletes it. Changes made after switching show the scene as changed, with **Update** to keep
 them in it. Switching changes only the canvases that differ: sinks that stay the same keep playing (with their new
@@ -331,6 +341,10 @@ Three parts (five with the helpers):
    and, with conversion off, sample-rate mismatches. Each source gets a slot of lanes in its sink, one per channel its
    cables use, after all the input channels; routes read the lanes. A source's effects run on its lanes, the sink
    node's effects (the virtual device's, or an output's) after the mix. Effects aren't part of a sink's structure.
+   Calibration nodes aren't sinks: in each output's plan, device → calibration → output collapses into a route from
+   the device's channel to the output's, the two cables' gains multiplied, and the calibration becomes a stage at the
+   front of the output's chain with a map from the output's channels to the calibration's (`CalibrationStage`;
+   unmapped channels pass through untouched). Cables into a calibration nothing plays out of are idle.
 3. **Router** (`Router.swift` + the C kernel in `Sources/JunctionKernel`): builds the taps and aggregate devices and
    runs one IOProc per sink. The IOProc is plain C (no Swift reference counting, locks or allocation on the audio
    thread): it copies aggregate input channels to sink output channels with gains that glide over one buffer, and
@@ -369,8 +383,10 @@ Three parts (five with the helpers):
    gains in dB, and the preamp with them), swapped in with one atomic exchange without rebuilding the sink; the
    audio thread runs the old and new settings side by side for one buffer and cross-fades between them, the new
    filters starting from the old ones' signals. An old block is freed once a cycle that began after the swap has
-   finished. A profile with one channel corrects every channel; one with several (speakers) corrects that many and
-   the rest pass through; without a profile everything passes through. The stage reports no delay of its own.
+   finished. A calibration stage's map says which calibration channel each output channel plays (or none: it passes
+   through with no filters, delay or level change); a profile with one channel corrects every mapped channel, one
+   with several (speakers) channel by channel; a map change swaps the block like any other change. The stage reports
+   no delay of its own.
    Each chain's `kAudioUnitProperty_Latency` is added to the sink's delay estimate and shown on its node. Meters on
    sources and sinks are taken after their effects. Effects run wherever routing runs (Junction Helper or the app).
    **Plugins** (`Plugins.swift`, `PluginWindows.swift`): the picker lists `kAudioUnitType_Effect` components from
@@ -452,7 +468,14 @@ Schema 9 adds, both optional, a node's own `name` (a virtual device keeps its na
 (`highPass`, 12 dB/octave) among a profile's filters; schema 8 files load unchanged, and a development build's names
 and low cuts are dropped. Schema 10 adds `activeScene`, optional: the scene last switched to, saved or updated, so
 a setup changed since shows as that scene changed (dropped when its scene is gone), and an effect's optional
-`channels`, the chain channels chosen for a plugin that doesn't take them all; schema 9 files load unchanged. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
+`channels`, the chain channels chosen for a plugin that doesn't take them all; schema 9 files load unchanged.
+Schema 11 makes Calibration a node: `calibrations` lists them (each a Calibration effect, which keeps the ID MIDI
+mappings and fader keys use, with a `name` and `channels`), and a `calibration` node points to one by ID. Each
+output's Calibration effect in an older file becomes a calibration named after the output and a node spliced into the
+output's device cables, in the setup and in every scene (which keep the Calibration the setup has, as switching did),
+calibration channel k being the output's k-th wired channel, with per-channel profiles renumbered to match; a second
+Calibration on an output, one on another node, or one on an output nothing plays into becomes an unwired calibration
+node. IDs are derived from the originals, so the setup and its scenes make the same ones. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
 shelves, and filters; a file that can't be read is put aside as `targets.json.unreadable`. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
@@ -476,7 +499,7 @@ A hardware device is saved by its Core Audio UID, with its name and channels. A 
 UID: macOS builds a USB device's UID from its serial number or, without one, from the port it is plugged into. When a
 device the setup names is missing and one device that wasn't there before appears under its name, unused by the
 setup, `Graph.returnedDevices` matches them and `Graph.adopt` points the nodes on the canvases and in scenes, the
-monitor and Calibration made for it at the new UID (logged in the Routing Log). A name that two missing or two newly
+monitor and calibrations made for it at the new UID (logged in the Routing Log). A name that two missing or two newly
 appeared devices share is left alone, and while Junction runs, an identical device that was already plugged in isn't
 taken over (at launch every device counts as new). Undo keeps the new UID while the old one stays missing.
 
@@ -509,7 +532,11 @@ device-side tests split an old
 setup's interface wired both ways (cables, effects, level, MIDI, monitor send, scene, places without overlaps) and
 check the plan routes the same cables, with Calibration no longer on the inputs. The returning-device tests bring an
 interface back under a new UID (nodes, scene, monitor, Calibration, the plan) and check that names shared by two
-devices, devices already plugged in or in use, and Junction's own devices are left alone. The engine tests drive chains with a
+devices, devices already plugged in or in use, and Junction's own devices are left alone. The calibration-node tests
+put two calibrations on one four-output interface (routes, stage maps, placement), multiply levels (the floor stays
+silent), check every wiring refusal and the loop guard through a calibration, bridge the outputs when a node or a
+calibration goes, and convert schema 10 setups (renumbered profiles, MIDI, scenes still current, the same result
+twice). The engine tests drive chains with a
 fake effect (order, bypass, swapping while rendering, no allocation on the rendering thread, counted through
 libmalloc's logging hook) and render Apple's four units, which needs no permission. Calibration's tests compare the
 correction stage's response (an impulse through the kernel, read at the grid's frequencies) with the profile's
@@ -548,8 +575,9 @@ records its input, and restores the device list. It needs microphone permission 
 `--device-test` checks that Core Audio follows the driver (a temporary device appears, is renamed, changes channels
 and rate, reports a rate set from outside, disappears and returns); it opens no audio and needs no permission.
 
-**Speaker and headphone calibration**: the Calibration effect runs profiles, loads headphone EQ presets and measures
-speakers through the Calibrate Speakers sheet. JunctionCore has the maths, without device access
+**Speaker and headphone calibration**: calibration nodes run profiles, load headphone EQ presets and measure
+speakers through the Calibrate Speakers sheet, which plays its sweep on the device outputs the calibration is wired
+to. JunctionCore has the maths, without device access
 (`Calibration*.swift`): an exponential sine sweep (20 Hz to 20 kHz or 0.45 × the rate)
 with its regularised inverse and deconvolution to an impulse response, arrival-time detection, the response on a
 fixed 240-point log grid through a frequency-dependent window, 1/3-, 1/6- and 1/12-octave smoothing, level-matched
