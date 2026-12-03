@@ -437,6 +437,14 @@ canvas's own (using the ID of the monitor), fed by copies of the cables into the
 without the sources' levels, mutes or effects; it never plays into one of Junction's devices (`Rules.monitorProblem`,
 also checked by the planner while Default Output points at one), so it can't close a loop.
 
+A hardware device is saved by its Core Audio UID, with its name and channels. A device can come back under another
+UID: macOS builds a USB device's UID from its serial number or, without one, from the port it is plugged into. When a
+device the setup names is missing and one device that wasn't there before appears under its name, unused by the
+setup, `Graph.returnedDevices` matches them and `Graph.adopt` points the nodes on the canvases and in scenes, the
+monitor and Calibration made for it at the new UID (logged in the Routing Log). A name that two missing or two newly
+appeared devices share is left alone, and while Junction runs, an identical device that was already plugged in isn't
+taken over (at launch every device counts as new). Undo keeps the new UID while the old one stays missing.
+
 Faders (levels, pan, monitor sends, effect settings, device volumes, and MIDI controllers' levels) don't change the
 graph while they move: changing it redraws most of the window, about 100 ms, which capped a fader at about ten steps a
 second. `AppModel.moveFader` keeps each move in `FaderMoves`, sends the router and the helper the graph with the moves
@@ -461,7 +469,9 @@ address and undefined-behaviour sanitizers with random buffer sizes, stalls on e
 rates, then swaps effect chains (random built-in effects, before and after the mix) from one thread while another
 renders through them, so a chain freed too early shows up as a use-after-free. The device-side tests split an old
 setup's interface wired both ways (cables, effects, level, MIDI, monitor send, scene, places without overlaps) and
-check the plan routes the same cables, with Calibration no longer on the inputs. The engine tests drive chains with a
+check the plan routes the same cables, with Calibration no longer on the inputs. The returning-device tests bring an
+interface back under a new UID (nodes, scene, monitor, Calibration, the plan) and check that names shared by two
+devices, devices already plugged in or in use, and Junction's own devices are left alone. The engine tests drive chains with a
 fake effect (order, bypass, swapping while rendering, no allocation on the rendering thread, counted through
 libmalloc's logging hook) and render Apple's four units, which needs no permission. Calibration's tests compare the
 correction stage's response (an impulse through the kernel, read at the grid's frequencies) with the profile's

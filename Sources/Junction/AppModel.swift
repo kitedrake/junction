@@ -133,6 +133,9 @@ final class AppModel {
     @ObservationIgnored private var restartWatcher: HAL.SystemWatcher?
     /// Watches the rate and channel layout of every device a sink uses, so a change rebuilds that sink at once.
     @ObservationIgnored private var deviceWatcher: HAL.DeviceWatcher?
+    /// Devices that came back under a new ID while Junction ran (old ID → the device), so undoing past that
+    /// doesn't bring back the old ID.
+    @ObservationIgnored private var returnedDevices: [String: DeviceInfo] = [:]
     @ObservationIgnored private var watchedUIDs: Set<String> = []
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     /// When each running app or System Audio node last carried sound (or started running).
@@ -191,6 +194,8 @@ final class AppModel {
             // Undo puts back the canvases; whether routing is on stays as it is.
             var restored = restored
             restored.isRoutingOn = graph.isRoutingOn
+            // A device that came back under a new ID keeps it: its old ID would be "Not connected" again.
+            restored.adopt(returnedDevices.filter { inventory.device($0.key) == nil && inventory.device($0.value.uid) != nil })
             graph = restored
             historyVersion += 1
         })
@@ -499,9 +504,20 @@ final class AppModel {
             return
         }
         let driverAppeared = !inventory.driver.isInstalled && fresh.driver.isInstalled
+        let previous = inventory
         inventory = fresh
-        // Remember the current shape of devices on the canvas, for when they are unplugged.
         var updated = graph
+        // A device back under a new ID (plugged into another port, hub or dock) takes its old place.
+        let returned = updated.returnedDevices(in: fresh, previous: previous)
+        if !returned.isEmpty {
+            updated.adopt(returned)
+            for (old, device) in returnedDevices { if let newer = returned[device.uid] { returnedDevices[old] = newer } }
+            returnedDevices.merge(returned) { $1 }
+            for device in returned.values.sorted(by: { $0.name < $1.name }) {
+                note("\(device.name) is back under a new ID from macOS; Junction uses it again")
+            }
+        }
+        // Remember the current shape of devices on the canvas, for when they are unplugged.
         for index in updated.nodes.indices {
             guard case .device(let ref) = updated.nodes[index].kind, let live = fresh.device(ref.uid), live.ref != ref else { continue }
             updated.nodes[index].kind = .device(live.ref)

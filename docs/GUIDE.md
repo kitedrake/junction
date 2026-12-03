@@ -823,7 +823,7 @@ there is one, is offered as above.
 | Dropouts since adding a plugin | Look at the plugin's box: "holding up the audio" means it takes too long; click **Bypass**, choose a bigger **Buffer size**, or try another plugin. The **Delay** box of the device or output counts overloads. |
 | A plugin's window doesn't open | It opens while the plugin runs: turn routing on and connect its item. With routing in the background the window belongs to Junction Helper and may be behind other windows. |
 | The volume keys don't change a virtual device | Virtual devices have no volume control yet; use the level faders in Junction. |
-| A device or interface shows "Not connected" | It's unplugged or off. Its cables come back to life when it returns. |
+| A device or interface shows "Not connected" | It's unplugged or off. Its cables come back to life when it returns, also in another USB port, hub or dock, where macOS may give it a new ID (the Routing Log notes it). Two identical devices plugged back in at once can't be told apart: drag the one you want from the sidebar and wire it again. |
 | A virtual device switched sample rate on its own | Other apps (Audio MIDI Setup, a DAW) can set it, and macOS restores the last rate it remembers. Junction follows such changes; set the rate you want in the inspector. |
 | Something stops or comes back on its own | Open **Routing › Show Routing Log** (⌥⌘L). It lists what Junction started, rebuilt or retried, and why. |
 | Junction's window is slow or stops responding | The Routing Log notes each time the window stopped responding for a second or more, how long it lasted and how much memory Junction used, and Junction's memory each time it passes another gigabyte. Include **Copy Report** when you report it. |
