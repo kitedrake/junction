@@ -637,8 +637,6 @@ private struct RangeLine: View {
     let profile: CalibrationProfile
     let effect: UUID
     let node: UUID
-    @State private var explains = false
-
     var body: some View {
         let range = model.calibrationRange(effect, of: profile)
         let low = range.low.map(CalibrationLimits.label) ?? (CalibrationEditor.refits(profile) ? "the speaker's limit" : "20 Hz")
@@ -649,23 +647,10 @@ private struct RangeLine: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
-            Button {
-                explains.toggle()
-            } label: {
-                Image(systemName: "info.circle")
-            }
-            .buttonStyle(.borderless)
-            .help("What the range does")
-            .accessibilityLabel("About the range")
-            .popover(isPresented: $explains, arrowEdge: .bottom) {
-                Text(CalibrationEditor.refits(profile)
-                     ? "The correction works only between the graph's two edges: drag them to choose. Outside, the sound stays as it is. Your measurements are fitted again within the range. With the bottom edge at the far left, the correction starts where the speakers do (their −6 dB point)."
-                     : "The correction works only between the graph's two edges: drag them to choose. Outside, the sound stays as it is. The preset is fitted to its own curve within the range. Your target and filters play everywhere.")
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 280)
-                    .padding(12)
-            }
+            InfoButton(text: CalibrationEditor.refits(profile)
+                       ? "The correction works only between the graph's two edges: drag them to choose. Outside, the sound stays as it is. Your measurements are fitted again within the range. With the bottom edge at the far left, the correction starts where the speakers do (their −6 dB point)."
+                       : "The correction works only between the graph's two edges: drag them to choose. Outside, the sound stays as it is. The preset is fitted to its own curve within the range. Your target and filters play everywhere.",
+                       label: "About the range")
             if model.pendingFits[effect] != nil {
                 ProgressView().controlSize(.mini)
                 Text("Fitting…").font(.caption).foregroundStyle(.secondary)

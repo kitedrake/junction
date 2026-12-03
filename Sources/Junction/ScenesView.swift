@@ -88,13 +88,6 @@ struct ScenesSection: View {
                         }
                     }
                     Spacer(minLength: 4)
-                    if model.midiLearning == .scene(scene.id) {
-                        Image(systemName: "pianokeys.inverse").symbolEffect(.pulse).foregroundStyle(.tint)
-                            .help("Move a control on your MIDI controller to switch to this scene")
-                    } else if let mapping = model.midiMapping(for: .scene(scene.id)) {
-                        Image(systemName: "pianokeys").foregroundStyle(.secondary)
-                            .help("MIDI: \(mapping.trigger.title)")
-                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -110,6 +103,13 @@ struct ScenesSection: View {
                     .controlSize(.small)
                     .help("Keep the changes in \(scene.name)")
                     .accessibilityLabel("Update \(scene.name) from Current Setup")
+            }
+            if model.midiLearning == .scene(scene.id) {
+                Image(systemName: "pianokeys.inverse").symbolEffect(.pulse).foregroundStyle(.tint)
+                    .help("Move a control on your MIDI controller to switch to this scene")
+            } else if let mapping = model.midiMapping(for: .scene(scene.id)) {
+                Image(systemName: "pianokeys").foregroundStyle(.secondary)
+                    .help("MIDI: \(mapping.trigger.title)")
             }
         }
         .contextMenu {

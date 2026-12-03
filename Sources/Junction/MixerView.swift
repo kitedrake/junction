@@ -221,13 +221,16 @@ private struct PanKnob: View {
         VStack(spacing: 1) {
             if strip.hasPan, let saved = Mixer.pan(strip.node, graph: model.graph) {
                 let pan = model.fader(AppModel.panKey(node: strip.node)).value ?? saved
-                Slider(value: Binding(get: { pan }, set: { model.setPan(($0 * 20).rounded() / 20, of: strip.node) }),
-                       in: -1...1, onEditingChanged: { if !$0 { model.endEditing() } })
+                // ⌘- or ⌥-click (or drag) centres it.
+                Slider(value: Binding(get: { pan }, set: { value in
+                    let centres = !NSEvent.modifierFlags.intersection([.command, .option]).isEmpty
+                    model.setPan(centres ? 0 : (value * 20).rounded() / 20, of: strip.node)
+                }), in: -1...1, onEditingChanged: { if !$0 { model.endEditing() } })
                     .controlSize(.mini)
                     .onTapGesture(count: 2) { model.setPan(0, of: strip.node); model.endEditing() }
                     .accessibilityLabel("\(title) pan")
                     .accessibilityValue(Mixer.panText(pan))
-                    .help("Pan: sets the levels of the cables to the left and right channels. Double-click to center.")
+                    .help("Pan: sets the levels of the cables to the left and right channels. Double-click, ⌘-click or ⌥-click to center.")
                 Text(Mixer.panText(pan))
                     .font(.system(size: 10).monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -243,7 +246,7 @@ private struct PanKnob: View {
     }
 }
 
-/// A level fader standing up: drag to change, double-click (or Option-click) for 0 dB.
+/// A level fader standing up: drag to change, double-click (or ⌘- or ⌥-click) for 0 dB.
 struct VerticalFader: View {
     @Environment(AppModel.self) private var model
     let dB: Double
@@ -280,7 +283,7 @@ struct VerticalFader: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if NSEvent.modifierFlags.contains(.option) { onChange(0); return }
+                        if !NSEvent.modifierFlags.intersection([.command, .option]).isEmpty { onChange(0); return }
                         let base = start ?? dB
                         if start == nil { start = dB }
                         let span = Self.range.upperBound - Self.range.lowerBound
@@ -296,7 +299,7 @@ struct VerticalFader: View {
         }
         .frame(width: 26)
         .frame(minHeight: 60)
-        .help("Drag to change the level. Double-click or Option-click for 0 dB.")
+        .help("Drag to change the level. Double-click, ⌘-click or ⌥-click for 0 dB.")
         .accessibilityElement()
         .accessibilityLabel(label)
         .accessibilityValue(Gain.text(dB))

@@ -411,13 +411,13 @@ Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see 
   <img src="screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, the microphone, Music through DJ Deck, the device and the headphones, with the microphone soloed on the monitor">
 </picture>
 
-- The **fader** is the item's level, and **M** its mute: the same ones as in the inspector. Double-click or
-  Option-click a fader for 0 dB.
+- The **fader** is the item's level, and **M** its mute: the same ones as in the inspector. Double-click,
+  Option-click or Command-click a fader for 0 dB.
 - **Pan** appears where the item's cables reach both a left and a right channel (a source into the device's channels
   1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
-  the canvas too. Double-click it to center.
+  the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
-- The **effects** box lists the chain: click an effect to bypass it or turn it back on, and **Add** to add one. Click
+- The **effects** box lists the chain: click an effect to bypass it or turn it back on, and **Add Effect** to add one. Click
   the strip's name to edit the effects' settings in the inspector. An output's **Calibration** chip opens the
   Calibration view; right-click it to turn Calibration off or on.
 
@@ -993,7 +993,7 @@ report as Copy Report, followed by the crash log macOS wrote. Nothing is sent un
 | Back from the channels to the canvas | Escape |
 | Stop MIDI Learn | Escape (while its banner shows) |
 | Tidy Up | ⌃⌘T |
-| Reset a fader to 0 dB | Option-click, Command-click or double-click |
+| Reset a fader to 0 dB, or center a pan | Option-click, Command-click or double-click |
 | Add something where you click | Right-click the canvas |
 | Add something where you drop it | Drag it from the sidebar (onto a cable to put it on that cable) |
 | Remove a cable | Drag it off its input onto empty canvas |

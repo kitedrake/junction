@@ -13,10 +13,15 @@ struct InfoButton: View {
         Button {
             shown.toggle()
         } label: {
+            // Small and raised, like a superscript beside the title.
             Image(systemName: "info.circle")
+                .font(.system(size: 9, weight: .medium))
                 .foregroundStyle(.secondary)
+                .frame(width: 12, height: 12)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
+        .offset(y: -4)
         .help(text)
         .accessibilityLabel(label)
         .popover(isPresented: $shown, arrowEdge: .bottom) {
@@ -35,7 +40,7 @@ struct TitleWithInfo: View {
     let info: String
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Text(title)
             InfoButton(text: info, label: "About \(title.lowercased())")
         }
@@ -55,7 +60,7 @@ struct SettingRow<Content: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             Text(title).lineLimit(1)
             if let info { InfoButton(text: info, label: "About \(title.lowercased())") }
             Spacer(minLength: 8)

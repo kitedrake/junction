@@ -455,14 +455,8 @@ private struct EffectsSection: View {
         // Sources are metered on their way out (after their effects); the device and outputs on their way in.
         let metersOutput = !model.isDeviceNode(node) && ports.inputs == 0
         let channels = metersOutput ? ports.outputs : ports.inputs
-        GroupBox("Effects") {
+        GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                if node.effects.isEmpty {
-                    Text(explanation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
                 ForEach(Array(node.effects.enumerated()), id: \.element.id) { index, effect in
                     if index > 0 { Divider() }
                     EffectRow(node: node, effect: effect, isFirst: index == 0, isLast: index == node.effects.count - 1)
@@ -504,13 +498,20 @@ private struct EffectsSection: View {
             }
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            TitleWithInfo(title: "Effects", info: explanation)
         }
     }
 
     private var explanation: String {
-        if model.isDeviceNode(node) { return "Effects here process the mix before it goes into the device, so apps recording it hear them." }
-        if model.info.ports(node).inputs > 0 { return "Effects here process what this output receives." }
-        return "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone."
+        let place = if model.isDeviceNode(node) {
+            "Effects here process the mix before it goes into the device, so apps recording it hear them."
+        } else if model.info.ports(node).inputs > 0 {
+            "Effects here process what this output receives."
+        } else {
+            "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone."
+        }
+        return place + " They run in order, top to bottom: the arrows move one, the switch bypasses it."
     }
 }
 
