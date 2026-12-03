@@ -9,6 +9,30 @@ import SwiftUI
 
 /// The Calibration view of the shown canvas.
 struct CalibrationView: View {
+    var body: some View {
+        // The window sizes its columns from the view's widths, not the content's (long one-line texts make that
+        // wide), so the view asks for none: at the window's minimum size it gets about 410 pt, and the content fits
+        // in 400 (`CalibrationLayoutCheck`). Narrower than that (side columns widened), it scrolls sideways.
+        GeometryReader { proxy in
+            if proxy.size.width + 0.5 >= Self.width {
+                CalibrationContent()
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            } else {
+                ScrollView(.horizontal) {
+                    CalibrationContent()
+                        .frame(width: Self.width, height: proxy.size.height, alignment: .topLeading)
+                }
+            }
+        }
+        .frame(minWidth: 0, idealWidth: Self.width, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The narrowest the content lays itself out in.
+    static let width: CGFloat = 400
+}
+
+/// The shown output's Calibration, or a note when the canvas has no outputs.
+struct CalibrationContent: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -270,9 +294,9 @@ private struct CalibrationHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 OutputMenu(node: node)
-                Spacer(minLength: 8)
+                Spacer(minLength: 4)
                 if let effect, effect.calibration != nil {
                     AmountSlider(node: node.id, effect: effect)
                     Toggle("On", isOn: Binding(get: { !effect.bypass },
@@ -284,16 +308,35 @@ private struct CalibrationHeader: View {
                 }
             }
             if let effect, let profile = effect.calibration {
-                HStack(spacing: 14) {
-                    LabeledMenu(title: "Correction") {
-                        CorrectionMenu(node: node, effect: effect, profile: profile)
+                // Side by side; in a narrow window one above the other, and a long correction name shortened last.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 14) {
+                        correction(effect, profile, fixed: true)
+                        target(effect, profile)
+                        Spacer(minLength: 0)
                     }
-                    LabeledMenu(title: "Target") {
-                        TargetMenu(node: node.id, effect: effect.id, profile: profile)
+                    VStack(alignment: .leading, spacing: 6) {
+                        correction(effect, profile, fixed: true)
+                        target(effect, profile)
                     }
-                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        correction(effect, profile, fixed: false)
+                        target(effect, profile)
+                    }
                 }
             }
+        }
+    }
+
+    private func correction(_ effect: Effect, _ profile: CalibrationProfile, fixed: Bool) -> some View {
+        LabeledMenu(title: "Correction") {
+            CorrectionMenu(node: node, effect: effect, profile: profile, fixed: fixed)
+        }
+    }
+
+    private func target(_ effect: Effect, _ profile: CalibrationProfile) -> some View {
+        LabeledMenu(title: "Target") {
+            TargetMenu(node: node.id, effect: effect.id, profile: profile)
         }
     }
 }
@@ -305,7 +348,7 @@ private struct LabeledMenu<Content: View>: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Text(title).font(.callout).foregroundStyle(.secondary)
+            Text(title).font(.callout).foregroundStyle(.secondary).fixedSize()
             content
         }
     }
@@ -337,6 +380,7 @@ private struct OutputMenu: View {
                     Text(info.name(node)).font(.headline).lineLimit(1)
                     Text(info.subtitle(node)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+                .frame(maxWidth: 170, alignment: .leading)
             }
         }
         .menuStyle(.borderlessButton)
@@ -356,17 +400,27 @@ private struct AmountSlider: View {
         let parameter = EffectKind.calibration.parameters[0]
         let key = AppModel.effectKey(effect.id, parameter)
         let value = model.fader(key).value ?? effect.value(parameter)
+        // In a narrow window the caption goes (the help and VoiceOver still name it) and the slider narrows.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                Text("Amount").font(.callout).foregroundStyle(.secondary)
+                slider(parameter, value: value, width: 110)
+            }
+            slider(parameter, value: value, width: 60)
+        }
+        .help("Amount: how much of the correction plays. Your own filters always play in full.")
+    }
+
+    private func slider(_ parameter: EffectParameter, value: Double, width: CGFloat) -> some View {
         HStack(spacing: 6) {
-            Text("Amount").font(.callout).foregroundStyle(.secondary)
             Slider(value: Binding(get: { value }, set: { model.setEffectParameter(effect.id, in: node, parameter, $0.rounded()) }),
                    in: parameter.range, onEditingChanged: { if !$0 { model.endEditing() } })
                 .controlSize(.small)
-                .frame(width: 110)
+                .frame(width: width)
                 .accessibilityLabel("Amount")
                 .accessibilityValue(parameter.text(value))
             Text(parameter.text(value)).font(.callout).monospacedDigit().frame(width: 38, alignment: .trailing)
         }
-        .help("How much of the correction plays. Your own filters always play in full.")
     }
 }
 
@@ -376,6 +430,8 @@ private struct CorrectionMenu: View {
     let node: Node
     let effect: Effect
     let profile: CalibrationProfile
+    /// At its own width; otherwise it takes the width there is and shortens the name.
+    var fixed = true
 
     var body: some View {
         Menu(profile.name) {
@@ -398,7 +454,7 @@ private struct CorrectionMenu: View {
             Divider()
             Button("Remove Calibration", role: .destructive) { model.removeCalibration(effect.id, from: node.id) }
         }
-        .fixedSize()
+        .fixedSize(horizontal: fixed, vertical: true)
         .help("\(CalibrationFooter.origin(profile)). Choose another correction, export it, or remove it.")
     }
 }
@@ -651,7 +707,7 @@ private struct FilterBar: View {
     let onChange: ([CalibrationFilter], String) -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             if let index = selected, let filter = filters[safe: index] {
                 Text("\(index + 1)")
                     .font(.system(size: 9, weight: .bold))
@@ -665,13 +721,13 @@ private struct FilterBar: View {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("Filter \(index + 1) type")
-                field(index, filter, \.frequency, "Frequency in hertz", .number.precision(.fractionLength(0)), width: 58)
-                Text("Hz").foregroundStyle(.secondary)
+                field(index, filter, \.frequency, "Frequency in hertz", .number.precision(.fractionLength(0)), width: 52)
+                Text("Hz").foregroundStyle(.secondary).fixedSize()
                 if !filter.kind.isCut {
-                    field(index, filter, \.gain, "Gain in decibels", .number.precision(.fractionLength(1)), width: 44)
-                    Text("dB").foregroundStyle(.secondary)
+                    field(index, filter, \.gain, "Gain in decibels", .number.precision(.fractionLength(1)), width: 40)
+                    Text("dB").foregroundStyle(.secondary).fixedSize()
                 }
-                Text("Q").foregroundStyle(.secondary)
+                Text("Q").foregroundStyle(.secondary).fixedSize()
                 field(index, filter, \.q, "Q: higher is narrower", .number.precision(.fractionLength(2)), width: 40)
                 Toggle("On", isOn: Binding(get: { filter.isOn }, set: { on in
                     var changed = filter
@@ -695,18 +751,14 @@ private struct FilterBar: View {
                 .help("Delete this filter")
                 .accessibilityLabel("Delete filter \(index + 1)")
                 Spacer(minLength: 0)
-                let left = filters.filter(\.isOn).count - profile.playedCustomFilters.count
-                if left > 0 { NoRoomNote(profile: profile, left: left) }
             } else {
                 Text(filters.isEmpty
-                     ? "Double-click the graph to add a bell to the target, or use Add Filter."
-                     : "Click a numbered point to edit its filter; drag it, scroll over it to change its width, or right-click it.")
+                     ? "Double-click the graph to add a bell to the target, or use Add Filter. Drag the graph's edges to limit the range."
+                     : "Click a numbered point to edit its filter: drag it, scroll over it to change its width, or right-click it. Drag the graph's edges to limit the range.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                let left = filters.filter(\.isOn).count - profile.playedCustomFilters.count
-                if left > 0 { NoRoomNote(profile: profile, left: left) }
             }
         }
         .font(.callout)
@@ -766,7 +818,7 @@ private struct TargetControls: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            HStack(alignment: .top, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
                 SettingSlider(name: "Tilt", value: binding(\.tilt), range: SpeakerCalibrationSettings.tiltRange, step: 0.1,
                               format: "%+.1f dB/oct")
                     .help("Tilts the target about 1 kHz: negative is warmer, positive brighter")
@@ -837,21 +889,40 @@ private struct CalibrationFooter: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 10) {
-                if let credit = profile.library {
-                    LibraryCredit(credit: credit, compact: true)
-                } else {
-                    Text(Self.origin(profile)).lineLimit(1)
+            // On one line; in a narrow window the credit goes above the count.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    origin
+                    Spacer(minLength: 8)
+                    count
                 }
-                Spacer(minLength: 8)
-                let sections = (0..<max(1, profile.channels.count)).map { profile.playedFilters(channel: $0).filter(\.isOn).count }.max() ?? 0
-                Text("\(sections) of \(CalibrationLimits.maximumFilters) filters · preamp \(String(format: "%.1f", profile.playedPreamp)) dB")
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .help("Filters the busiest channel plays, and how far the level comes down to leave room for boosts")
+                VStack(alignment: .leading, spacing: 3) {
+                    origin
+                    count
+                }
             }
             .font(.caption)
             .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var origin: some View {
+        if let credit = profile.library {
+            LibraryCredit(credit: credit, compact: true)
+        } else {
+            Text(Self.origin(profile)).lineLimit(1)
+        }
+    }
+
+    private var count: some View {
+        let left = (profile.customFilters ?? []).filter(\.isOn).count - profile.playedCustomFilters.count
+        let sections = (0..<max(1, profile.channels.count)).map { profile.playedFilters(channel: $0).filter(\.isOn).count }.max() ?? 0
+        return HStack(spacing: 10) {
+            if left > 0 { NoRoomNote(profile: profile, left: left) }
+            Text("\(sections) of \(CalibrationLimits.maximumFilters) filters · preamp \(String(format: "%.1f", profile.playedPreamp)) dB")
+                .monospacedDigit()
+                .lineLimit(1)
+                .help("Filters the busiest channel plays, and how far the level comes down to leave room for boosts")
         }
     }
 
@@ -915,9 +986,9 @@ struct LibraryCredit: View {
         Group {
             if compact {
                 HStack(spacing: 6) {
-                    Text(author).fontWeight(.semibold).foregroundStyle(.primary)
+                    Text(author).fontWeight(.semibold).foregroundStyle(.primary).layoutPriority(1)
                     if !credit.details.isEmpty { Text(credit.details).lineLimit(1) }
-                    links
+                    links.fixedSize()
                 }
                 .lineLimit(1)
             } else {

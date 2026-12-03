@@ -634,8 +634,11 @@ output's Calibration effect through `AppModel`: a range or a speaker target is f
 (`AppModel.fit`, which merges changes made while one runs and lands them as one undo step, keeping filters edited
 meanwhile), and a filter dragged on the graph plays as it moves and is saved when let go. `FrequencyResponseGraph`
 draws every response graph in the app; given range or filter editing it adds the draggable edges and the filter
-points (their gestures, the scroll wheel, keys and VoiceOver actions). `--self-test` lays the view out at the
-window's minimum size with the inspector open (500 × 508 pt) and fails if it doesn't fit.
+points (their gestures, the scroll wheel, keys and VoiceOver actions). The window sizes its columns from the view's
+own widths (it asks for none, so the sidebar and inspector keep theirs); at the window's minimum size it gets about
+410 pt and its rows reflow (menus stack, the footer wraps), and narrower than 400 pt it scrolls sideways.
+`--self-test` lays it out in 410 × 508 pt, with a filter selected and with measured speakers, and fails if it needs
+more.
 
 `build.sh` always puts Junction Helper and its launch agent into Junction.app; `ROUTING_HELPER` decides whether the
 app registers and uses it (`JunctionRoutingHelper` in its Info.plist): `1` routes in the helper, `0` inside the app.

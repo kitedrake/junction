@@ -410,7 +410,7 @@ enum Snapshot {
             }
             // Choose Headphones on the headphones (which have no Calibration yet), in the made-up library: search
             // results, then headphones with two presets compared, also at the window's minimum size; Use adds the
-            // effect, and the inspector credits the preset (taken out again afterwards).
+            // effect, and the Calibration view credits the preset (taken out again afterwards).
             if let phones = model.canvasNodes.first(where: { model.isOutputNode($0) }) {
                 let saved = model.graph
                 model.selection = .node(phones.id)
@@ -433,10 +433,12 @@ enum Snapshot {
                     resize(1440, 810)
                     picker.use(date: Date(timeIntervalSinceReferenceDate: 815_000_000))
                     try? await Task.sleep(for: .milliseconds(500))
+                    model.showCalibration(phones.id)
                     await both("calibration-library")
                     resize(980, 560)
                     await both("calibration-library-minimum-size")
                     resize(1440, 810)
+                    model.workspace = .canvas
                 }
                 model.headphonePicker = nil
                 model.graph = saved

@@ -381,11 +381,12 @@ struct FrequencyResponseGraph: View {
         let text = edge == .low && current.low == nil ? range.wholeLowLabel : CalibrationLimits.label(hertz)
         return ZStack(alignment: .top) {
             Rectangle()
-                .fill(active ? Color.accentColor : Color.secondary.opacity(atEnd ? 0.25 : 0.6))
+                .fill(active ? Color.accentColor : Color.secondary.opacity(atEnd ? 0.35 : 0.6))
                 .frame(width: active ? 2 : 1)
+            // The grip stays plain to see at the graph's ends, where the edges wait to be dragged in.
             Capsule()
-                .fill(active ? Color.accentColor : Color.secondary.opacity(atEnd ? 0.4 : 0.8))
-                .frame(width: 5, height: 18)
+                .fill(active ? Color.accentColor : Color.secondary.opacity(atEnd ? 0.65 : 0.85))
+                .frame(width: 6, height: 22)
                 .padding(.top, 2)
             if active || !atEnd {
                 Text(text)

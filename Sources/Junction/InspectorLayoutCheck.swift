@@ -60,14 +60,17 @@ enum InspectorLayoutCheck {
     }
 }
 
-/// `--self-test`'s check of the Calibration view at the window's minimum size with the sidebar and the inspector at
-/// their narrowest: laid out off screen for a headphone preset with a target and filters, measured speakers, and an
-/// output without a correction. Returns those that don't fit (cut off, or squeezed taller than the space).
+/// `--self-test`'s check of the Calibration view at the window's minimum size, beside the sidebar and the inspector at
+/// their usual widths (making the window smaller doesn't narrow them): laid out off screen for a headphone preset with
+/// a target and filters, the same with a filter selected and the range limited, measured speakers with a limited
+/// range, and an output without a correction. Returns those that need more room: the widest of the content's narrowest
+/// width and the view's minimum and ideal widths (the window sizes its columns from those), and the content's height
+/// at the width there is.
 @MainActor
 enum CalibrationLayoutCheck {
-    /// The detail area at the window's minimum size (980 × 560) beside the sidebar's and inspector's narrowest
-    /// columns, under the toolbar.
-    static let size = CGSize(width: 980 - 220 - InspectorView.narrowest, height: 560 - 52)
+    /// The detail area at the window's minimum size (980 × 560): the sidebar at its usual 260 pt plus its inset, the
+    /// inspector at its usual width, and the toolbar.
+    static let size = CGSize(width: 980 - 270 - InspectorView.ideal, height: 560 - 52)
 
     static func overflows() -> [(name: String, size: CGSize)] {
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -76,18 +79,33 @@ enum CalibrationLayoutCheck {
         Demo.load(into: model)
         guard let output = model.calibrationOutputs.first,
               let index = model.graph.nodes.firstIndex(where: { $0.id == output.id }) else { return [("an output", .zero)] }
-        let cases: [(String, [Effect])] = [
-            ("headphone preset with a target", [Demo.targetCalibration]),
-            ("measured speakers", [Demo.speakerCalibration]),
-            ("no correction", []),
+        func limited(_ effect: Effect) -> Effect {
+            var effect = effect
+            effect.calibration = effect.calibration?.limited(from: nil, to: 2_000)
+            return effect
+        }
+        let cases: [(String, [Effect], Int?)] = [
+            ("headphone preset with a target", [Demo.targetCalibration], nil),
+            ("a filter selected, range limited", [limited(Demo.targetCalibration)], 1),
+            ("measured speakers, range limited", [limited(Demo.speakerCalibration)], nil),
+            ("no correction", [], nil),
         ]
         var overflowing: [(String, CGSize)] = []
-        for (name, effects) in cases {
+        for (name, effects, filter) in cases {
             model.graph.nodes[index].effects = effects
             model.showCalibration(output.id)
-            let host = NSHostingController(rootView: CalibrationView().environment(model))
-            let fitted = host.sizeThatFits(in: size)
-            if fitted.width > size.width + 0.5 || fitted.height > size.height + 0.5 { overflowing.append((name, fitted)) }
+            model.calibrationFilter = filter.map { (output.id, $0) }
+            // The window lays its columns out from the view's widths; the content must fit in the narrowest of them.
+            let view = NSHostingController(rootView: CalibrationView().environment(model))
+            view.sizingOptions = [.intrinsicContentSize, .minSize]
+            let content = NSHostingController(rootView: CalibrationContent().environment(model))
+            let narrowest = max(content.sizeThatFits(in: CGSize(width: 0, height: size.height)).width,
+                                view.sizeThatFits(in: CGSize(width: 0, height: size.height)).width,
+                                view.view.intrinsicContentSize.width, CalibrationView.width)
+            let height = content.sizeThatFits(in: CGSize(width: size.width, height: 0)).height
+            if narrowest > size.width + 0.5 || height > size.height + 0.5 {
+                overflowing.append((name, CGSize(width: narrowest, height: height)))
+            }
         }
         return overflowing
     }
