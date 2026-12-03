@@ -664,8 +664,8 @@ system-audio permissions and **Install Driver…** with the first one.
 
 ## Known limits
 
-- Not yet run end to end: the driver installs and passes its device and loopback tests, but the permission prompts
-  and audio through real taps and aggregate devices haven't been tried with real hardware yet.
+- Routing real audio has been run on a real Mac: apps, system audio and microphones into a virtual device, through
+  taps and aggregate devices, with the permission prompts.
 - Sources at the sink's rate are kept in step by Core Audio's drift compensation. Sample-rate conversion has only
   been tested with simulated clocks (tones, 0.1 % drift, underruns and overruns), not yet with real devices. It
   converts device sources and outputs only: app and system audio taps follow the sink's rate as before. A converted
@@ -675,7 +675,8 @@ system-audio permissions and **Install Driver…** with the first one.
 - Safari and other WebKit apps play through one shared process ("Safari & Web Views"), so they can only be captured
   or left out together.
 - Cross-fading a rebuilt sink (when cables are added or removed) hasn't been tried with real audio yet.
-- Effects haven't been heard through real devices yet; Apple's units are rendered only in tests. Effects on the
+- Calibration has been heard through real devices; the other effects haven't yet, and Apple's units are rendered
+  only in tests. Effects on the
   virtual device process what Junction mixes into it, not what apps play into it directly. A chain needs IO buffers
   of at most 4096 frames (longer ones pass the audio through unprocessed). While a rebuilt sink cross-fades with the
   one it replaces, an Audio Unit both reach renders for one of them at a time; the other passes that buffer through.
@@ -698,7 +699,7 @@ system-audio permissions and **Install Driver…** with the first one.
   calibration file; without the file, or with another microphone, the microphone's own response is in the result.
   EQ can't fix room nulls or reflections: deep narrow dips are left alone rather than boosted, and only level is
   corrected, not timing. A profile belongs to the device it was measured on (and the room and listening spot).
-- Calibration hasn't been heard through real devices yet. Its filters are minimum phase only (peaking, shelving and
+- Calibration's filters are minimum phase only (peaking, shelving and
   12 dB/octave low-pass biquads): they correct level, not timing, so a room's reflections and a speaker's phase aren't straightened. A
   profile belongs to the device it was made for: on another one (or when Default Output moves) it still runs, with a
   warning. A preset's filters at or above the output's Nyquist frequency are left out, and only the first 32 per
@@ -712,9 +713,9 @@ system-audio permissions and **Install Driver…** with the first one.
   a fake transport; downloading from the real mirror was tried by hand once (26 Nov 2026: into an empty folder and over
   a copy, and cancelled), but slow or interrupted connections and proxies are unverified. Update Library shows that it
   is busy, not how far it has got.
-- MIDI control hasn't been tried with real controllers yet: CoreMIDI input (plugging in, Bluetooth and network
-  sessions, sources coming and going) is unverified; message handling, learn, pick-up, saving and the helper's
-  side are tested with recorded MIDI bytes. Only MIDI 1.0 messages are read (a MIDI 2.0 controller works in its
+- MIDI control has been used with a real controller. Bluetooth and network sessions, and controllers coming and
+  going while Junction runs, are unverified; message handling, learn, pick-up, saving and the helper's side are
+  tested with recorded MIDI bytes. Only MIDI 1.0 messages are read (a MIDI 2.0 controller works in its
   MIDI 1.0 mode), any connected controller sending a mapped message drives it, and a mapping can't be limited to one
   controller.
 - The headphone monitor hasn't been heard through real devices yet: it is a sink of its own, so its sources join a
