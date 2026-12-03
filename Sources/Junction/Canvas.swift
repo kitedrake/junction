@@ -855,7 +855,7 @@ struct NodeCard: View {
             if model.isDeviceNode(node), !linked.isEmpty {
                 Menu("Disconnect") {
                     ForEach(linked) { other in
-                        Button(model.info.title(other)) { model.disconnect(node.id, other.id) }
+                        Button(model.info.name(other)) { model.disconnect(node.id, other.id) }
                     }
                     Divider()
                     Button("Everything") { model.disconnectAll(node.id) }

@@ -481,7 +481,7 @@ private struct MonitorStrip: View {
     private func listeningText(_ monitor: MonitorMix?) -> String {
         guard let monitor, monitor.output != nil else { return "Off" }
         guard !monitor.listening.isEmpty else { return "The device's sources" }
-        let names = Set(monitor.listening.compactMap { model.node($0.node) }.map { model.info.title($0) })
+        let names = Set(monitor.listening.compactMap { model.node($0.node) }.map { model.info.name($0) })
         return "Listening: " + names.sorted().joined(separator: ", ")
     }
 }

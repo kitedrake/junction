@@ -13,7 +13,9 @@ without your voice chat, step by step.
   Every app sees an enabled device as both a microphone and a speaker. Anything sent into it comes back out, so a
   streaming, call or recording app can record what Junction (or another app) plays into it.
 - **A canvas per device**: pick a virtual device in the sidebar to see its canvas. Sources on the left feed it;
-  outputs on the right (headphones, speakers) let you hear it. Add them from the sidebar (click ⊕, or drag them onto
+  outputs on the right (headphones, speakers) let you hear it. An audio interface with inputs and outputs is two
+  nodes, its inputs on the left and its outputs on the right, each with its own level, mute and effects, so no cable
+  loops back across the device. Add them from the sidebar (click ⊕, or drag them onto
   the canvas: they land where you drop them, and dropped on a cable they join its channels), **+** in the toolbar, or
   by right-clicking the canvas (the node lands where you clicked); a new node is wired to the device straight away. Drag
   from a channel on the right of a node to a channel on the left of another to change the wiring; the bar beside a
@@ -119,7 +121,8 @@ without your voice chat, step by step.
 | Node | Left side (receives) | Right side (provides) |
 | --- | --- | --- |
 | Virtual device | what you send into it | what comes out of it (also what apps play into it) |
-| Audio device / interface | its playback channels | its input channels |
+| Audio device / interface: its outputs | its playback channels | |
+| Audio device / interface: its inputs | | its input channels |
 | Default Output / Default Input | follows the device chosen in Sound settings | |
 | App | | that app's sound (stereo, helpers included) |
 | *App* through *virtual device* | | what that app plays into another of Junction's devices, on its own (up to 8 channels) |
@@ -408,7 +411,14 @@ Schema 6 adds, both optional, a library preset's `library` credit and a headphon
 shelves on top of the preset); schema 5 files load unchanged, and any a development build wrote there are dropped.
 Schema 7 adds, both optional, a profile's `customFilters` (the user's bells and shelves) and a ranged preset's
 `fullRange` (its filters and preamp as they came); schema 6 files load unchanged, and a development build's are put
-back as they came, without custom filters. A schema 1 file from the
+back as they came, without custom filters.
+Schema 8 gives a hardware device's node its side, `role` (`source`: its inputs; `output`: its outputs). Before, one
+node was both: a schema 7 file's node wired on one side becomes that side, an unwired one its outputs (its inputs if
+it has no outputs), and one wired on both sides is split. It stays as the inputs, keeping its ID (so monitor sends
+still find it), and a new node becomes the outputs, with the cables into it, its Calibration and copies of its level,
+mute, settings and other effects, which had worked on both sides. The new node's ID, its effects' copies and twins of
+MIDI mappings of its mute and those effects' bypass are derived from the originals, so scenes split into the same
+nodes. Each half goes to its own side of the virtual device, below the nodes there. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
 schema 2 and 3 files get sample-rate conversion set to Automatic and start with no scenes and no effects (a schema 4
@@ -449,7 +459,9 @@ build/Junction.app/Contents/MacOS/Junction --device-test     # with the driver i
 The kernel stress test (`Tests/KernelHarness/stress.c`) runs the sample-rate converter and the renderer under
 address and undefined-behaviour sanitizers with random buffer sizes, stalls on either side and every pair of common
 rates, then swaps effect chains (random built-in effects, before and after the mix) from one thread while another
-renders through them, so a chain freed too early shows up as a use-after-free. The engine tests drive chains with a
+renders through them, so a chain freed too early shows up as a use-after-free. The device-side tests split an old
+setup's interface wired both ways (cables, effects, level, MIDI, monitor send, scene, places without overlaps) and
+check the plan routes the same cables, with Calibration no longer on the inputs. The engine tests drive chains with a
 fake effect (order, bypass, swapping while rendering, no allocation on the rendering thread, counted through
 libmalloc's logging hook) and render Apple's four units, which needs no permission. Calibration's tests compare the
 correction stage's response (an impulse through the kernel, read at the grid's frequencies) with the profile's

@@ -178,9 +178,19 @@ public enum NodeKind: Codable, Hashable, Sendable {
     }
 }
 
+/// Which side of a hardware device a node is: its inputs, audio coming in (a source), or its outputs, where audio
+/// plays. Both sides of one device are two nodes, a source on the left of the canvas and an output on the right, so
+/// cables never loop back across the virtual device.
+public enum NodeRole: String, Codable, Hashable, Sendable {
+    case source, output
+}
+
 public struct Node: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
     public var kind: NodeKind
+    /// For a hardware device, the side of it this node is (see `NodeRole`). Nil for other nodes, whose kind decides,
+    /// and for a hardware device's node from before schema 8, which stood for both sides until `Graph.upgrade` split it.
+    public var role: NodeRole?
     public var x: Double
     public var y: Double
     /// Level in dB applied to everything leaving (source side) or arriving at (sink side) this node.
@@ -200,11 +210,12 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
 
     public static let bufferChoices = [64, 128, 256, 512, 1024]
 
-    public init(id: UUID = UUID(), kind: NodeKind, x: Double = 0, y: Double = 0, gainDB: Double = 0, isMuted: Bool = false,
-                mutesOriginal: Bool = false, canvas: UUID? = nil, bufferFrames: Int? = nil,
+    public init(id: UUID = UUID(), kind: NodeKind, role: NodeRole? = nil, x: Double = 0, y: Double = 0, gainDB: Double = 0,
+                isMuted: Bool = false, mutesOriginal: Bool = false, canvas: UUID? = nil, bufferFrames: Int? = nil,
                 rateConversion: RateConversion = .automatic, effects: [Effect] = []) {
         self.id = id
         self.kind = kind
+        self.role = Node.side(role, of: kind)
         self.x = x
         self.y = y
         self.gainDB = gainDB
@@ -221,6 +232,7 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
         kind = try values.decode(NodeKind.self, forKey: .kind)
+        role = try values.decodeIfPresent(NodeRole.self, forKey: .role)
         x = try values.decode(Double.self, forKey: .x)
         y = try values.decode(Double.self, forKey: .y)
         gainDB = try values.decode(Double.self, forKey: .gainDB)
@@ -230,6 +242,11 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
         bufferFrames = try values.decodeIfPresent(Int.self, forKey: .bufferFrames)
         rateConversion = try values.decodeIfPresent(RateConversion.self, forKey: .rateConversion) ?? .automatic
         effects = try values.decodeIfPresent([Effect].self, forKey: .effects) ?? []
+    }
+
+    /// The role a node of this kind keeps: a side for a hardware device, none for anything else.
+    public static func side(_ role: NodeRole?, of kind: NodeKind) -> NodeRole? {
+        if case .device = kind { role } else { nil }
     }
 }
 
@@ -293,8 +310,10 @@ public struct Graph: Codable, Equatable, Sendable {
     /// preset (`CalibrationProfile.adjustment`; absent when there are none), and filters can be low-passes; schema 5
     /// files load unchanged. 7: a profile keeps the user's own bells and shelves (`CalibrationProfile.customFilters`;
     /// absent when there are none), and a preset limited to a range keeps itself as it came
-    /// (`CalibrationProfile.fullRange`; absent at the whole range); schema 6 files load unchanged.
-    public static let currentSchema = 7
+    /// (`CalibrationProfile.fullRange`; absent at the whole range); schema 6 files load unchanged. 8: a hardware
+    /// device's node is one side of it (`Node.role`: its inputs or its outputs); in older files it was both, and
+    /// `upgrade` splits it.
+    public static let currentSchema = 8
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -377,7 +396,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// have: any there (from a development build) are dropped and the rest of the file is kept as it is. Schema 6 adds
     /// library credits and adjustments to profiles, which a schema 5 file can't have either: any there are dropped the
     /// same way. Schema 7 adds custom filters and ranged presets: a schema 6 file's custom filters are dropped and a
-    /// ranged preset is put back as it came, over the whole range.
+    /// ranged preset is put back as it came, over the whole range. Schema 8 splits hardware devices' nodes into their
+    /// two sides (see `splitDevices`).
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -391,6 +411,7 @@ public struct Graph: Codable, Equatable, Sendable {
         if schema < 5 { convertCalibrations() }
         if schema < 6 { convertLibraryCredits() }
         if schema < 7 { convertCustomFilters() }
+        if schema < 8 { splitDevices() }
         schema = Graph.currentSchema
         tidyCanvases()
         let devices = Set(virtualDevices.map(\.id))
@@ -507,6 +528,93 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         clear(&nodes)
         for scene in scenes.indices { clear(&scenes[scene].nodes) }
+    }
+
+    /// Before schema 8 a hardware device's node was both sides of it: its inputs feeding the virtual device and its
+    /// outputs playing it, both behind one level, mute and chain of effects. Now each node is one side. A node wired
+    /// on one side becomes that side; an unwired one its outputs, if the device has any. A node wired on both sides is
+    /// split: it stays as the inputs (keeping its ID, so monitor sends still find it), and a new node becomes the
+    /// outputs, taking the cables into the node, its Calibration, and copies of its level, mute, settings and other
+    /// effects, which used to work on both sides. Each half goes to its own side of the virtual device, below what is
+    /// already there. MIDI mappings of the node's mute and the copied effects' bypass get a twin for the copies. Scenes
+    /// are split the same way, into the same IDs (`splitID`).
+    mutating func splitDevices() {
+        var split: Set<UUID> = [], copiedEffects: Set<UUID> = []
+        let info = NodeInfo(graph: self, inventory: Inventory())
+        func splitNodes(_ nodes: inout [Node], _ cables: inout [Cable]) {
+            var added: [Node] = []
+            for index in nodes.indices {
+                guard case .device(let ref) = nodes[index].kind, nodes[index].role == nil else { continue }
+                let id = nodes[index].id
+                let feeds = cables.contains { $0.from.node == id }, plays = cables.contains { $0.to.node == id }
+                guard feeds && plays else {
+                    nodes[index].role = feeds || (!plays && ref.outputChannels == 0 && ref.inputChannels > 0) ? .source : .output
+                    continue
+                }
+                var outputs = nodes[index]
+                outputs.id = Self.splitID(id)
+                outputs.role = .output
+                outputs.effects = nodes[index].effects.map { effect in
+                    guard effect.kind != .calibration else { return effect }
+                    var copy = effect
+                    copy.id = Self.splitID(effect.id)
+                    copiedEffects.insert(effect.id)
+                    return copy
+                }
+                nodes[index].role = .source
+                nodes[index].effects.removeAll { $0.kind == .calibration }
+                for cable in cables.indices where cables[cable].to.node == id { cables[cable].to.node = outputs.id }
+                // Each half on its side of the device: the one already there stays, the other goes below that side's
+                // nodes.
+                if let canvas = nodes[index].canvas, let device = nodes.first(where: { $0.kind == .virtualDevice(canvas) }) {
+                    let onLeft = nodes[index].x < device.x
+                    let moved = onLeft ? outputs : nodes[index]
+                    let column = onLeft ? CanvasColumn.outputs : CanvasColumn.sources
+                    let side = (nodes + added).filter { $0.canvas == canvas && $0.id != moved.id && $0.id != device.id
+                        && ($0.x < device.x) != onLeft }
+                    let below = side.map { $0.y + CanvasMetrics.height($0, info.ports($0)) + CanvasMetrics.gap }.max()
+                    if onLeft {
+                        outputs.x = column
+                        outputs.y = below ?? nodes[index].y
+                    } else {
+                        nodes[index].x = column
+                        nodes[index].y = below ?? nodes[index].y
+                    }
+                }
+                added.append(outputs)
+                split.insert(id)
+            }
+            nodes += added
+        }
+        splitNodes(&nodes, &cables)
+        for index in scenes.indices {
+            var scene = scenes[index]
+            splitNodes(&scene.nodes, &scene.cables)
+            scenes[index] = scene
+        }
+        midi += midi.compactMap { mapping in
+            let target: MIDITarget
+            switch mapping.target {
+            case .nodeMute(let node) where split.contains(node): target = .nodeMute(Self.splitID(node))
+            case .effectBypass(let effect) where copiedEffects.contains(effect): target = .effectBypass(Self.splitID(effect))
+            default: return nil
+            }
+            var twin = mapping
+            twin.id = Self.splitID(mapping.id)
+            twin.target = target
+            return twin
+        }
+    }
+
+    /// The ID of what splitting makes from `id` (a node's outputs, an effect's copy, a mapping's twin): the same every
+    /// time, so a node split in the graph and in its scenes stays one node.
+    static func splitID(_ id: UUID) -> UUID {
+        let pattern: [UInt8] = [0x5A, 0x17, 0xC3, 0x9E, 0x21, 0x6B, 0x0D, 0x44, 0x3F, 0xA8, 0x72, 0xE5, 0x19, 0xB6, 0x4C, 0xD0]
+        var bytes = id.uuid
+        withUnsafeMutableBytes(of: &bytes) { raw in
+            for index in 0..<16 { raw[index] ^= pattern[index] }
+        }
+        return UUID(uuid: bytes)
     }
 
     /// Keeps the canvases consistent: every virtual device has exactly one device node on its own canvas; nodes on no

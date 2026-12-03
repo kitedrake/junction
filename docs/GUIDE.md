@@ -82,7 +82,8 @@ the sidebar and the canvas offer **Install Driver…**.
   them, everything you can add: **Sources** (System Audio, your input devices), **Apps** that have played sound, and
   **Outputs** (speakers, headphones, interfaces).
 - **Canvas** (middle): every virtual device has its own canvas. Click a device in the sidebar to see it. Sources sit
-  on the left and feed the device; outputs sit on the right and let you hear it.
+  on the left and feed the device; outputs sit on the right and let you hear it. An audio interface with inputs and
+  outputs appears as two items, its inputs on the left and its outputs on the right.
 - **Inspector** (right): settings and levels for whatever you select. Show or hide it with the button at the top
   right (⌥⌘I).
 - **Toolbar**: **Canvas** and **Mixer** switch between the canvas and the mixer (section 7); the power button turns
@@ -162,6 +163,17 @@ go; other virtual devices can't be dropped there, because devices never feed eac
 | --- | --- |
 | Default Output | Hear the device on whatever System Settings › Sound plays through |
 | Headphones, speakers, an interface | Hear the device on that particular device |
+
+An audio interface or sound card with both inputs and outputs is listed twice in the sidebar: under **Sources** for
+its inputs and under **Outputs** for its outputs. On the canvas each is an item of its own, the inputs on the left and
+the outputs on the right, so your microphones can feed the device and the device can play on the same interface
+without cables crossing it. Each side has its own level, mute and effects; **Calibration** goes on the outputs.
+
+Setups from earlier versions of Junction had one item for both sides; they are converted when Junction opens them.
+An interface wired only one way becomes that side. One wired both ways becomes two items: its inputs where it was,
+and its outputs on the other side of the device, below what is there. Both keep the level, mute and effects the one
+item had (they used to work on both sides; remove any you don't want on one side), except **Calibration**, which
+goes to the outputs only. MIDI controls of its mute and effects work on both.
 
 ### An app through another virtual device
 

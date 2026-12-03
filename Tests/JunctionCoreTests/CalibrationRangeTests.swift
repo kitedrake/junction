@@ -127,8 +127,7 @@ final class CalibrationRangeTests: XCTestCase {
         let store = Store(folder: folder)
         try old.write(to: store.graphURL)
         var loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(Graph.currentSchema, 7)
-        XCTAssertEqual(loaded.schema, 7)
+        XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 6
         XCTAssertEqual(loaded, graph, "nothing else changes")
         XCTAssertEqual(try encoder.encode(loaded), old)
@@ -144,7 +143,7 @@ final class CalibrationRangeTests: XCTestCase {
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
         XCTAssertNotNil(development.scenes[0].nodes.last?.effects[calibration].calibration?.fullRange)
         development.upgrade()
-        XCTAssertEqual(development.schema, 7)
+        XCTAssertEqual(development.schema, Graph.currentSchema)
         XCTAssertEqual(development.nodes[index].effects[calibration].calibration, original)
         XCTAssertEqual(development.scenes[0].nodes.last?.effects[calibration].calibration, original)
     }

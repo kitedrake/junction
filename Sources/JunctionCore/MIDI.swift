@@ -405,7 +405,7 @@ extension Graph {
     public func describe(_ target: MIDITarget, inventory: Inventory) -> String {
         let info = NodeInfo(graph: self, inventory: inventory)
         func title(_ id: UUID) -> String? {
-            (node(id) ?? scenes.lazy.compactMap { $0.nodes.first { $0.id == id } }.first).map(info.title)
+            (node(id) ?? scenes.lazy.compactMap { $0.nodes.first { $0.id == id } }.first).map(info.name)
         }
         switch target {
         case .cableLevel(let id):
@@ -422,7 +422,7 @@ extension Graph {
         case .effectBypass(let id):
             let holder = (nodes + scenes.flatMap(\.nodes)).first { $0.effects.contains { $0.id == id } }
             let effect = holder?.effects.first { $0.id == id }
-            return "\(effect?.title ?? "An effect") on \(holder.map(info.title) ?? "a deleted node") · Bypass"
+            return "\(effect?.title ?? "An effect") on \(holder.map(info.name) ?? "a deleted node") · Bypass"
         case .deviceEnabled(let id):
             return "\(virtualDevice(id)?.name ?? "A deleted device") · Available to apps"
         case .scene(let id):

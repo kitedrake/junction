@@ -35,8 +35,11 @@ enum InspectorLayoutCheck {
                                     outputChannels: channels)
             inventory.devices.append(device)
             let effects = [calibration(), Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
-            let node = Node(kind: .device(device.ref), x: 900, y: Double(channels) * 20, canvas: canvas, effects: effects)
+            let node = Node(kind: .device(device.ref), role: .output, x: 900, y: Double(channels) * 20, canvas: canvas,
+                            effects: effects)
             graph.nodes.append(node)
+            graph.nodes.append(Node(kind: .device(device.ref), role: .source, x: 0, y: Double(channels) * 20, canvas: canvas,
+                                    effects: [Effect(.equalizer), Effect(plugin: delay)]))
             let costs = Dictionary(uniqueKeysWithValues: effects.map {
                 ($0.id, EffectCost(load: 0.012, peak: 0.3, stalls: 0, latency: 0.002, outOfProcess: $0.isPlugin))
             })
@@ -51,7 +54,7 @@ enum InspectorLayoutCheck {
             model.selection = .node(node.id)
             let host = NSHostingController(rootView: InspectorContent().environment(model))
             let width = host.sizeThatFits(in: CGSize(width: InspectorView.narrowest, height: 100_000)).width
-            if width > InspectorView.narrowest + 0.5 { wide.append((model.info.title(node), width)) }
+            if width > InspectorView.narrowest + 0.5 { wide.append((model.info.name(node), width)) }
         }
         return wide
     }

@@ -165,7 +165,7 @@ enum Demo {
         let mic = Node(kind: .defaultInput, x: 40, y: 250, canvas: stream.id, effects: [highPass, gate])
         let streamNode = Node(kind: .virtualDevice(stream.id), x: 330, y: 130, canvas: stream.id,
                               effects: [Effect(.limiter)])
-        let phones = Node(kind: .device(headphones.ref), x: 620, y: 130, canvas: stream.id)
+        let phones = Node(kind: .device(headphones.ref), role: .output, x: 620, y: 130, canvas: stream.id)
         let musicThroughDeck = Node(kind: .appThroughDevice(music, device: deck.id), x: 40, y: 420, canvas: stream.id)
         let deckNode = Node(kind: .virtualDevice(deck.id), x: 330, y: 100, canvas: deck.id)
         // Recording: the mic and Discord on separate channel pairs.

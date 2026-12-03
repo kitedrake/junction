@@ -26,7 +26,7 @@ extension Templates {
 
         /// "Default Input", "MacBook Pro Microphone", "Scarlett 2i2, input 2".
         public func title(_ inventory: Inventory) -> String {
-            let node = Node(kind: kind)
+            let node = Node(kind: kind, role: .source)
             let info = NodeInfo(graph: Graph(), inventory: inventory)
             let name = info.title(node)
             return info.ports(node).outputs > 1 && kind != .defaultInput ? "\(name), input \(channel + 1)" : name
@@ -143,7 +143,7 @@ extension Templates {
         /// A source node of this kind on the canvas (one per kind: two inputs of one interface share its node).
         mutating func source(_ kind: NodeKind) -> Node {
             if let node = nodes.first(where: { $0.kind == kind }) { return node }
-            let node = Node(kind: kind, x: CanvasColumn.sources, y: nextY, canvas: device.id)
+            let node = Node(kind: kind, role: .source, x: CanvasColumn.sources, y: nextY, canvas: device.id)
             nodes.append(node)
             nextY += 170
             return node

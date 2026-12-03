@@ -180,7 +180,7 @@ private struct SelectionInspector: View {
                 ForEach(nodes) { node in
                     HStack(spacing: 8) {
                         NodeIcon(kind: node.kind, ports: info.ports(node), size: 18)
-                        Text(info.title(node)).lineLimit(1)
+                        Text(info.name(node)).lineLimit(1)
                     }
                 }
             }

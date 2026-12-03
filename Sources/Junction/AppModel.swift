@@ -11,10 +11,6 @@ import UniformTypeIdentifiers
 typealias Selection = CanvasSelection
 
 /// Which side of the canvas a new node goes on: sources feed the virtual device, outputs play it.
-enum NodeRole: String, Codable {
-    case source, output
-}
-
 /// A fader's value while it moves (see `AppModel.moveFader`); nil when it isn't moving.
 @MainActor @Observable
 final class FaderValue {
@@ -1098,7 +1094,7 @@ final class AppModel {
         let ports = info.ports(Node(kind: kind))
         let role = role ?? (ports.outputs > 0 && ports.inputs == 0 ? .source : .output)
         let spot = point ?? freeSpot(role: role, canvas: canvas)
-        let node = Node(kind: kind, x: spot.x, y: spot.y, canvas: canvas)
+        let node = Node(kind: kind, role: role, x: spot.x, y: spot.y, canvas: canvas)
         let inventory = inventory
         edit("Add \(info.title(node))") { graph in
             graph.nodes.append(node)
@@ -1128,9 +1124,9 @@ final class AppModel {
             selection = .node(device.id)
             return nil
         }
-        let node = Node(kind: kind, x: origin.x, y: origin.y, canvas: canvas)
-        let ports = info.ports(node)
+        let ports = info.ports(Node(kind: kind))
         let role = role ?? (ports.outputs > 0 && ports.inputs == 0 ? .source : .output)
+        let node = Node(kind: kind, role: role, x: origin.x, y: origin.y, canvas: canvas)
         let hit = CanvasGeometry.cable(at: point, among: canvasCables, graph: graph,
                                        tolerance: CanvasGeometry.dropTolerance / viewport.scale)
         let inventory = inventory
@@ -1658,7 +1654,7 @@ final class AppModel {
 
     /// Opens a plugin's own window in the process that runs it (Junction Helper, or Junction itself).
     func openPluginWindow(_ effect: Effect, in node: UUID) {
-        let title = "\(effect.title) · \(self.node(node).map(info.title) ?? "Junction")"
+        let title = "\(effect.title) · \(self.node(node).map(info.name) ?? "Junction")"
         if let helper {
             helper.openPluginWindow(effect.id, title: title) { problem in
                 MainActor.assumeIsolated { if let problem { AppModel.shared.alert = problem } }

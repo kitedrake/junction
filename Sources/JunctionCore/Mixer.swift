@@ -204,7 +204,7 @@ public enum Mixer {
     /// cables carry, at their levels and the output's). Nil when it plays nowhere or has nothing to play.
     public static func monitorSink(_ monitor: MonitorMix, graph: Graph, inventory: Inventory) -> (sink: Node, cables: [Cable])? {
         guard let output = monitor.output, let device = graph.deviceNode(monitor.device) else { return nil }
-        let sink = Node(id: monitor.id, kind: output.kind, gainDB: monitor.gainDB, isMuted: monitor.isMuted,
+        let sink = Node(id: monitor.id, kind: output.kind, role: .output, gainDB: monitor.gainDB, isMuted: monitor.isMuted,
                         canvas: monitor.device)
         let channels = channels(output, inventory: inventory)
         var pairs: [(from: PortRef, to: Int, gainDB: Double)] = []

@@ -159,8 +159,14 @@ public struct NodeInfo {
             let channels = graph.virtualDevice(id)?.channels ?? 0
             return PortCounts(inputs: channels, outputs: channels)
         case .device(let ref):
+            // Its playback channels are the node's inputs (what it receives), its capture channels its outputs.
             let live = inventory.device(ref.uid)
-            return PortCounts(inputs: live?.outputChannels ?? ref.outputChannels, outputs: live?.inputChannels ?? ref.inputChannels)
+            let playback = live?.outputChannels ?? ref.outputChannels, capture = live?.inputChannels ?? ref.inputChannels
+            switch node.role {
+            case .source: return PortCounts(inputs: 0, outputs: capture)
+            case .output: return PortCounts(inputs: playback, outputs: 0)
+            case nil: return PortCounts(inputs: playback, outputs: capture)
+            }
         case .defaultOutput:
             return PortCounts(inputs: inventory.device(inventory.defaultOutputUID)?.outputChannels ?? 2, outputs: 0)
         case .defaultInput:
@@ -184,6 +190,16 @@ public struct NodeInfo {
         }
     }
 
+    /// The title, with the side for one side of a hardware device ("Studio Interface inputs"), for lists that can
+    /// hold both.
+    public func name(_ node: Node) -> String {
+        switch node.role {
+        case .source: "\(title(node)) inputs"
+        case .output: "\(title(node)) outputs"
+        case nil: title(node)
+        }
+    }
+
     public func subtitle(_ node: Node) -> String {
         switch node.kind {
         case .virtualDevice(let id):
@@ -195,7 +211,12 @@ public struct NodeInfo {
             case .outputOnly: return device.isHidden ? "Virtual output · hidden" : "Virtual output"
             }
         case .device(let ref):
-            return inventory.device(ref.uid) == nil ? "Not connected" : "Audio device"
+            guard inventory.device(ref.uid) != nil else { return "Not connected" }
+            return switch node.role {
+            case .source: "Inputs"
+            case .output: "Outputs"
+            case nil: "Audio device"
+            }
         case .defaultOutput:
             return inventory.device(inventory.defaultOutputUID)?.name ?? "None"
         case .defaultInput:

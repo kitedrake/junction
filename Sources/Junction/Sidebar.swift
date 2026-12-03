@@ -151,7 +151,7 @@ struct PaletteRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            NodeIcon(kind: kind, ports: NodeInfo(graph: model.graph, inventory: model.inventory).ports(Node(kind: kind)), size: 20)
+            NodeIcon(kind: kind, ports: NodeInfo(graph: model.graph, inventory: model.inventory).ports(Node(kind: kind, role: role)), size: 20)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).lineLimit(1)
                 if let detail {
