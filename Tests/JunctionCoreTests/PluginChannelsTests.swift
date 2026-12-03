@@ -126,6 +126,59 @@ final class PluginChannelsTests: XCTestCase {
                        "It couldn't take 8 channels, so it runs on outputs 1–2 only; outputs 3–4 pass through unchanged.")
     }
 
+    func testTheChannelsChosenForItComeBeforeTheAutomaticPair() {
+        func choices(_ channels: Int, _ used: [Int]?, _ picked: [Int]?) -> [String] {
+            EffectUnit.channelChoices(channels: channels, used: used, picked: picked)
+                .map { "\($0.count):\($0.map.map { "\($0)" } ?? "all")" }
+        }
+        XCTAssertEqual(choices(10, nil, [4, 5]), ["10:all", "2:[4, 5]"])
+        XCTAssertEqual(choices(8, [0, 1, 4, 5], [4, 5]), ["8:all", "4:[0, 1, 4, 5]", "2:[4, 5]"],
+                       "every channel that carries sound first, if it takes them")
+        XCTAssertEqual(choices(8, nil, [6]), ["8:all", "1:[6]", "2:[6, 6]"], "one channel: mono, or both sides")
+        XCTAssertEqual(choices(8, [0, 1, 2, 3], [6, 7]), ["8:all", "4:[0, 1, 2, 3]", "2:[0, 1]"],
+                       "channels that no longer carry sound are ignored")
+        XCTAssertEqual(choices(8, nil, [9, 10]), ["8:all", "2:[0, 1]"], "out of range")
+        XCTAssertEqual(choices(8, nil, [3, 3]), ["8:all", "2:[0, 1]"], "repeats")
+    }
+
+    func testAPluginRunsOnTheChannelsChosenForIt() throws {
+        let pool = EffectPool()
+        let frames = 256
+        func render(_ chain: LiveChain, channels: Int) -> [Float] {
+            let buffers = (0..<channels).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: frames) }
+            defer { buffers.forEach { $0.deallocate() } }
+            for (index, buffer) in buffers.enumerated() { buffer.initialize(repeating: Float(index + 1), count: frames) }
+            buffers.withUnsafeBufferPointer { jk_chain_process(chain.pointer, $0.baseAddress!, UInt32(channels), UInt32(frames)) }
+            return buffers.map { $0[frames - 1] }
+        }
+        // A source of 6 channels (its channels 17–22): automatically it runs on the first pair, and says which else.
+        var effect = stereoOnly
+        let numbers = Array(17...22)
+        let first = try XCTUnwrap(LiveChain([effect], position: .source, channels: 6, numbers: numbers,
+                                            sampleRate: 48_000, pool: pool))
+        XCTAssertEqual(render(first, channels: 6), [0.5, 1, 3, 4, 5, 6])
+        let fit = try XCTUnwrap(first.channelFits[effect.id])
+        XCTAssertEqual(fit.running, [0, 1])
+        XCTAssertEqual(fit.choices, [[0, 1], [2, 3], [4, 5]])
+        XCTAssertEqual(fit.choices.map(fit.title), ["Channels 17–18", "Channels 19–20", "Channels 21–22"])
+
+        // Channels 19–20 chosen: the chain no longer fits, and the new one runs on them.
+        effect.channels = [2, 3]
+        XCTAssertFalse(first.fits([effect]))
+        let chosen = try XCTUnwrap(LiveChain([effect], position: .source, channels: 6, numbers: numbers,
+                                             sampleRate: 48_000, pool: pool))
+        XCTAssertEqual(render(chosen, channels: 6), [1, 2, 1.5, 2, 5, 6])
+        XCTAssertEqual(chosen.channelFits[effect.id]?.running, [2, 3])
+        XCTAssertTrue(chosen.fits([effect]))
+        XCTAssertEqual(pool.problems[effect.id],
+                       "It couldn't take 6 channels, so it runs on channels 19–20 only; channels 17–18, 21–22 pass through unchanged.")
+
+        // Groups: pairs, a short one left out; single channels for a mono unit.
+        XCTAssertEqual(EffectFit.choices(carrying: [0, 1, 2, 3, 4], width: 2), [[0, 1], [2, 3]])
+        XCTAssertEqual(EffectFit.choices(carrying: [2, 5], width: 1), [[2], [5]])
+        XCTAssertEqual(EffectFit.choices(carrying: [2], width: 2), [])
+    }
+
     func testChannelsAreNamedTheWayTheNodeShowsThem() {
         XCTAssertEqual(EffectPool.channelText([0, 1], position: .mix, numbers: nil), "outputs 1–2")
         XCTAssertEqual(EffectPool.channelText([4], position: .mix, numbers: nil), "output 5")

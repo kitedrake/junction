@@ -192,7 +192,7 @@ final class SceneTests: XCTestCase {
         XCTAssertNil(Scenes.changed(in: graph))
     }
 
-    func testSchema9FilesLoadUnchangedAndTheActiveSceneIsKept() throws {
+    func testSchema9FilesLoadUnchangedAndTheActiveSceneAndPluginChannelsAreKept() throws {
         var (graph, _, _, _) = setup()
         graph.scenes = [RoutingScene(name: "Talk", capturing: graph)]
         graph.schema = 9
@@ -214,8 +214,12 @@ final class SceneTests: XCTestCase {
         var current = graph
         current.schema = Graph.currentSchema
         current.activeScene = current.scenes[0].id
+        var plugin = Effect(type: "aufx", subtype: "jst2", manufacturer: "Jtst")
+        plugin.channels = [2, 3]
+        current.nodes[0].effects.append(plugin)
         try store.save(current)
         XCTAssertEqual(store.load()?.activeScene, current.scenes[0].id)
+        XCTAssertEqual(store.load()?.nodes[0].effects.last?.channels, [2, 3], "a plugin keeps the channels chosen for it")
         // An active scene that is gone (edited by hand) is dropped on load.
         current.activeScene = UUID()
         try store.save(current)

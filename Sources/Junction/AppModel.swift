@@ -1513,9 +1513,7 @@ final class AppModel {
         guard let node = node(id) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if case .virtualDevice(let device) = node.kind {
-            guard !trimmed.isEmpty, trimmed != graph.virtualDevice(device)?.name else { return }
-            updateVirtualDevice(device, "Rename") { $0.name = trimmed }
-            endEditing()
+            renameVirtualDevice(device, to: trimmed)
             return
         }
         let custom = trimmed == info.originalTitle(node) ? nil : Node.customName(trimmed)
@@ -1794,6 +1792,20 @@ final class AppModel {
         statuses.values.lazy.compactMap { $0.effectProblems?[effect] }.first
     }
 
+    /// For a plugin running on some of its channels only: which, and which it can be set to.
+    func effectFit(_ effect: UUID) -> EffectFit? {
+        statuses.values.lazy.compactMap { $0.effectFits?[effect] }.first
+    }
+
+    /// Chooses the channels a plugin that doesn't take them all runs on (nil: automatically).
+    func setEffectChannels(_ effect: UUID, in node: UUID, _ channels: [Int]?) {
+        updateNode(node, "Change Effect Channels") { node in
+            guard let index = node.effects.firstIndex(where: { $0.id == effect }) else { return }
+            node.effects[index].channels = channels
+        }
+        endEditing()
+    }
+
     // MARK: Plugins
 
     /// Opens the plugin picker for a node's chain, with the effect Audio Units installed right now (the routing log
@@ -2054,6 +2066,28 @@ final class AppModel {
         pickedCanvas = device.id
         selection = nil
         return device
+    }
+
+    /// Which sides of a virtual device apps see, or hides it from them.
+    func setAppsSee(_ id: UUID, _ value: AppsSee) {
+        switch value {
+        case .hidden:
+            updateVirtualDevice(id, "Hide from Apps") { $0.isHidden = true }
+        case .sides(let direction):
+            updateVirtualDevice(id, "Change What Apps See") { device in
+                device.isHidden = false
+                device.direction = direction
+            }
+        }
+        endEditing()
+    }
+
+    /// Renames a virtual device (an empty name keeps the old one).
+    func renameVirtualDevice(_ id: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != graph.virtualDevice(id)?.name else { return }
+        updateVirtualDevice(id, "Rename") { $0.name = trimmed }
+        endEditing()
     }
 
     func updateVirtualDevice(_ id: UUID, _ name: String = "Change Virtual Device", _ change: (inout VirtualDevice) -> Void) {

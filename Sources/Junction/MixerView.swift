@@ -154,7 +154,7 @@ private struct StripEffects: View {
                 Divider()
                 Button("Audio Unit…", systemImage: "puzzlepiece.extension") { model.showPluginPicker(for: node.id) }
             } label: {
-                Text(node.effects.isEmpty ? "Add Effect" : "Add")
+                Text("Add Effect")
                     .font(.system(size: 10))
             }
             .menuStyle(.borderlessButton)

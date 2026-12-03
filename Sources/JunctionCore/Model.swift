@@ -332,7 +332,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// `upgrade` splits it. 9: nodes can have the user's own name (`Node.name`; absent when they have none), and
     /// filters, custom ones included, can be high-passes ("low cuts"); schema 8 files load unchanged. 10: the graph
     /// keeps the scene last switched to, saved or updated (`activeScene`; absent when there is none), so a setup changed
-    /// since can show as that scene changed; schema 9 files load unchanged.
+    /// since can show as that scene changed, and a plugin that doesn't take all of its channels keeps the ones chosen
+    /// for it (`Effect.channels`; absent: chosen automatically); schema 9 files load unchanged.
     public static let currentSchema = 10
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []

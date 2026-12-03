@@ -106,9 +106,13 @@ Click the device on the canvas to see its settings in the inspector:
   <img src="screenshots/device-dark.png" alt="The inspector showing a virtual device's name, channels and sample rate">
 </picture>
 
-- **Available to apps**: when off, apps don't see the device (the sidebar switch does the same).
-- **Name** (the title at the top): what apps call it. Click it to rename the device, type, and press Return. Pick
-  something you'll recognise in OBS or Discord, like "Stream Mix".
+Each setting is a line with its name on the left and its choice on the right; the ⓘ beside a name explains it.
+
+- **On**: when off, the device is taken off the Mac: apps can't use it and its canvas doesn't route, but its
+  settings and canvas are kept. The sidebar switch does the same.
+- **Name** (the title at the top): what apps call it. Click it to rename the device, type, and press Return, or
+  right-click the device in the sidebar and choose **Rename…**. Pick something you'll recognise in OBS or Discord,
+  like "Stream Mix".
 - **Channels**: 2 is stereo. Use more to keep things apart, for example 4 channels with your mic on 1–2 and a call
   on 3–4.
 - **Sample rate**: 48 kHz suits streaming and video. Devices running at another rate are converted (see
@@ -118,20 +122,21 @@ In other apps the device appears under its name, both as a microphone (what Junc
 speaker. Anything an app plays into it comes back out of it too. Below those settings:
 
 - **Apps see it as**: **Input and output** (the default), **Input only** (apps list it as a microphone only, for a
-  recording or call app) or **Output only** (apps list it as a speaker only, for an app you want to capture). Inside
-  Junction its canvas works the same either way. Apps that had picked it keep it after a change; macOS may take a
-  moment to update their lists.
-- **Icon**: the picture Audio MIDI Setup and some apps show for it.
-- **Hidden from apps**: leaves it out of every app's device list; Junction still routes it. Handy for a device you
-  only use between Junction canvases or for monitoring.
+  recording or call app), **Output only** (apps list it as a speaker only, for an app you want to capture) or
+  **Hidden** (apps don't list it at all; Junction still routes it, handy for a device you only use between Junction
+  canvases or for monitoring). Inside Junction its canvas works the same either way. Apps that had picked it keep it
+  after a change; macOS may take a moment to update their lists.
+- **Icon**: the picture for it in Junction (the sidebar, its node on the canvas and the mixer) and in apps that show
+  device pictures, such as Audio MIDI Setup.
 - **Volume**: one slider and **Mute** per side apps see: what is played into it and what is recorded from it. These
   are the same controls Sound settings and the keyboard volume keys change (when the device is the Mac's output), so
   a change made there shows up here too.
 - **Channel names**: name the channels (for example "Voice" and "Chat L"). The names show on the canvas and in apps
   that list channels, such as Audio MIDI Setup and DAWs.
 
-The sidebar shows "input only", "output only" or "hidden" under a device's name, and right-clicking a device offers
-the same choices.
+The sidebar shows "input only", "output only" or "hidden" under a device's name. Right-clicking a device there turns
+it on or off, renames it (type the new name and press Return; Escape keeps the old one) and offers the same **Apps See
+It As** choices.
 
 To delete a device, right-click it in the sidebar and choose **Delete Virtual Device…**. Its canvas goes with it.
 
@@ -360,8 +365,9 @@ narrow it down by name or maker, then pick one and click **Add** (or double-clic
   unprocessed instead of stopping Junction.
 - Most plugins take only **mono or stereo**. On an interface's outputs, a plugin that can't take all of them runs on
   the outputs your cables play into (outputs 3–4 for headphones there, say); a mono source goes through a stereo
-  plugin on both sides. If you play into more outputs than the plugin takes, it processes the first two and its box
-  says which outputs pass through unprocessed.
+  plugin on both sides. If there are more channels than the plugin takes, it processes the first two, its box says
+  which pass through unprocessed, and **Runs on** lets you choose the pair (or, for a mono plugin, the channel) it
+  processes instead. **Automatic** goes back to the first.
 - A plugin that keeps **holding up the audio** (it takes more than half of the time each buffer lasts, three times
   within ten seconds) is flagged in its box with **Bypass** and **Keep Running**. Bypass it if you hear dropouts.
   The virtual device's or output's **Delay** box counts **overloads**: buffers its routing didn't finish in time.
@@ -380,8 +386,8 @@ narrow it down by name or maker, then pick one and click **Add** (or double-clic
 ### Delay and buffer size
 
 A selected cable shows roughly how long sound takes to travel through it. Select the virtual device or an output to
-change its **Buffer size** under **Delay**. Smaller buffers mean less delay but more work for the Mac. If you hear
-crackles, choose a bigger buffer. **Automatic** leaves the choice to macOS.
+change its **Buffer size** under **Delay** (the ⓘ beside the title sums this up). Smaller buffers mean less delay but
+more work for the Mac. If you hear crackles, choose a bigger buffer. **Automatic** leaves the choice to macOS.
 
 ### Sample rates
 
@@ -782,7 +788,7 @@ and program changes. Plug it in (USB, Bluetooth or a network session) and map it
    - a **cable's level** (in the cable's inspector, or beside each connection in a node's inspector),
    - a node's **Mute**,
    - an effect's switch, to **bypass** it,
-   - a virtual device's **Available to apps** switch,
+   - a virtual device's **On** switch,
    - or, for a **scene**, right-click it in the sidebar and choose **Learn MIDI Control**.
 2. A banner above the canvas asks you to move a control. Turn a knob, push a fader, press a pad or send a program
    change: that control now drives it, and the keyboard button is highlighted (point at it to see which control). **Cancel** (or Esc) stops listening.

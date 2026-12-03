@@ -25,11 +25,13 @@ public struct SinkStatus: Codable, Equatable, Sendable {
     public var effectCosts: [UUID: EffectCost]?
     /// Effects holding up the audio thread (see `StallWatch`): offered for bypass.
     public var stallingEffects: Set<UUID>?
+    /// Plugins running on some of their channels only: which, and which they can be set to (see `EffectFit`).
+    public var effectFits: [UUID: EffectFit]?
 
     public init(state: State, message: String? = nil, latency: TimeInterval? = nil, bufferFrames: Int? = nil,
                 effectLatencies: [UUID: TimeInterval]? = nil, effectProblems: [UUID: String]? = nil,
                 overloads: Int? = nil, load: Double? = nil, effectCosts: [UUID: EffectCost]? = nil,
-                stallingEffects: Set<UUID>? = nil) {
+                stallingEffects: Set<UUID>? = nil, effectFits: [UUID: EffectFit]? = nil) {
         self.state = state
         self.message = message
         self.latency = latency
@@ -40,6 +42,7 @@ public struct SinkStatus: Codable, Equatable, Sendable {
         self.load = load
         self.effectCosts = effectCosts
         self.stallingEffects = stallingEffects
+        self.effectFits = effectFits
     }
 }
 
@@ -596,6 +599,11 @@ final class SinkRunner: @unchecked Sendable {
 
     var latency: TimeInterval? { baseLatency.map { $0 + effectLatency } }
 
+    /// Plugins in this sink's chains that run on some of their channels only.
+    var effectFits: [UUID: EffectFit] {
+        (slotChains + [mixChain]).compactMap { $0?.channelFits }.reduce(into: [:]) { $0.merge($1) { first, _ in first } }
+    }
+
     /// The delay each node's chain adds here.
     var effectLatencies: [UUID: TimeInterval] {
         var result: [UUID: TimeInterval] = [:]
@@ -613,7 +621,7 @@ final class SinkRunner: @unchecked Sendable {
                    effectLatencies: effectLatencies.isEmpty ? nil : effectLatencies,
                    effectProblems: effectProblems.isEmpty ? nil : effectProblems,
                    overloads: Int(overloadCount), load: load, effectCosts: costs.isEmpty ? nil : costs,
-                   stallingEffects: stalling.isEmpty ? nil : stalling)
+                   stallingEffects: stalling.isEmpty ? nil : stalling, effectFits: effectFits.isEmpty ? nil : effectFits)
     }
 
     /// The effects in this sink's chains.

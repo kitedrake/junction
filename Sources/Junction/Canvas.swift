@@ -685,6 +685,8 @@ enum NodeStyle {
 }
 
 struct NodeIcon: View {
+    /// A virtual device shows the icon chosen for it (none outside the app's window, e.g. in tests).
+    @Environment(AppModel.self) private var model: AppModel?
     let kind: NodeKind
     let ports: PortCounts
     var size: CGFloat = 30
@@ -700,11 +702,16 @@ struct NodeIcon: View {
                 .fill(LinearGradient(colors: [tint.opacity(0.95), tint.opacity(0.7)], startPoint: .top, endPoint: .bottom))
                 .frame(width: size, height: size)
                 .overlay {
-                    Image(systemName: NodeStyle.symbol(kind, ports: ports))
+                    Image(systemName: symbol)
                         .font(.system(size: size * 0.48, weight: .semibold))
                         .foregroundStyle(.white)
                 }
         }
+    }
+
+    private var symbol: String {
+        if case .virtualDevice(let id) = kind, let icon = model?.graph.virtualDevice(id)?.icon { return icon.symbol }
+        return NodeStyle.symbol(kind, ports: ports)
     }
 }
 

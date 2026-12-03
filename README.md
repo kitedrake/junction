@@ -9,7 +9,7 @@ without your voice chat, step by step.
 
 - **Virtual devices** (sidebar): create, rename, set 1–64 channels and a sample rate, and switch each one on or off.
   Each one can also show apps only one side (**input only**: a microphone; **output only**: a speaker), be hidden
-  from apps' device lists, name its channels, and pick an icon (shown in Audio MIDI Setup). Its volume and mute per
+  from apps' device lists, name its channels, and pick an icon (shown in Junction and in Audio MIDI Setup). Its volume and mute per
   side are the ones Sound settings and the volume keys change; Junction shows and sets them in the inspector.
   Every app sees an enabled device as both a microphone and a speaker. Anything sent into it comes back out, so a
   streaming, call or recording app can record what Junction (or another app) plays into it.
@@ -359,7 +359,9 @@ Three parts (five with the helpers):
    set up again with the outputs the cables play into, then the first two of those, or a single channel fed to both
    sides of a stereo unit (`EffectUnit.channelChoices`). The kernel renders it on just those channels
    (`jk_chain_add_unit_channels`: copied in and back, a shared channel averaged); the others pass through it, and
-   when that leaves out channels that carry sound, the effect's box says which.
+   when that leaves out channels that carry sound, the effect's box says which and offers the others (pairs for a
+   stereo unit, single channels for a mono one, `EffectFit`) under **Runs on**; the choice is kept in
+   `Effect.channels` and tried after the channels that carry sound, and ignored once they no longer do.
    **Calibration** (`CalibrationEffect.swift`, the correction stage in `JunctionEffects.c`): per channel, a cascade
    of up to 32 biquads in direct form I with double-precision state, then a delay of up to 50 ms (its buffer is made
    with the chain), the channel's level and the preamp. Its settings are an immutable block of coefficients made for
@@ -449,8 +451,8 @@ nodes. Each half goes to its own side of the virtual device, below the nodes the
 Schema 9 adds, both optional, a node's own `name` (a virtual device keeps its name on the device) and low cuts
 (`highPass`, 12 dB/octave) among a profile's filters; schema 8 files load unchanged, and a development build's names
 and low cuts are dropped. Schema 10 adds `activeScene`, optional: the scene last switched to, saved or updated, so
-a setup changed since shows as that scene changed; schema 9 files load unchanged, and it is dropped when its scene is
-gone. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
+a setup changed since shows as that scene changed (dropped when its scene is gone), and an effect's optional
+`channels`, the chain channels chosen for a plugin that doesn't take them all; schema 9 files load unchanged. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
 shelves, and filters; a file that can't be read is put aside as `targets.json.unreadable`. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
@@ -745,7 +747,8 @@ system-audio permissions and **Install Driver…** with the first one.
   run on the outputs the cables play into) but not yet confirmed there; since then, a stereo-only stand-in and
   Apple's units have stood in for them, only in tests, where plugin windows don't open. A plugin that takes only
   mono on a stereo pair still can't run (it isn't split into two copies), and one that takes only stereo on four
-  or more played outputs renders the first two of them. Which plugins macOS hosts out of process (and how their
+  or more played outputs renders one pair of them (the first, or the one chosen under **Runs on**): it isn't run as
+  a copy per pair. Which plugins macOS hosts out of process (and how their
   views appear from there), how plugins that need a license prompt, network access or a DAW-style host behave, and
   plugins with side chains or MIDI are unverified; a plugin that takes none of the channel counts Junction tries
   shows the error and is left out. Out of process, every buffer makes

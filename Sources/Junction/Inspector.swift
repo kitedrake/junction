@@ -210,60 +210,62 @@ private struct VirtualDeviceSettings: View {
 
     var body: some View {
         GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Toggle("Available to apps", isOn: Binding(
-                        get: { device.isEnabled },
-                        set: { value in model.updateVirtualDevice(device.id, "Available to Apps") { $0.isEnabled = value } }))
-                    Spacer()
+            VStack(alignment: .leading, spacing: 8) {
+                SettingRow("On", info: "When off, the device is taken off the Mac: apps can't use it and its canvas doesn't route. Its settings and canvas are kept. The sidebar switch does the same.") {
                     MIDILearnButton(target: .deviceEnabled(device.id))
+                    Toggle("On", isOn: Binding(
+                        get: { device.isEnabled },
+                        set: { value in model.updateVirtualDevice(device.id, value ? "Turn On" : "Turn Off") { $0.isEnabled = value } }))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .labelsHidden()
                 }
-                Picker("Channels", selection: Binding(
-                    get: { device.channels },
-                    set: { value in model.updateVirtualDevice(device.id, "Change Channels") { $0.channels = value } })) {
-                    ForEach(VirtualDevice.channelChoices, id: \.self) { Text("\($0)").tag($0) }
+                Divider()
+                SettingRow("Channels") {
+                    ValueMenu("Channels", selection: Binding(
+                        get: { device.channels },
+                        set: { value in model.updateVirtualDevice(device.id, "Change Channels") { $0.channels = value } }),
+                              choices: VirtualDevice.channelChoices) { "\($0)" }
                 }
-                Picker("Sample rate", selection: Binding(
-                    get: { device.sampleRate },
-                    set: { value in model.updateVirtualDevice(device.id, "Change Sample Rate") { $0.sampleRate = value } })) {
-                    ForEach(VirtualDevice.sampleRateChoices, id: \.self) { Text(formatRate($0)).tag($0) }
+                SettingRow("Sample rate", info: "The rate apps use with it. 48 kHz suits streaming and video. Devices running at another rate are converted, so they don't have to match.") {
+                    ValueMenu("Sample rate", selection: Binding(
+                        get: { device.sampleRate },
+                        set: { value in model.updateVirtualDevice(device.id, "Change Sample Rate") { $0.sampleRate = value } }),
+                              choices: VirtualDevice.sampleRateChoices, label: formatRate)
                 }
-                Picker("Apps see it as", selection: Binding(
-                    get: { device.direction },
-                    set: { value in model.updateVirtualDevice(device.id, "Change Direction") { $0.direction = value } })) {
-                    ForEach(DeviceDirection.allCases, id: \.self) { Text($0.title).tag($0) }
+                SettingRow("Apps see it as", info: AppsSee.explanation) {
+                    ValueMenu("Apps see it as", selection: Binding(
+                        get: { AppsSee(device) },
+                        set: { model.setAppsSee(device.id, $0) }),
+                              choices: AppsSee.all) { $0.title }
                 }
-                Picker("Icon", selection: Binding(
-                    get: { device.icon },
-                    set: { value in model.updateVirtualDevice(device.id, "Change Icon") { $0.icon = value } })) {
-                    ForEach(DeviceIcon.allCases, id: \.self) { Text($0.title).tag($0) }
+                SettingRow("Icon", info: "The picture for it in Junction (sidebar, canvas and mixer), and in apps that show device pictures, such as Audio MIDI Setup.") {
+                    Menu {
+                        Picker("Icon", selection: Binding(
+                            get: { device.icon },
+                            set: { value in model.updateVirtualDevice(device.id, "Change Icon") { $0.icon = value } })) {
+                            ForEach(DeviceIcon.allCases, id: \.self) { icon in
+                                Label(icon.title, systemImage: icon.symbol).tag(icon)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } label: {
+                        Label(device.icon.title, systemImage: device.icon.symbol)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.visible)
+                    .fixedSize()
+                    .accessibilityLabel("Icon")
+                    .accessibilityValue(device.icon.title)
                 }
-                Toggle("Hidden from apps", isOn: Binding(
-                    get: { device.isHidden },
-                    set: { value in model.updateVirtualDevice(device.id, "Hide from Apps") { $0.isHidden = value } }))
-                Text(explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Divider()
                 Button("Delete Virtual Device…", role: .destructive) { model.deviceToDelete = device.id }
                     .controlSize(.small)
             }
             .padding(6)
         }
     }
-
-    private var explanation: String {
-        let hidden = device.isHidden ? " It is hidden: apps don't list it, but Junction still routes it." : ""
-        switch device.direction {
-        case .both:
-            return "Apps list it as “\(device.name)” for both input and output. Anything sent into it comes back out, so a streaming or call app can record it." + hidden
-        case .inputOnly:
-            return "Apps list it as a microphone only: they record what this canvas sends into it." + hidden
-        case .outputOnly:
-            return "Apps list it as a speaker only: what they play into it comes out on the right of this canvas." + hidden
-        }
-    }
-
 }
 
 /// A virtual device's volume and mute per side apps see (Sound settings and the volume keys change them too), and
@@ -273,7 +275,7 @@ private struct VirtualDeviceLevels: View {
     let device: VirtualDevice
 
     var body: some View {
-        GroupBox("Volume") {
+        GroupBox {
             VStack(alignment: .leading, spacing: 10) {
                 if device.showsOutput {
                     side("Played into it", volume: device.outputVolume, muted: device.outputMuted,
@@ -287,13 +289,11 @@ private struct VirtualDeviceLevels: View {
                          setVolume: { value in model.moveVolume(device: device.id, input: true, to: value) },
                          setMuted: { value in model.updateVirtualDevice(device.id, "Mute") { $0.inputMuted = value } })
                 }
-                Text("The same volume apps and Sound settings show for “\(device.name)”.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            TitleWithInfo(title: "Volume", info: "The same volume and mute apps and Sound settings show for “\(device.name)”: the volume keys change them too, when it is the Mac's output.")
         }
         GroupBox("Channel names") {
             VStack(alignment: .leading, spacing: 6) {
@@ -373,28 +373,34 @@ private struct SampleRateSettings: View {
     let receives: Bool
 
     var body: some View {
-        GroupBox("Sample rate") {
+        GroupBox {
             VStack(alignment: .leading, spacing: 8) {
                 if let text = model.info.rateText(node, plan: model.plan) {
                     Text(text).font(.callout)
                 }
                 if receives {
-                    Picker("Conversion", selection: Binding(
-                        get: { node.rateConversion },
-                        set: { value in model.updateNode(node.id, "Change Conversion") { $0.rateConversion = value } })) {
-                        Text("Automatic").tag(RateConversion.automatic)
-                        Text("Off").tag(RateConversion.off)
+                    SettingRow("Conversion") {
+                        ValueMenu("Conversion", selection: Binding(
+                            get: { node.rateConversion },
+                            set: { value in model.updateNode(node.id, "Change Conversion") { $0.rateConversion = value } }),
+                                  choices: [RateConversion.automatic, .off]) { $0 == .automatic ? "Automatic" : "Off" }
                     }
-                    Text(node.rateConversion == .automatic
-                         ? "Devices at another rate than this one are converted, so they can stay at the rate they run best at. Conversion adds about one buffer of each device to the delay below, and a little work for the Mac."
-                         : "Devices at another rate are combined as they are and can sound off; set both to the same rate in Audio MIDI Setup.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            if receives {
+                TitleWithInfo(title: "Sample rate", info: """
+                    Automatic: devices at another rate than this one are converted, so they can stay at the rate they \
+                    run best at. Conversion adds about one buffer of each device to the delay, and a little work for \
+                    the Mac.
+                    Off: devices at another rate are combined as they are and can sound off; set them to the same rate \
+                    in Audio MIDI Setup.
+                    """)
+            } else {
+                Text("Sample rate")
+            }
         }
     }
 }
@@ -405,22 +411,22 @@ private struct SinkTiming: View {
     let node: Node
 
     var body: some View {
-        GroupBox("Delay") {
+        GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Buffer size", selection: Binding(
-                    get: { node.bufferFrames ?? 0 },
-                    set: { value in model.updateNode(node.id, "Change Buffer Size") { $0.bufferFrames = value == 0 ? nil : value } })) {
-                    Text("Automatic").tag(0)
-                    ForEach(Node.bufferChoices, id: \.self) { Text("\($0) frames").tag($0) }
+                SettingRow("Buffer size") {
+                    ValueMenu("Buffer size", selection: Binding(
+                        get: { node.bufferFrames ?? 0 },
+                        set: { value in model.updateNode(node.id, "Change Buffer Size") { $0.bufferFrames = value == 0 ? nil : value } }),
+                              choices: [0] + Node.bufferChoices) { $0 == 0 ? "Automatic" : "\($0) frames" }
                 }
-                Text(summary).font(.callout)
-                Text("Smaller buffers mean less delay but more work for the Mac. Choose a bigger one if you hear crackles.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text(summary)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
+        } label: {
+            TitleWithInfo(title: "Delay", info: "Smaller buffers mean less delay but more work for the Mac. Choose a bigger one if you hear crackles. Automatic uses macOS's own size.")
         }
     }
 
@@ -586,6 +592,17 @@ private struct EffectRow: View {
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if installed, let fit = model.effectFit(effect.id) {
+                let picked = effect.channels.flatMap { fit.choices.contains($0) ? $0 : nil }
+                SettingRow("Runs on", info: "It can't take all of these channels, so it runs on some of them and the others pass through unchanged. Choose which; Automatic takes the first that carry sound.") {
+                    ValueMenu("Runs on", selection: Binding(
+                        get: { picked },
+                        set: { model.setEffectChannels(effect.id, in: node.id, $0) }),
+                              choices: [nil] + fit.choices.map { Optional($0) },
+                              current: fit.title(fit.running)) { $0.map(fit.title) ?? "Automatic" }
+                }
+                .font(.callout)
             }
             if installed, model.isStalling(effect) {
                 VStack(alignment: .leading, spacing: 6) {

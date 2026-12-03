@@ -87,12 +87,30 @@ struct Sidebar: View {
 struct VirtualDeviceRow: View {
     @Environment(AppModel.self) private var model
     let device: VirtualDevice
+    @State private var renaming = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             NodeIcon(kind: .virtualDevice(device.id), ports: PortCounts(inputs: device.channels, outputs: device.channels), size: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(device.name).lineLimit(1)
+                if renaming {
+                    TextField("Name", text: $text, prompt: Text(device.name))
+                        .textFieldStyle(.plain)
+                        .focused($focused)
+                        .onAppear {
+                            text = device.name
+                            focused = true
+                        }
+                        .onSubmit { finishRenaming(keep: true) }
+                        .onExitCommand { finishRenaming(keep: false) }
+                        .onChange(of: focused) { _, now in if !now, renaming { finishRenaming(keep: true) } }
+                        .accessibilityLabel("Name")
+                        .help("Return to rename, Escape to keep the name")
+                } else {
+                    Text(device.name).lineLimit(1)
+                }
                 Text(details)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -104,7 +122,7 @@ struct VirtualDeviceRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .labelsHidden()
-                .help(device.isEnabled ? "Published: apps can use it" : "Off: apps don't see it")
+                .help(device.isEnabled ? "On: apps can use it" : "Off: apps don't see it")
         }
         // Dropped on its own canvas, the device moves there.
         .draggable(PaletteItem(kind: .virtualDevice(device.id), role: nil))
@@ -112,19 +130,23 @@ struct VirtualDeviceRow: View {
             Button(device.isEnabled ? "Turn Off" : "Turn On") {
                 model.updateVirtualDevice(device.id, device.isEnabled ? "Turn Off" : "Turn On") { $0.isEnabled.toggle() }
             }
-            Button(device.isHidden ? "Show to Apps" : "Hide from Apps") {
-                model.updateVirtualDevice(device.id, device.isHidden ? "Show to Apps" : "Hide from Apps") { $0.isHidden.toggle() }
-            }
+            Button("Rename…") { renaming = true }
             Menu("Apps See It As") {
-                ForEach(DeviceDirection.allCases, id: \.self) { direction in
-                    Toggle(direction.title, isOn: Binding(
-                        get: { device.direction == direction },
-                        set: { _ in model.updateVirtualDevice(device.id, "Change Direction") { $0.direction = direction } }))
+                ForEach(AppsSee.all, id: \.self) { choice in
+                    Toggle(choice.title, isOn: Binding(
+                        get: { AppsSee(device) == choice },
+                        set: { _ in model.setAppsSee(device.id, choice) }))
                 }
             }
             Divider()
             Button("Delete Virtual Device…", role: .destructive) { model.deviceToDelete = device.id }
         }
+    }
+
+    private func finishRenaming(keep: Bool) {
+        guard renaming else { return }
+        renaming = false
+        if keep { model.renameVirtualDevice(device.id, to: text) }
     }
 }
 

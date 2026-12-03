@@ -31,10 +31,14 @@ public struct Effect: Codable, Identifiable, Hashable, Sendable {
     public var vendor: String?
     /// Calibration's correction (absent until one is loaded: the effect then passes the audio through).
     public var calibration: CalibrationProfile?
+    /// For a plugin that doesn't take all of its chain's channels: the chain channels (from 0) the user chose for it
+    /// to run on, a pair for a stereo plugin or one channel for a mono one (absent: chosen automatically, see
+    /// `EffectUnit.channelChoices`). Ignored while it takes every channel or when they no longer carry sound.
+    public var channels: [Int]?
 
     public init(id: UUID = UUID(), type: String, subtype: String, manufacturer: String, bypass: Bool = false,
                 parameters: [String: Double] = [:], state: Data? = nil, name: String? = nil, vendor: String? = nil,
-                calibration: CalibrationProfile? = nil) {
+                calibration: CalibrationProfile? = nil, channels: [Int]? = nil) {
         self.id = id
         self.type = type
         self.subtype = subtype
@@ -45,6 +49,7 @@ public struct Effect: Codable, Identifiable, Hashable, Sendable {
         self.name = name
         self.vendor = vendor
         self.calibration = calibration
+        self.channels = channels
     }
 
     /// A plugin as the picker lists it.
@@ -330,6 +335,8 @@ public final class EffectUnit: @unchecked Sendable {
     public let chainChannels: Int
     /// The chain channels that carry sound, as asked for (nil: all of them).
     let used: [Int]?
+    /// The channels the user chose for it (`Effect.channels`), as asked for.
+    let picked: [Int]?
     /// The chain channel each of the unit's channels renders, when it renders only some (nil: all, in order). The
     /// others pass through it; a channel listed twice (a mono channel through a stereo-only plugin) gets their average.
     public let map: [Int]?
@@ -343,8 +350,8 @@ public final class EffectUnit: @unchecked Sendable {
     static let loadTimeout: TimeInterval = 10
 
     /// Makes, configures and initialises the unit, restores `effect.state` and applies its parameters. A unit that
-    /// doesn't take `channels` (most plugins take only mono or stereo) gets the `used` channels instead, then a
-    /// stereo pair of them (see `channelChoices`).
+    /// doesn't take `channels` (most plugins take only mono or stereo) gets the `used` channels instead, then the
+    /// channels the user chose (`effect.channels`), then a stereo pair of them (see `channelChoices`).
     public init(_ effect: Effect, channels: Int, used: [Int]? = nil, sampleRate: Double,
                 loading: Loading = .automatic) throws {
         let title = effect.title
@@ -384,7 +391,7 @@ public final class EffectUnit: @unchecked Sendable {
         // refusal is the one reported if it takes none.
         var chosen: (count: Int, map: [Int]?)?
         var refusal: OSStatus = noErr
-        for choice in Self.channelChoices(channels: channels, used: used) {
+        for choice in Self.channelChoices(channels: channels, used: used, picked: effect.channels) {
             status = configure(choice.count)
             if status == noErr {
                 chosen = choice
@@ -406,6 +413,7 @@ public final class EffectUnit: @unchecked Sendable {
         self.channels = chosen.count
         self.chainChannels = channels
         self.used = used
+        self.picked = effect.channels
         self.map = chosen.map
         self.sampleRate = sampleRate
         self.isOutOfProcess = loadedOutOfProcess
@@ -413,14 +421,19 @@ public final class EffectUnit: @unchecked Sendable {
     }
 
     /// The channel counts to try, in order, each with the chain channels it renders (nil: all of them): the chain's
-    /// own count; the channels that carry sound (`used`), when fewer; then the first two of those, or a single one
-    /// fed to both sides of a stereo unit. A stereo pair is never split into one channel.
-    static func channelChoices(channels: Int, used: [Int]?) -> [(count: Int, map: [Int]?)] {
+    /// own count; the channels that carry sound (`used`), when fewer; the channels the user chose (`picked`, when they
+    /// all carry sound), a single one also fed to both sides of a stereo unit; then the first two that carry sound, or
+    /// a single one fed to both sides. A stereo pair is never split into one channel automatically.
+    static func channelChoices(channels: Int, used: [Int]?, picked: [Int]? = nil) -> [(count: Int, map: [Int]?)] {
         guard channels > 0 else { return [] }
         let sounding = Array(Set((used ?? []).filter { (0..<channels).contains($0) })).sorted()
         let carrying = sounding.isEmpty ? Array(0..<channels) : sounding
         var choices: [(count: Int, map: [Int]?)] = [(channels, nil)]
         if carrying.count < channels { choices.append((carrying.count, carrying)) }
+        if let picked, !picked.isEmpty, Set(picked).count == picked.count, picked.allSatisfy(carrying.contains) {
+            choices.append((picked.count, picked))
+            if picked.count == 1 { choices.append((2, [picked[0], picked[0]])) }
+        }
         if carrying.count >= 3 { choices.append((2, Array(carrying.prefix(2)))) }
         if carrying.count == 1 { choices.append((2, [carrying[0], carrying[0]])) }
         var seen = Set<Int>()
@@ -580,7 +593,7 @@ final class EffectPool {
               sampleRate: Double, sink: String? = nil) -> EffectUnit? {
         let key = Key(effect: effect.id, position: position)
         if let unit = units[key], unit.codes == effect.codes, unit.chainChannels == channels, unit.sampleRate == sampleRate,
-           unit.map == nil || unit.used == used {
+           unit.map == nil || (unit.used == used && unit.picked == effect.channels) {
             unit.apply(effect)
             problems[effect.id] = Self.skippedMessage(unit, position: position, numbers: numbers)
             return unit
@@ -708,6 +721,51 @@ final class EffectPool {
     }
 }
 
+/// How a plugin that doesn't take all of its chain's channels was fitted: the channels it runs on, and the others it
+/// could be set to (`Effect.channels`).
+public struct EffectFit: Codable, Hashable, Sendable {
+    /// The channel numbers the user sees, by chain channel.
+    public var numbers: [Int]
+    /// After the mix (a destination's outputs) or before it (a source's channels).
+    public var afterMix: Bool
+    /// The chain channels it runs on now.
+    public var running: [Int]
+    /// The chain channels it can be set to run on: pairs of the channels that carry sound for a stereo unit, single
+    /// ones for a mono unit.
+    public var choices: [[Int]]
+
+    public init(numbers: [Int], afterMix: Bool, running: [Int], choices: [[Int]]) {
+        self.numbers = numbers
+        self.afterMix = afterMix
+        self.running = running
+        self.choices = choices
+    }
+
+    init(unit: EffectUnit, map: [Int], position: ChainPosition, numbers: [Int]?) {
+        let carrying = unit.used.map { Array(Set($0.filter { (0..<unit.chainChannels).contains($0) })).sorted() } ?? []
+        var running: [Int] = []
+        for channel in map where !running.contains(channel) { running.append(channel) }
+        self.init(numbers: (0..<unit.chainChannels).map { channel in
+                      numbers.flatMap { channel < $0.count ? $0[channel] : nil } ?? channel + 1
+                  },
+                  afterMix: position == .mix, running: running,
+                  choices: Self.choices(carrying: carrying.isEmpty ? Array(0..<unit.chainChannels) : carrying,
+                                        width: running.count))
+    }
+
+    /// Consecutive groups of `width` channels, in order (a last one that is short is left out).
+    public static func choices(carrying: [Int], width: Int) -> [[Int]] {
+        guard width > 0, carrying.count >= width else { return [] }
+        return stride(from: 0, through: carrying.count - width, by: width).map { Array(carrying[$0..<$0 + width]) }
+    }
+
+    /// "Channels 17–18", "Output 3": chain channels as the user sees them.
+    public func title(_ channels: [Int]) -> String {
+        let text = EffectPool.channelText(channels, position: afterMix ? .mix : .source, numbers: numbers)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
 extension SinkPlan {
     /// The units this sink's chains use.
     var effectKeys: [EffectPool.Key] {
@@ -724,6 +782,8 @@ final class LiveChain {
     /// Stage index per effect (nil: the effect couldn't be made and is left out).
     let stages: [Int32?]
     let effects: [Effect]
+    /// For plugins that run on some of the channels only: which, and which they could run on, by effect.
+    let channelFits: [UUID: EffectFit]
     /// The channels that carry sound it was built for (units that take only some of the channels render those).
     let used: [Int]?
     let latency: TimeInterval
@@ -747,6 +807,7 @@ final class LiveChain {
               let chain = jk_chain_create(UInt32(channels), sampleRate, UInt32(effects.count))
         else { return nil }
         var units: [EffectUnit] = [], stages: [Int32?] = []
+        var fits: [UUID: EffectFit] = [:]
         var latency: TimeInterval = 0
         for effect in effects {
             var stage: Int32 = -1
@@ -755,6 +816,7 @@ final class LiveChain {
             } else if let unit = pool.unit(for: effect, position: position, channels: channels, used: used,
                                            numbers: numbers, sampleRate: sampleRate, sink: sink) {
                 if let map = unit.map {
+                    fits[effect.id] = EffectFit(unit: unit, map: map, position: position, numbers: numbers)
                     let channels = map.map { UInt32($0) }
                     stage = channels.withUnsafeBufferPointer {
                         jk_chain_add_unit_channels(chain, unit.kernel, $0.baseAddress!, UInt32($0.count))
@@ -777,6 +839,7 @@ final class LiveChain {
         self.units = units
         self.stages = stages
         self.effects = effects
+        self.channelFits = fits.filter { $0.value.choices.count > 1 }
         self.used = used
         self.latency = latency
         self.sampleRate = sampleRate
@@ -788,10 +851,12 @@ final class LiveChain {
         retiredCorrections.forEach { jk_correction_destroy($0.block) }
     }
 
-    /// Whether `effects` can be applied to this chain without building another (the same effects in the same order).
+    /// Whether `effects` can be applied to this chain without building another (the same effects in the same order,
+    /// and for units on some of the channels, the same channels carrying sound and chosen).
     func fits(_ effects: [Effect], used: [Int]? = nil) -> Bool {
         effects.map(\.id) == self.effects.map(\.id) && effects.map(\.codes) == self.effects.map(\.codes)
-            && (used == self.used || units.allSatisfy { $0.map == nil })
+            && ((used == self.used && effects.map(\.channels) == self.effects.map(\.channels))
+                || units.allSatisfy { $0.map == nil })
     }
 
     /// How long each effect in the chain took to render so far, by effect (left-out ones have none). Takes the peaks.
