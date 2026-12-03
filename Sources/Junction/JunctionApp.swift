@@ -72,10 +72,12 @@ struct JunctionApp: App {
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
                 Divider()
-                Button("Show Canvas") { model.showsMixer = false }
+                Button("Show Canvas") { model.workspace = .canvas }
                     .keyboardShortcut("1")
-                Button("Show Mixer") { model.showsMixer = true }
+                Button("Show Mixer") { model.workspace = .mixer }
                     .keyboardShortcut("2")
+                Button("Show Calibration") { model.workspace = .calibration }
+                    .keyboardShortcut("3")
                 Button(model.showMinimap ? "Hide Minimap" : "Show Minimap") { model.showMinimap.toggle() }
                 Divider()
                 Group {
@@ -162,21 +164,22 @@ struct EditCommands: Commands {
         }
         CommandGroup(replacing: .pasteboard) {
             // Always enabled: a text field may want them even when the canvas has nothing to act on.
-            Button("Cut") { if !forwardToText("cut:") { model.cutSelection() } }
+            // The Calibration view edits one output: the canvas's selection isn't cut, pasted over or deleted from it.
+            Button("Cut") { if !forwardToText("cut:"), editsCanvas { model.cutSelection() } }
                 .keyboardShortcut("x")
             Button("Copy") { if !forwardToText("copy:") { model.copySelection() } }
                 .keyboardShortcut("c")
-            Button("Paste") { if !forwardToText("paste:") { model.paste() } }
+            Button("Paste") { if !forwardToText("paste:"), editsCanvas { model.paste() } }
                 .keyboardShortcut("v")
             Button("Duplicate") { model.duplicateSelection() }
                 .keyboardShortcut("d")
-                .disabled(!model.canCopy)
+                .disabled(!model.canCopy || !editsCanvas)
             // ⌘⌫ here; plain Delete is handled by the canvas only while it has focus, so typing in the inspector
             // never deletes a node.
             Button("Delete") { model.deleteSelection() }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(model.selection == nil)
-            Button("Select All") { if !forwardToText("selectAll:") { model.selectAll() } }
+                .disabled(model.selection == nil || !editsCanvas)
+            Button("Select All") { if !forwardToText("selectAll:"), editsCanvas { model.selectAll() } }
                 .keyboardShortcut("a")
             Divider()
             Button("Tidy Up") { model.tidyUp() }
@@ -184,6 +187,8 @@ struct EditCommands: Commands {
                 .disabled(model.canvas == nil)
         }
     }
+
+    private var editsCanvas: Bool { model.workspace != .calibration }
 
     /// Sends a standard edit action to the focused text field, if there is one. Returns whether it did.
     @MainActor private func forwardToText(_ action: String) -> Bool {
@@ -261,7 +266,11 @@ struct RootView: View {
                 .navigationSplitViewColumnWidth(min: 220, ideal: 260, max: 340)
         } detail: {
             Group {
-                if model.showsMixer, model.canvas != nil { MixerView() } else { CanvasView() }
+                switch model.canvas == nil ? .canvas : model.workspace {
+                case .canvas: CanvasView()
+                case .mixer: MixerView()
+                case .calibration: CalibrationView()
+                }
             }
                 .overlay(alignment: .top) {
                     if let target = model.midiLearning {
@@ -276,16 +285,19 @@ struct RootView: View {
                     if model.canvas == nil { EmptyCanvas() }
                 }
                 .overlay(alignment: .bottom) {
-                    if !model.showsMixer, let device = model.canvasDevice, model.canvasNodes.count == 1 { CanvasHint(device: device) }
+                    if model.workspace == .canvas, let device = model.canvasDevice, model.canvasNodes.count == 1 {
+                        CanvasHint(device: device)
+                    }
                 }
                 .toolbar {
                     ToolbarItemGroup(placement: .principal) {
-                        Picker("View", selection: $model.showsMixer) {
-                            Label("Canvas", systemImage: "point.3.connected.trianglepath.dotted").tag(false)
-                            Label("Mixer", systemImage: "slider.vertical.3").tag(true)
+                        Picker("View", selection: $model.workspace) {
+                            ForEach(Workspace.allCases, id: \.self) { workspace in
+                                Label(workspace.title, systemImage: workspace.symbol).tag(workspace)
+                            }
                         }
                         .pickerStyle(.segmented)
-                        .help("Show the canvas as nodes and cables, or as a mixer")
+                        .help("Show the canvas as nodes and cables, as a mixer, or its outputs' Calibration")
                         .disabled(model.canvas == nil)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {

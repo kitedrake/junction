@@ -304,7 +304,13 @@ private struct ResultsPage: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                 }
-                FrequencyResponseGraph(curves: curves, height: 230)
+                FrequencyResponseGraph(curves: curves, height: 230, range: GraphRangeEditing(
+                    low: calibration.settings.lowFrequency, high: calibration.settings.highFrequency,
+                    wholeLowLabel: "Speaker's limit",
+                    change: { low, high in
+                        calibration.settings.lowFrequency = low
+                        calibration.settings.highFrequency = high
+                    }))
                 Toggle("Show each position", isOn: $showsPositions).controlSize(.small)
                 Text(summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Divider()
@@ -335,8 +341,10 @@ private struct ResultsPage: View {
             }
         }
         shown += [ResponseCurve(name: "Measured", color: .secondary, frequencies: frequencies, levels: curves.average),
-                  ResponseCurve(name: "Target", color: .green, frequencies: frequencies, levels: curves.target, isDashed: true),
-                  ResponseCurve(name: "Correction", color: .accentColor, frequencies: frequencies, levels: curves.correction),
+                  ResponseCurve(name: "Target", color: CalibrationCurves.targetColor, frequencies: frequencies,
+                                levels: curves.target, isDashed: true),
+                  ResponseCurve(name: "Correction", color: CalibrationCurves.correctionColor, frequencies: frequencies,
+                                levels: curves.correction),
                   ResponseCurve(name: "Result", color: .purple, frequencies: frequencies, levels: curves.predicted)]
         return shown
     }
@@ -374,18 +382,20 @@ private struct ResultControls: View {
                 SettingSlider(name: "Treble", value: $calibration.settings.trebleShelf,
                               range: SpeakerCalibrationSettings.shelfRange, step: 0.5, format: "%+.1f dB")
                 Text("Correction").font(.headline).padding(.top, 4)
-                // The same choices as the inspector's Range, each list kept to what fits beside the other's value.
+                // The range is dragged on the graph, as in the Calibration view.
                 let low = calibration.settings.lowFrequency, high = calibration.settings.highFrequency
-                Picker("From", selection: $calibration.settings.lowFrequency) {
-                    ForEach(CalibrationLimits.lowFrequencyChoices.filter { ($0 ?? 0) * 1.5 <= high || $0 == low },
-                            id: \.self) { hertz in
-                        Text(hertz.map(CalibrationLimits.label) ?? "Speaker's limit").tag(hertz)
-                    }
-                }
-                Picker("Up to", selection: $calibration.settings.highFrequency) {
-                    ForEach(CalibrationLimits.highFrequencyChoices.filter { $0 >= (low ?? 0) * 1.5 || $0 == high },
-                            id: \.self) { hertz in
-                        Text(CalibrationLimits.label(hertz)).tag(hertz)
+                let whole = low == nil && high >= CalibrationGrid.high
+                LabeledContent("Range", value: whole ? "Whole range"
+                               : "\(low.map(CalibrationLimits.label) ?? "Speaker's limit") – \(CalibrationLimits.label(high))")
+                    .help("Drag the graph's edges to correct only part of the range; outside it the sound stays as it is")
+                HStack {
+                    Text("Drag the graph's edges to change it.").font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    if !whole {
+                        Button("Whole Range") {
+                            calibration.settings.lowFrequency = nil
+                            calibration.settings.highFrequency = CalibrationGrid.high
+                        }
                     }
                 }
                 SettingSlider(name: "Most boost", value: $calibration.settings.maxBoost,

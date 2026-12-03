@@ -4,7 +4,7 @@ import Foundation
 // frequencies and leaves the rest as it is. A measured profile is fitted again from its measurements within the range
 // (all its filters go there); a preset keeps its filters as it came in `fullRange` and plays filters fitted to its own
 // curve within the range and to no change outside it, until the range is the whole one again. And custom filters:
-// bells and shelves played on every channel after everything else, at full strength whatever the Calibration effect's
+// bells, shelves and cuts played on every channel after everything else, at full strength whatever the Calibration effect's
 // Amount, within the correction stage's sections (the ones that don't fit beside the rest aren't played; the inspector
 // says so). Boosts bring the preamp down to make room, as the headphone adjustment's do.
 
@@ -32,6 +32,35 @@ extension CalibrationLimits {
     /// "100 Hz", "2 kHz", "1.5 kHz".
     public static func label(_ hertz: Double) -> String {
         hertz >= 1000 ? String(format: "%g kHz", hertz / 1000) : "\(Int(hertz.rounded())) Hz"
+    }
+
+    /// The ends of a range: its bottom or its top.
+    public enum Edge: Sendable {
+        case low, high
+    }
+
+    /// A frequency as a range edge dragged on the graph keeps it: two significant digits (45 Hz, 1.2 kHz, 12 kHz).
+    public static func rounded(_ hertz: Double) -> Double {
+        guard hertz > 0, hertz.isFinite else { return CalibrationGrid.low }
+        let step = pow(10, floor(log10(hertz)) - 1)
+        return (hertz / step).rounded() * step
+    }
+
+    /// The range after dragging one edge to a frequency: rounded, within the grid, the top at least 1.5 times the
+    /// bottom (the other edge stays), and an edge within a sixth of an octave of its end taking the whole range there
+    /// (nil bottom, 20 kHz top).
+    public static func dragged(_ edge: Edge, to hertz: Double, low: Double?, high: Double) -> (low: Double?, high: Double) {
+        let snap = pow(2, 1 / 6.0)
+        let hertz = min(max(hertz, CalibrationGrid.low), CalibrationGrid.high)
+        switch edge {
+        case .low:
+            let top = min(high, CalibrationGrid.high)
+            guard hertz > CalibrationGrid.low * snap else { return (nil, high) }
+            return (min(rounded(hertz), rounded(top / 1.5)), high)
+        case .high:
+            guard hertz < CalibrationGrid.high / snap else { return (low, CalibrationGrid.high) }
+            return (low, max(rounded(hertz), rounded((low ?? CalibrationGrid.low) * 1.5)))
+        }
     }
 }
 
@@ -107,33 +136,59 @@ extension CalibrationProfile {
 }
 
 extension CalibrationFilter {
-    /// A custom filter's starting point: a bell 3 dB up at Q 1.4, or a shelf 3 dB up.
+    /// A custom filter's starting point: a bell 3 dB up at Q 1.4, a shelf 3 dB up, or a cut (no gain) at Q 0.707.
     public static func custom(_ kind: Kind, frequency: Double, gain: Double = 3) -> CalibrationFilter {
-        CalibrationFilter(kind, frequency: frequency, gain: gain, q: kind == .peaking ? 1.41 : 1 / 2.0.squareRoot())
+        CalibrationFilter(kind, frequency: frequency, gain: kind.isCut ? 0 : gain,
+                          q: kind == .peaking ? 1.41 : 1 / 2.0.squareRoot())
     }
 
     /// What a custom filter may be set to.
     public static let customFrequencyRange: ClosedRange<Double> = 20...20_000
     public static let customGainRange: ClosedRange<Double> = -18...12
     public static let customQRange: ClosedRange<Double> = 0.3...10
+    /// A cut's Q: from a gentle corner to a small bump at it.
+    public static let cutQRange: ClosedRange<Double> = 0.5...2
 
-    /// The filter kept within what a custom filter may be (a shelf's Q at most 0.707, where it has no bump).
+    /// The kinds a custom filter can be, in menu order.
+    public static let customKinds: [Kind] = [.peaking, .lowShelf, .highShelf, .highPass, .lowPass]
+
+    /// The filter kept within what a custom filter may be (a shelf's Q at most 0.707, where it has no bump; a cut has
+    /// no gain).
     public func clampedForCustom() -> CalibrationFilter {
         var filter = self
         filter.frequency = min(max(frequency, Self.customFrequencyRange.lowerBound), Self.customFrequencyRange.upperBound)
-        filter.gain = min(max(gain, Self.customGainRange.lowerBound), Self.customGainRange.upperBound)
-        let topQ = kind == .peaking ? Self.customQRange.upperBound : 1 / 2.0.squareRoot()
-        filter.q = min(max(q, Self.customQRange.lowerBound), topQ)
+        filter.gain = kind.isCut ? 0 : min(max(gain, Self.customGainRange.lowerBound), Self.customGainRange.upperBound)
+        let range: ClosedRange<Double> = switch kind {
+        case .peaking: Self.customQRange
+        case .lowShelf, .highShelf: Self.customQRange.lowerBound...(1 / 2.0.squareRoot())
+        case .lowPass, .highPass: Self.cutQRange
+        }
+        filter.q = min(max(q, range.lowerBound), range.upperBound)
         return filter
     }
 
-    /// "Bell", "Low shelf", "High shelf", "Low-pass".
-    public var kindTitle: String {
-        switch kind {
+    /// The filter as another kind, kept within what a custom filter may be: a cut loses its gain, a bell or shelf
+    /// coming from a cut starts 3 dB up, and the Q starts at the kind's own.
+    public func changed(to kind: Kind) -> CalibrationFilter {
+        guard kind != self.kind else { return self }
+        var filter = CalibrationFilter.custom(kind, frequency: frequency, gain: self.kind.isCut ? 3 : gain)
+        filter.isOn = isOn
+        return filter.clampedForCustom()
+    }
+
+    /// "Bell", "Low shelf", "High shelf", "Low cut", "High cut".
+    public var kindTitle: String { kind.title }
+}
+
+extension CalibrationFilter.Kind {
+    /// "Bell", "Low shelf", "High shelf", "Low cut", "High cut".
+    public var title: String {
+        switch self {
         case .peaking: "Bell"
         case .lowShelf: "Low shelf"
         case .highShelf: "High shelf"
-        case .lowPass: "Low-pass"
+        case .highPass: "Low cut"
+        case .lowPass: "High cut"
         }
     }
 }

@@ -18,6 +18,26 @@ final class FaderValue {
 }
 
 /// The app's state: the graph (saved), what is on the system, the routing plan and how it runs.
+/// A node's name being edited in place.
+struct NodeRenaming: Equatable {
+    var node: UUID
+    var inInspector = false
+}
+
+/// What the window shows of a canvas.
+enum Workspace: String, CaseIterable {
+    case canvas, mixer, calibration
+
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .canvas: "point.3.connected.trianglepath.dotted"
+        case .mixer: "slider.vertical.3"
+        case .calibration: "tuningfork"
+        }
+    }
+}
+
 @MainActor @Observable
 final class AppModel {
     static let shared = AppModel(demo: ProcessInfo.processInfo.environment["JUNCTION_SNAPSHOT"] != nil)
@@ -48,10 +68,24 @@ final class AppModel {
     /// A virtual device waiting for the user to confirm its deletion.
     var deviceToDelete: UUID?
     var showInspector = true
-    /// The shown canvas as nodes and cables, or as a mixer (the same graph either way).
-    var showsMixer = UserDefaults.standard.bool(forKey: "showsMixer") {
-        didSet { if !isDemo { UserDefaults.standard.set(showsMixer, forKey: "showsMixer") } }
+    /// What the window shows of the canvas: its nodes and cables, the same graph as a mixer, or its outputs'
+    /// Calibration.
+    var workspace = AppModel.savedWorkspace() {
+        didSet { if !isDemo { UserDefaults.standard.set(workspace.rawValue, forKey: "workspace") } }
     }
+    /// The workspace saved on this Mac; before the Calibration view there was only whether the mixer showed.
+    static func savedWorkspace() -> Workspace {
+        if let saved = UserDefaults.standard.string(forKey: "workspace").flatMap(Workspace.init(rawValue:)) { return saved }
+        return UserDefaults.standard.bool(forKey: "showsMixer") ? .mixer : .canvas
+    }
+    /// The node whose name is being edited in place, and where: on its card on the canvas or in the inspector.
+    var renaming: NodeRenaming?
+    /// The custom filter selected on the Calibration view's graph, and on which output.
+    var calibrationFilter: (node: UUID, index: Int)?
+    /// The output the Calibration view last showed (it follows the canvas selection when that is an output).
+    var calibrationOutput: UUID?
+    /// The targets the user saved, for any output (`targets.json` beside the graph).
+    private(set) var targetLibrary = TargetLibrary()
     /// The template sheet that is open.
     var template: TemplateKind?
     /// The scene being named (a new one, or one being renamed).
@@ -146,8 +180,8 @@ final class AppModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// What the Calibrate Speakers sheet plays in an output's Calibration effect without saving it (see `heardGraph`).
     @ObservationIgnored private var calibrationAudition: (node: UUID, effect: UUID, profile: CalibrationProfile)?
-    /// Calibration effects whose correction is being fitted to a new range, with the range picked (shown at once).
-    private(set) var fittingRanges: [UUID: (low: Double?, high: Double)] = [:]
+    /// Calibration effects whose correction is being fitted again, with the range and target asked for (shown at once).
+    private(set) var pendingFits: [UUID: PendingFit] = [:]
     @ObservationIgnored private var rangeTasks: [UUID: Task<Void, Never>] = [:]
     /// Nodes being dragged on the canvas (see `dragNodes`).
     @ObservationIgnored let nodeDrag = NodeDrag()
@@ -187,7 +221,7 @@ final class AppModel {
 
     init(demo: Bool) {
         isDemo = demo
-        if demo { showsMixer = false }  // snapshot mode starts on the canvas, whatever this Mac's Junction shows
+        if demo { workspace = .canvas }  // snapshot mode starts on the canvas, whatever this Mac's Junction shows
         headphoneLibrary = demo ? Demo.headphoneLibrary : HeadphoneLibraryStore()
         graph = Graph()
         history = EditHistory(read: { [unowned self] in graph }, write: { [unowned self] restored in
@@ -230,6 +264,7 @@ final class AppModel {
         } else {
             graph = Graph()
         }
+        targetLibrary = TargetLibrary.load(from: store.folder)
         history.clear()
         // Only a build made for the helper asks macOS to register it; the others route here as before.
         let asksForHelper = RoutingHelper.buildUsesHelper && RoutingHelper.isBundled && !RoutingHelper.isTesting
@@ -392,6 +427,11 @@ final class AppModel {
     }
 
     /// Demo mode sets the system picture directly.
+    /// Snapshot mode's saved targets (never written to disk).
+    func setDemoTargets(_ library: TargetLibrary) {
+        targetLibrary = library
+    }
+
     func setDemoState(inventory: Inventory, statuses: [UUID: SinkStatus], meters: [PortKey: Float]) {
         self.inventory = inventory
         self.statuses = statuses
@@ -1430,9 +1470,9 @@ final class AppModel {
         }
     }
 
-    /// Reads a parametric EQ preset (a text file) into a Calibration effect, as a headphone profile for the device the
-    /// node plays on now.
-    func loadEQPreset(into effect: UUID, in node: UUID) {
+    /// Reads a parametric EQ preset (a text file) into a Calibration effect (nil: the node's, added when it has none),
+    /// as a headphone profile for the device the node plays on now.
+    func loadEQPreset(into effect: UUID?, in node: UUID) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.plainText, .text]
         panel.allowsOtherFileTypes = true
@@ -1446,7 +1486,8 @@ final class AppModel {
                 profile.deviceUID = device.uid
                 profile.deviceName = device.name
             }
-            setCalibration(profile, effect: effect, in: node)
+            updateNode(node, "Import EQ File") { $0.setCalibration(profile, effect: effect) }
+            endEditing()
         } catch {
             alert = error.localizedDescription
         }
@@ -1465,17 +1506,53 @@ final class AppModel {
         Task { await picker.load() }
     }
 
-    func setCalibration(_ profile: CalibrationProfile?, effect: UUID, in node: UUID) {
-        updateNode(node, profile == nil ? "Remove Calibration" : "Load EQ Preset") { node in
-            guard let index = node.effects.firstIndex(where: { $0.id == effect }) else { return }
-            node.effects[index].calibration = profile
+    /// Renames a node. A virtual device's node renames the device; any other node gets the user's own name, and an
+    /// empty name (or the device's or app's own) gives it that name back.
+    func renameNode(_ id: UUID, to name: String) {
+        renaming = nil
+        guard let node = node(id) else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .virtualDevice(let device) = node.kind {
+            guard !trimmed.isEmpty, trimmed != graph.virtualDevice(device)?.name else { return }
+            updateVirtualDevice(device, "Rename") { $0.name = trimmed }
+            endEditing()
+            return
         }
+        let custom = trimmed == info.originalTitle(node) ? nil : Node.customName(trimmed)
+        guard custom != node.name else { return }
+        updateNode(id, "Rename") { $0.name = custom }
         endEditing()
+    }
+
+    /// Takes a Calibration effect off its output, correction and all.
+    func removeCalibration(_ effect: UUID, from node: UUID) {
+        updateNode(node, "Remove Calibration") { $0.effects.removeAll { $0.id == effect && $0.kind == .calibration } }
+        endEditing()
+    }
+
+    /// The outputs on the shown canvas: the ones the Calibration view offers.
+    var calibrationOutputs: [Node] { canvasNodes.filter(isOutputNode) }
+
+    /// The output the Calibration view shows: the selected one, the one it showed last, or the first with a correction
+    /// (or, with none, the first output).
+    var calibrationNode: Node? {
+        let outputs = calibrationOutputs
+        if case .node(let id) = selection, let node = outputs.first(where: { $0.id == id }) { return node }
+        if let id = calibrationOutput, let node = outputs.first(where: { $0.id == id }) { return node }
+        return outputs.first { $0.calibrationEffect?.calibration != nil } ?? outputs.first
+    }
+
+    /// Opens the Calibration view on an output (and selects it, so the inspector shows it too).
+    func showCalibration(_ node: UUID) {
+        if calibrationFilter?.node != node { calibrationFilter = nil }
+        calibrationOutput = node
+        selection = .node(node)
+        workspace = .calibration
     }
 
     /// Changes the tilt, bass and treble on top of a headphone preset (nil, or none: the preset as it came).
     func setHeadphoneAdjustment(_ adjustment: CalibrationTarget?, effect: UUID, in node: UUID) {
-        updateNode(node, adjustment == nil ? "Reset Headphone Adjustment" : "Adjust Headphones") { node in
+        updateNode(node, adjustment == nil ? "Reset Target" : "Change Target") { node in
             guard let index = node.effects.firstIndex(where: { $0.id == effect }),
                   let profile = node.effects[index].calibration else { return }
             node.effects[index].calibration = profile.adjusted(adjustment)
@@ -1484,28 +1561,111 @@ final class AppModel {
     }
 
     /// The correction works only from `low` (nil: the bottom of the whole range) up to `high`, leaving the rest as it
-    /// is: a measured profile is fitted again from its measurements, a preset to its own curve. Fitting takes a moment
-    /// (longer with many channels), so it runs in the background and lands as one undo step; what was edited meanwhile
-    /// (custom filters, the adjustment) is kept.
+    /// is: a measured profile is fitted again from its measurements, a preset to its own curve.
     func setCalibrationRange(_ low: Double?, _ high: Double, effect: UUID, in node: UUID) {
+        fit(effect, in: node, "Change Correction Range") { ($0.low, $0.high) = (low, high) }
+    }
+
+    /// The target's tilt, bass and treble: played on top of a preset at once, or fitted again for a measured profile.
+    func setCalibrationTarget(_ shape: CalibrationTarget, effect: UUID, in node: UUID) {
+        guard let profile = calibration(effect, in: node), profile.hasTargetShape else { return }
+        if profile.isAdjustable { return setHeadphoneAdjustment(shape, effect: effect, in: node) }
+        fit(effect, in: node, "Change Target") { $0.target = shape.normalized }
+    }
+
+    /// Puts a saved target (nil: Flat) on a correction: its filters at once, its tilt, bass and treble as
+    /// `setCalibrationTarget` does.
+    func applyTarget(_ target: SavedTarget?, effect: UUID, in node: UUID) {
         guard let profile = calibration(effect, in: node) else { return }
-        rangeTasks[effect]?.cancel()  // a range picked a moment ago and still fitting doesn't land
+        let target = target ?? SavedTarget(name: "Flat", shape: .flat, filters: [])
+        if profile.isAdjustable || !profile.canRefit {
+            updateNode(node, "Use Target \u{201C}\(target.name)\u{201D}") { node in
+                guard let index = node.effects.firstIndex(where: { $0.id == effect }),
+                      let profile = node.effects[index].calibration else { return }
+                node.effects[index].calibration = target.applied(to: profile)
+            }
+            endEditing()
+        } else {
+            if (profile.customFilters ?? []) != target.filters {
+                setCustomFilters(target.filters, effect: effect, in: node, "Use Target \u{201C}\(target.name)\u{201D}")
+            }
+            setCalibrationTarget(target.shape, effect: effect, in: node)
+        }
+    }
+
+    /// Saves a correction's target under a name (replacing a saved target of that name) for any output to use.
+    func saveTarget(named name: String, from profile: CalibrationProfile) {
+        targetLibrary.save(name, profile: profile)
+        saveTargets()
+    }
+
+    @discardableResult
+    func renameTarget(_ id: UUID, to name: String) -> Bool {
+        guard targetLibrary.rename(id, to: name) else { return false }
+        saveTargets()
+        return true
+    }
+
+    func deleteTarget(_ id: UUID) {
+        targetLibrary.delete(id)
+        saveTargets()
+    }
+
+    private func saveTargets() {
+        guard !isDemo, !isUninstalled else { return }
+        do {
+            try targetLibrary.save(to: store.folder)
+        } catch {
+            alert = "Your targets couldn't be saved: \(error.localizedDescription)"
+        }
+    }
+
+    /// A range and target a correction is being fitted to.
+    struct PendingFit: Equatable {
+        var low: Double?
+        var high: Double
+        var target: CalibrationTarget
+    }
+
+    /// The range a correction shows: the one being fitted, while it is, or its own.
+    func calibrationRange(_ effect: UUID, of profile: CalibrationProfile) -> (low: Double?, high: Double) {
+        pendingFits[effect].map { ($0.low, $0.high) } ?? (profile.limits.lowFrequency, profile.limits.highFrequency)
+    }
+
+    /// Fits a correction again for another range or target (a measured profile from its measurements, a preset to its
+    /// own curve). It takes a moment (longer with many channels), so it runs in the background and lands as one undo
+    /// step; what was asked for shows at once, and what was edited meanwhile (custom filters, a preset's adjustment)
+    /// is kept. A range and a target asked for one after the other are fitted together.
+    private func fit(_ effect: UUID, in node: UUID, _ name: String, _ change: (inout PendingFit) -> Void) {
+        guard let profile = calibration(effect, in: node) else { return }
+        var wanted = pendingFits[effect]
+            ?? PendingFit(low: profile.limits.lowFrequency, high: profile.limits.highFrequency, target: profile.target)
+        change(&wanted)
+        rangeTasks[effect]?.cancel()  // a fit asked for a moment ago and still running doesn't land
         rangeTasks[effect] = nil
-        fittingRanges[effect] = nil
-        guard profile.limits.lowFrequency != low || profile.limits.highFrequency != high else { return }
-        fittingRanges[effect] = (low, high)
+        pendingFits[effect] = nil
+        let refits = profile.canRefit && !profile.isAdjustable
+        guard profile.limits.lowFrequency != wanted.low || profile.limits.highFrequency != wanted.high
+                || (refits && profile.target != wanted.target) else { return }
+        pendingFits[effect] = wanted
         rangeTasks[effect] = Task { [weak self] in
-            let limited = await Task.detached(priority: .userInitiated) { profile.limited(from: low, to: high) }.value
+            let fitted = await Task.detached(priority: .userInitiated) { () -> CalibrationProfile in
+                guard refits else { return profile.limited(from: wanted.low, to: wanted.high) }
+                var limits = profile.limits
+                limits.lowFrequency = wanted.low
+                limits.highFrequency = max(wanted.high, (wanted.low ?? 0) * 1.5)
+                return profile.refitted(target: wanted.target, limits: limits, alignsSpeakers: profile.alignment?.isOn ?? true)
+            }.value
             guard let self, !Task.isCancelled else { return }
-            self.fittingRanges[effect] = nil
+            self.pendingFits[effect] = nil
             self.rangeTasks[effect] = nil
             guard let current = self.calibration(effect, in: node), current.id == profile.id,
                   current.channels == profile.channels, current.fullRange == profile.fullRange,
                   current.measurements == profile.measurements else { return }  // replaced meanwhile
             var updated = current
-            (updated.channels, updated.preamp, updated.limits) = (limited.channels, limited.preamp, limited.limits)
-            (updated.fullRange, updated.alignment) = (limited.fullRange, limited.alignment)
-            self.updateNode(node, "Change Correction Range") { node in
+            (updated.channels, updated.preamp, updated.limits) = (fitted.channels, fitted.preamp, fitted.limits)
+            (updated.fullRange, updated.alignment, updated.target) = (fitted.fullRange, fitted.alignment, fitted.target)
+            self.updateNode(node, name) { node in
                 guard let index = node.effects.firstIndex(where: { $0.id == effect }) else { return }
                 node.effects[index].calibration = updated
             }

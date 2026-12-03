@@ -358,7 +358,8 @@ public struct MicCalibration: Hashable, Sendable {
 
 /// A parametric EQ preset as text: a "Preamp: -6.2 dB" line and "Filter 1: ON PK Fc 105 Hz Gain -3.4 dB Q 1.41" lines.
 /// Peaking (PK), low and high shelves with a Q (LSC, HSC, also LSQ, HSQ), a slope ("LS 6dB", or "S 0.9") or neither
-/// (LS, HS: Q 0.707), and 12 dB per octave low-passes with a Q (LPQ) or without (LP: Q 0.707, no gain) are read;
+/// (LS, HS: Q 0.707), and 12 dB per octave low- and high-passes with a Q (LPQ, HPQ) or without (LP, HP: Q 0.707, no
+/// gain) are read;
 /// switched-off (OFF) filters are kept, switched off. Other lines are ignored.
 public struct ParametricPreset: Hashable, Sendable {
     public var preamp: Double
@@ -410,6 +411,7 @@ public struct ParametricPreset: Hashable, Sendable {
         case "LS", "LSC", "LSQ", "LOWSHELF": kind = .lowShelf
         case "HS", "HSC", "HSQ", "HIGHSHELF": kind = .highShelf
         case "LP", "LPQ", "LOWPASS": kind = .lowPass
+        case "HP", "HPQ", "HIGHPASS": kind = .highPass
         case "NONE": return nil
         default:
             guard isOn else { return nil }
@@ -430,11 +432,11 @@ public struct ParametricPreset: Hashable, Sendable {
             values[key] = value
             i += 1
         }
-        if kind == .lowPass, let slope, slope != 12 {  // "LP 24dB": not a single biquad
+        if kind.isCut, let slope, slope != 12 {  // "LP 24dB": not a single biquad
             guard isOn else { return nil }
             throw CalibrationFileError.unsupportedFilter(name, line: number, type: "\(Self.format(slope, 1)) dB/octave \(fields[1])")
         }
-        guard let frequency = values["fc"], frequency > 0, let gain = kind == .lowPass ? 0 : values["gain"] else {
+        guard let frequency = values["fc"], frequency > 0, let gain = kind.isCut ? 0 : values["gain"] else {
             throw CalibrationFileError.badLine(name, line: number, text: line)
         }
         let q: Double
@@ -442,7 +444,7 @@ public struct ParametricPreset: Hashable, Sendable {
             q = value
         } else if let octaves = values["bw"], octaves > 0 {
             q = pow(2, octaves / 2) / (pow(2, octaves) - 1)
-        } else if kind == .lowPass {
+        } else if kind.isCut {
             q = 1 / 2.0.squareRoot()
         } else if kind == .peaking {
             throw CalibrationFileError.badLine(name, line: number, text: line)
@@ -455,8 +457,8 @@ public struct ParametricPreset: Hashable, Sendable {
         return CalibrationFilter(kind, frequency: frequency, gain: gain, q: q, isOn: isOn)
     }
 
-    /// The preset as text: Fc to 0.1 Hz, gains to 0.1 dB, Q to 0.01; shelves and low-passes with their Q (LSC, HSC,
-    /// LPQ, which has no gain).
+    /// The preset as text: Fc to 0.1 Hz, gains to 0.1 dB, Q to 0.01; shelves and cuts with their Q (LSC, HSC, and
+    /// LPQ and HPQ, which have no gain).
     public var text: String {
         var lines = ["Preamp: \(Self.format(preamp, 1)) dB"]
         for (index, filter) in filters.enumerated() {
@@ -465,8 +467,9 @@ public struct ParametricPreset: Hashable, Sendable {
             case .lowShelf: "LSC"
             case .highShelf: "HSC"
             case .lowPass: "LPQ"
+            case .highPass: "HPQ"
             }
-            let gain = filter.kind == .lowPass ? "" : "Gain \(Self.format(filter.gain, 1)) dB "
+            let gain = filter.kind.isCut ? "" : "Gain \(Self.format(filter.gain, 1)) dB "
             lines.append("Filter \(index + 1): \(filter.isOn ? "ON" : "OFF") \(type) Fc \(Self.format(filter.frequency, 1)) Hz "
                 + "\(gain)Q \(String(format: "%.2f", filter.q))")
         }

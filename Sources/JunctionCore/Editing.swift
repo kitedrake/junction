@@ -59,8 +59,10 @@ public enum CanvasMetrics {
     public static let row = 24.0
     public static let topPadding = 6.0
     public static let bottomPadding = 10.0
-    /// The row of effect labels under the channels, on nodes that have effects.
+    /// The row of effect labels under the channels, on nodes that have effects other than Calibration.
     public static let effectsRow = 24.0
+    /// The Calibration line under the channels (and above the effect labels), on outputs that have the effect.
+    public static let calibrationRow = 24.0
     /// Space left between nodes stacked in a column.
     public static let gap = 30.0
     /// Where the first node of a column starts.
@@ -69,7 +71,10 @@ public enum CanvasMetrics {
     public static func rows(_ ports: PortCounts) -> Int { max(1, max(ports.inputs, ports.outputs)) }
 
     public static func height(_ node: Node, _ ports: PortCounts) -> Double {
-        header + topPadding + Double(rows(ports)) * row + bottomPadding + (node.effects.isEmpty ? 0 : effectsRow)
+        let calibration = node.calibrationEffect != nil
+        let others = node.effects.contains { $0.kind != .calibration }
+        return header + topPadding + Double(rows(ports)) * row + bottomPadding + (calibration ? calibrationRow : 0)
+            + (others ? effectsRow : 0)
     }
 
     public static func frame(_ node: Node, _ ports: PortCounts) -> CGRect {

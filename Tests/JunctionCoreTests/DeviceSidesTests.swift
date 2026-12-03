@@ -83,7 +83,7 @@ final class DeviceSidesTests: XCTestCase {
         var graph = old
         graph.upgrade()
         XCTAssertEqual(graph.schema, Graph.currentSchema)
-        XCTAssertEqual(Graph.currentSchema, 8)
+        XCTAssertGreaterThanOrEqual(Graph.currentSchema, 8)
         let mix = try XCTUnwrap(graph.deviceNode(device.id))
         let halves = graph.nodes.filter { $0.kind == .device(card) }
         XCTAssertEqual(halves.count, 2)
@@ -198,7 +198,7 @@ final class DeviceSidesTests: XCTestCase {
         let store = Store(folder: folder)
         try oldData.write(to: store.graphURL)
         let loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.schema, 8)
+        XCTAssertEqual(loaded.schema, Graph.currentSchema)
         XCTAssertEqual(loaded.node(interface.id)?.role, .source)
         XCTAssertEqual(loaded.node(Graph.splitID(interface.id))?.role, .output)
 

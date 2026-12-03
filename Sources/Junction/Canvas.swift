@@ -10,6 +10,7 @@ enum NodeLayout {
     static let topPadding = CGFloat(CanvasMetrics.topPadding)
     static let bottomPadding = CGFloat(CanvasMetrics.bottomPadding)
     static let effectsRow = CGFloat(CanvasMetrics.effectsRow)
+    static let calibrationRow = CGFloat(CanvasMetrics.calibrationRow)
     static let portRadius: CGFloat = 6
 
     static func rows(_ ports: PortCounts) -> Int { CanvasMetrics.rows(ports) }
@@ -734,9 +735,15 @@ struct NodeCard: View {
             HStack(spacing: 10) {
                 NodeIcon(kind: node.kind, ports: ports)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(info.title(node))
-                        .font(.system(size: 13, weight: .semibold))
-                        .lineLimit(1)
+                    NodeTitle(node: node, font: .system(size: 13, weight: .semibold), inInspector: false) {
+                        // A click on the title of the node already selected (alone) renames it, so a double-click does.
+                        let extending = NSEvent.modifierFlags.contains(.shift)
+                        if !extending, model.selection == .node(node.id) {
+                            model.renaming = NodeRenaming(node: node.id)
+                        } else {
+                            model.click(node.id, extending: extending)
+                        }
+                    }
                     // The device's rate goes after the subtitle where it fits; a conversion gets a line of its own.
                     ViewThatFits(in: .horizontal) {
                         if model.plan.conversions[node.id] == nil, let rate = info.sampleRate(node) {
@@ -779,14 +786,6 @@ struct NodeCard: View {
             .padding(.horizontal, 12)
             .frame(height: NodeLayout.header)
             .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 2, coordinateSpace: .named("canvas"))
-                    .onChanged { onMove($0.translation) }
-                    .onEnded { _ in onMoveEnd() }
-            )
-            .simultaneousGesture(TapGesture().onEnded {
-                model.click(node.id, extending: NSEvent.modifierFlags.contains(.shift))
-            })
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(CanvasAccessibility.nodeLabel(node, info: info))
             .accessibilityValue(CanvasAccessibility.nodeValue(node, info: info, isRunning: model.isRunning(node.id),
@@ -795,6 +794,10 @@ struct NodeCard: View {
             .accessibilityAction { model.click(node.id, extending: false) }
             .accessibilityAction(named: node.isMuted ? "Unmute" : "Mute") {
                 model.updateNode(node.id, node.isMuted ? "Unmute" : "Mute") { $0.isMuted.toggle() }
+            }
+            .accessibilityAction(named: "Rename") {
+                model.selection = .node(node.id)
+                model.renaming = NodeRenaming(node: node.id)
             }
 
             Rectangle().fill(.separator).frame(height: 0.5).padding(.horizontal, 10)
@@ -831,13 +834,29 @@ struct NodeCard: View {
             .padding(.top, NodeLayout.topPadding)
             .padding(.bottom, NodeLayout.bottomPadding)
 
-            if !node.effects.isEmpty {
+            if let calibration = node.calibrationEffect {
+                CalibrationLine(node: node, effect: calibration)
+                    .padding(.horizontal, 12)
+                    .frame(height: NodeLayout.calibrationRow, alignment: .top)
+            }
+            if node.effects.contains(where: { $0.kind != .calibration }) {
                 EffectLabels(node: node)
                     .padding(.horizontal, 12)
                     .frame(height: NodeLayout.effectsRow, alignment: .top)
             }
         }
         .frame(width: NodeLayout.width, height: NodeLayout.height(node, ports), alignment: .top)
+        // Anywhere on the card selects the node (⇧ adds it to the selection) and drags it; its ports, buttons and
+        // title take their own clicks first.
+        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .named("canvas"))
+                .onChanged { onMove($0.translation) }
+                .onEnded { _ in onMoveEnd() }
+        )
+        .onTapGesture {
+            model.click(node.id, extending: NSEvent.modifierFlags.contains(.shift))
+        }
         .glassEffect(.regular.tint(tint.opacity(0.06)), in: .rect(cornerRadius: 16))
         .overlay {
             RoundedRectangle(cornerRadius: 16)
@@ -865,6 +884,9 @@ struct NodeCard: View {
                     .disabled(linked.isEmpty)
             }
             if model.isOutputNode(node) {
+                Button(node.calibrationEffect?.calibration == nil ? "Calibrate…" : "Edit Calibration…") {
+                    model.showCalibration(node.id)
+                }
                 Button("Calibrate Speakers…") { model.calibrateSpeakers(node.id) }
                     .disabled(model.currentDevice(node) == nil)
                 Button("Choose Headphones…") { model.chooseHeadphones(node.id) }
@@ -876,6 +898,10 @@ struct NodeCard: View {
                 Button("Duplicate") { selectForMenu(); model.duplicateSelection() }
             }
             Button("Tidy Up") { model.tidyUp() }
+            Button("Rename") {
+                model.selection = .node(node.id)
+                model.renaming = NodeRenaming(node: node.id)
+            }
             Divider()
             if case .virtualDevice(let device) = node.kind {
                 Button("Delete Virtual Device…", role: .destructive) { model.deviceToDelete = device }
@@ -1001,6 +1027,98 @@ struct NodeCard: View {
     }
 }
 
+/// A node's name, edited in place while `AppModel.renaming` is the node here: Return keeps it, Escape doesn't, and
+/// clicking elsewhere keeps it too. Otherwise a click on it does `onClick`.
+struct NodeTitle: View {
+    @Environment(AppModel.self) private var model
+    let node: Node
+    let font: Font
+    /// Where this title is: the inspector's header, or the node's card.
+    let inInspector: Bool
+    let onClick: () -> Void
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let here = NodeRenaming(node: node.id, inInspector: inInspector)
+        if model.renaming == here {
+            TextField("Name", text: $text, prompt: Text(model.info.originalTitle(node)))
+                .textFieldStyle(.plain)
+                .font(font)
+                .focused($focused)
+                .onAppear {
+                    text = model.info.title(node)
+                    focused = true
+                }
+                .onSubmit { model.renameNode(node.id, to: text) }
+                .onExitCommand { model.renaming = nil }
+                .onChange(of: focused) { _, now in
+                    if !now, model.renaming == here { model.renameNode(node.id, to: text) }
+                }
+                .accessibilityLabel("Name")
+                .help("Return to rename, Escape to keep the name; empty gives the device's or app's own name back")
+        } else {
+            Text(model.info.title(node))
+                .font(font)
+                .lineLimit(1)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onClick)
+                .help(node.name == nil ? "Click the selected node's name to rename it"
+                                       : "\(model.info.originalTitle(node)): click the selected node's name to rename it")
+        }
+    }
+}
+
+/// An output's Calibration under its channels: a tuning fork, the correction's name and target, and whether it is on.
+/// Clicking it opens the Calibration view on the output; the dot turns it on or off.
+struct CalibrationLine: View {
+    @Environment(AppModel.self) private var model
+    let node: Node
+    let effect: Effect
+
+    var body: some View {
+        let profile = effect.calibration
+        let name = profile?.name ?? "Calibration: not set up"
+        let target = profile.map { model.targetLibrary.name(for: $0) }
+        HStack(spacing: 6) {
+            Button {
+                model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
+            } label: {
+                Circle().fill(effect.bypass || profile == nil ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
+                    .frame(width: 14, height: 18)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(effect.bypass ? "Calibration is off: click to turn it on" : "Click to turn Calibration off")
+            .accessibilityLabel("Calibration on")
+            .accessibilityValue(effect.bypass ? "Off" : "On")
+            Button {
+                model.showCalibration(node.id)
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "tuningfork").font(.system(size: 10, weight: .semibold))
+                    Text(name).lineLimit(1).strikethrough(effect.bypass)
+                    if let target, target != "Flat" {
+                        Text("· \(target)").foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
+                }
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(effect.bypass ? .tertiary : .secondary)
+                .padding(.horizontal, 7)
+                .frame(height: 18)
+                .background(Capsule().fill(Color.orange.opacity(effect.bypass ? 0.06 : 0.14)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Open \(model.info.name(node)) in the Calibration view")
+            .accessibilityLabel("Calibration: \(name)")
+            .accessibilityHint("Opens the Calibration view")
+        }
+    }
+}
+
 /// A node's effects as small labels under its channels, in chain order: a green dot when on, struck through when
 /// bypassed. Clicking one bypasses it or turns it back on (the inspector edits their settings). When they don't all fit,
 /// short titles are used, then the first ones and "+2", then "4 effects"; those select the node to show the rest.
@@ -1009,7 +1127,7 @@ struct EffectLabels: View {
     let node: Node
 
     var body: some View {
-        let effects = node.effects
+        let effects = node.effects.filter { $0.kind != .calibration }
         ViewThatFits(in: .horizontal) {
             row(effects, short: false)
             row(effects, short: true)

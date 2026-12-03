@@ -349,6 +349,11 @@ enum CommandLineTool {
         check(wide.isEmpty, "inspector fits \(Int(InspectorView.narrowest)) pt for every node"
               + (wide.isEmpty ? "" : " (too wide: " + wide.map { "\($0.name) \(Int($0.width)) pt" }.joined(separator: ", ") + ")"))
 
+        // The Calibration view fits the window's minimum size with the sidebar and inspector open.
+        let (squeezed, room) = MainActor.assumeIsolated { (CalibrationLayoutCheck.overflows(), CalibrationLayoutCheck.size) }
+        check(squeezed.isEmpty, "Calibration view fits \(Int(room.width)) × \(Int(room.height)) pt"
+              + (squeezed.isEmpty ? "" : " (too big: " + squeezed.map { "\($0.name) \(Int($0.size.width)) × \(Int($0.size.height)) pt" }.joined(separator: ", ") + ")"))
+
         // Reading the system needs no permission.
         let live = HAL.readInventory()
         check(true, "read \(live.devices.count) audio devices; driver \(live.driver.isInstalled ? "installed" : "not installed")")

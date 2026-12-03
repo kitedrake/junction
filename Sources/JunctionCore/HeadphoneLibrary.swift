@@ -399,7 +399,7 @@ public struct HeadphoneLibrary: Sendable {
     struct BandProblem: Error { let reason: String }
 
     /// One band: `peak_dip` (frequency, gain, Q), `low_shelf` and `high_shelf` (the same; Q 0.707 when missing) and
-    /// `low_pass` (frequency, Q 0.707 or its own, 12 dB per octave).
+    /// `low_pass` and `high_pass` (frequency, Q 0.707 or its own, 12 dB per octave).
     static func filter(_ band: Any) -> Result<CalibrationFilter, BandProblem> {
         guard let band = band as? [String: Any], let type = band["type"] as? String else {
             return .failure(BandProblem(reason: "can't be read"))
@@ -410,18 +410,20 @@ public struct HeadphoneLibrary: Sendable {
         case "low_shelf": kind = .lowShelf
         case "high_shelf": kind = .highShelf
         case "low_pass": kind = .lowPass
+        case "high_pass": kind = .highPass
         default: return .failure(BandProblem(reason: "is a \(type.replacingOccurrences(of: "_", with: "-")) filter, which Junction doesn't have"))
         }
         guard let frequency = number(band["frequency"]), frequency > 0 else {
             return .failure(BandProblem(reason: "has no frequency"))
         }
-        if kind == .lowPass {
+        if kind.isCut {
             if let slope = number(band["slope"]), slope != 12 {
-                return .failure(BandProblem(reason: "is a \(Int(slope)) dB/octave low-pass; Junction's have 12 dB/octave"))
+                let name = kind == .lowPass ? "low-pass" : "high-pass"
+                return .failure(BandProblem(reason: "is a \(Int(slope)) dB/octave \(name); Junction's have 12 dB/octave"))
             }
             let q = number(band["q"]) ?? 1 / 2.0.squareRoot()
             guard q > 0 else { return .failure(BandProblem(reason: "has no usable Q")) }
-            return .success(CalibrationFilter(.lowPass, frequency: frequency, gain: 0, q: q))
+            return .success(CalibrationFilter(kind, frequency: frequency, gain: 0, q: q))
         }
         guard let gain = number(band["gain_db"]) else { return .failure(BandProblem(reason: "has no gain")) }
         let q = number(band["q"]) ?? (kind == .peaking ? nil : 1 / 2.0.squareRoot())

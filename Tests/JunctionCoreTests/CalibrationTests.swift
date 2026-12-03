@@ -582,6 +582,7 @@ final class CalibrationTests: XCTestCase {
             CalibrationFilter(.lowShelf, frequency: 60, gain: 2, q: CalibrationFilter.shelfQ(slope: 1, gain: 2)),
             CalibrationFilter(.peaking, frequency: 1500, gain: 1.5, q: 2.0.squareRoot()),
             CalibrationFilter(.lowPass, frequency: 18_000, gain: 0, isOn: false),
+            CalibrationFilter(.highPass, frequency: 20, gain: 0, isOn: false),
             CalibrationFilter(.lowPass, frequency: 12_000, gain: 0, q: 0.5),
             CalibrationFilter(.peaking, frequency: 250, gain: -1, q: 4),
         ]
@@ -608,8 +609,8 @@ final class CalibrationTests: XCTestCase {
         XCTAssertThrowsError(try ParametricPreset(text: "Hello\nNothing: here\n", name: "Empty.txt")) {
             XCTAssertEqual($0 as? CalibrationFileError, .noData("Empty.txt"))
         }
-        XCTAssertThrowsError(try ParametricPreset(text: "Preamp: -3 dB\nFilter 1: ON HP Fc 100 Hz\n", name: "HP.txt")) {
-            XCTAssertEqual($0 as? CalibrationFileError, .unsupportedFilter("HP.txt", line: 2, type: "HP"))
+        XCTAssertThrowsError(try ParametricPreset(text: "Preamp: -3 dB\nFilter 1: ON BP Fc 100 Hz\n", name: "BP.txt")) {
+            XCTAssertEqual($0 as? CalibrationFileError, .unsupportedFilter("BP.txt", line: 2, type: "BP"))
         }
         // Low-passes are second order (12 dB per octave) only.
         XCTAssertThrowsError(try ParametricPreset(text: "Filter 1: ON LP 24dB Fc 9000 Hz\n", name: "LP.txt")) {

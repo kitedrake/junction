@@ -178,7 +178,14 @@ public struct NodeInfo {
         }
     }
 
+    /// The node's name: the user's own (`Node.name`) or the device's or app's.
     public func title(_ node: Node) -> String {
+        if let name = node.name, !node.isVirtualDevice { return name }
+        return originalTitle(node)
+    }
+
+    /// The device's or app's own name, whatever the user called the node.
+    public func originalTitle(_ node: Node) -> String {
         switch node.kind {
         case .virtualDevice(let id): graph.virtualDevice(id)?.name ?? "Deleted Device"
         case .device(let ref): inventory.device(ref.uid)?.name ?? ref.name
@@ -191,16 +198,26 @@ public struct NodeInfo {
     }
 
     /// The title, with the side for one side of a hardware device ("Studio Interface inputs"), for lists that can
-    /// hold both.
+    /// hold both. A name the user gave is used as it is.
     public func name(_ node: Node) -> String {
-        switch node.role {
+        if let name = node.name, !node.isVirtualDevice { return name }
+        return switch node.role {
         case .source: "\(title(node)) inputs"
         case .output: "\(title(node)) outputs"
         case nil: title(node)
         }
     }
 
+    /// What the node is: its kind and state, after the device's or app's own name when the user renamed it
+    /// ("Studio Interface · Outputs").
     public func subtitle(_ node: Node) -> String {
+        let text = ownSubtitle(node)
+        guard node.name != nil, !node.isVirtualDevice else { return text }
+        let original = originalTitle(node)
+        return text.isEmpty || text == original ? original : "\(original) · \(text)"
+    }
+
+    private func ownSubtitle(_ node: Node) -> String {
         switch node.kind {
         case .virtualDevice(let id):
             guard let device = graph.virtualDevice(id) else { return "" }

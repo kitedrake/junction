@@ -207,12 +207,15 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
     /// The node's effect chain, in order: on a source, its channels before they are mixed into the device; on the
     /// virtual device, the mix before it goes into the device; on an output, what it receives (see Effects.swift).
     public var effects: [Effect]
+    /// The user's own name for the node, shown instead of the device's or app's (nil: that name). A virtual device's
+    /// node never has one: renaming it renames the device (`VirtualDevice.name`).
+    public var name: String?
 
     public static let bufferChoices = [64, 128, 256, 512, 1024]
 
     public init(id: UUID = UUID(), kind: NodeKind, role: NodeRole? = nil, x: Double = 0, y: Double = 0, gainDB: Double = 0,
                 isMuted: Bool = false, mutesOriginal: Bool = false, canvas: UUID? = nil, bufferFrames: Int? = nil,
-                rateConversion: RateConversion = .automatic, effects: [Effect] = []) {
+                rateConversion: RateConversion = .automatic, effects: [Effect] = [], name: String? = nil) {
         self.id = id
         self.kind = kind
         self.role = Node.side(role, of: kind)
@@ -225,9 +228,11 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
         self.bufferFrames = bufferFrames
         self.rateConversion = rateConversion
         self.effects = effects
+        self.name = Node.customName(name)
     }
 
-    /// Files before schema 4 have no `rateConversion` or `effects`; `Graph.upgrade` decides what they become.
+    /// Files before schema 4 have no `rateConversion` or `effects`, and files before schema 9 no `name`;
+    /// `Graph.upgrade` decides what they become.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = try values.decode(UUID.self, forKey: .id)
@@ -242,6 +247,18 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
         bufferFrames = try values.decodeIfPresent(Int.self, forKey: .bufferFrames)
         rateConversion = try values.decodeIfPresent(RateConversion.self, forKey: .rateConversion) ?? .automatic
         effects = try values.decodeIfPresent([Effect].self, forKey: .effects) ?? []
+        name = Node.customName(try values.decodeIfPresent(String.self, forKey: .name))
+    }
+
+    /// Whether the node stands for a virtual device (its name is the device's own).
+    public var isVirtualDevice: Bool {
+        if case .virtualDevice = kind { true } else { false }
+    }
+
+    /// A name as the node keeps it: trimmed, and nil when nothing is left.
+    public static func customName(_ name: String?) -> String? {
+        guard let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
     }
 
     /// The role a node of this kind keeps: a side for a hardware device, none for anything else.
@@ -312,8 +329,9 @@ public struct Graph: Codable, Equatable, Sendable {
     /// absent when there are none), and a preset limited to a range keeps itself as it came
     /// (`CalibrationProfile.fullRange`; absent at the whole range); schema 6 files load unchanged. 8: a hardware
     /// device's node is one side of it (`Node.role`: its inputs or its outputs); in older files it was both, and
-    /// `upgrade` splits it.
-    public static let currentSchema = 8
+    /// `upgrade` splits it. 9: nodes can have the user's own name (`Node.name`; absent when they have none), and
+    /// filters, custom ones included, can be high-passes ("low cuts"); schema 8 files load unchanged.
+    public static let currentSchema = 9
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -397,7 +415,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// library credits and adjustments to profiles, which a schema 5 file can't have either: any there are dropped the
     /// same way. Schema 7 adds custom filters and ranged presets: a schema 6 file's custom filters are dropped and a
     /// ranged preset is put back as it came, over the whole range. Schema 8 splits hardware devices' nodes into their
-    /// two sides (see `splitDevices`).
+    /// two sides (see `splitDevices`). Schema 9 adds node names and high-passes, which a schema 8 file can't have: any
+    /// there (from a development build) are dropped.
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -412,6 +431,7 @@ public struct Graph: Codable, Equatable, Sendable {
         if schema < 6 { convertLibraryCredits() }
         if schema < 7 { convertCustomFilters() }
         if schema < 8 { splitDevices() }
+        if schema < 9 { convertNamesAndCuts() }
         schema = Graph.currentSchema
         tidyCanvases()
         let devices = Set(virtualDevices.map(\.id))
@@ -522,6 +542,24 @@ public struct Graph: Codable, Equatable, Sendable {
                         profile.limits.highFrequency = CalibrationGrid.high
                         profile.fullRange = nil
                     }
+                    nodes[node].effects[effect].calibration = profile
+                }
+            }
+        }
+        clear(&nodes)
+        for scene in scenes.indices { clear(&scenes[scene].nodes) }
+    }
+
+    /// Schema 8 had no node names or high-passes (nor did the nodes its scenes keep).
+    mutating func convertNamesAndCuts() {
+        func clear(_ nodes: inout [Node]) {
+            for node in nodes.indices {
+                nodes[node].name = nil
+                for effect in nodes[node].effects.indices {
+                    guard var profile = nodes[node].effects[effect].calibration else { continue }
+                    for channel in profile.channels.indices { profile.channels[channel].filters.removeAll { $0.kind == .highPass } }
+                    profile.customFilters?.removeAll { $0.kind == .highPass }
+                    if profile.customFilters?.isEmpty == true { profile.customFilters = nil }
                     nodes[node].effects[effect].calibration = profile
                 }
             }

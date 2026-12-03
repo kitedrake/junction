@@ -138,21 +138,11 @@ private struct StripEffects: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(node.effects) { effect in
-                        Button {
-                            model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
-                                Text(effect.title).lineLimit(1).strikethrough(effect.bypass)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.system(size: 10))
-                            .contentShape(Rectangle())
+                        if effect.kind == .calibration {
+                            calibration(effect)
+                        } else {
+                            chip(effect)
                         }
-                        .buttonStyle(.plain)
-                        .help(effect.bypass ? "\(effect.title) is bypassed: click to turn it on" : "Click to bypass \(effect.title)")
-                        .accessibilityLabel(effect.title)
-                        .accessibilityValue(effect.bypass ? "Bypassed" : "On")
                     }
                 }
             }
@@ -175,6 +165,49 @@ private struct StripEffects: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: StripMetrics.effectsHeight)
         .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
+    }
+
+    /// Calibration: opens the Calibration view (right-click turns it on or off).
+    private func calibration(_ effect: Effect) -> some View {
+        Button {
+            model.showCalibration(node.id)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "tuningfork").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(effect.bypass ? Color.secondary : .orange)
+                Text(effect.calibration?.name ?? "Calibration").lineLimit(1).strikethrough(effect.bypass)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
+            }
+            .font(.system(size: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Open in the Calibration view; right-click to turn it \(effect.bypass ? "on" : "off")")
+        .contextMenu {
+            Button(effect.bypass ? "Turn On" : "Turn Off") { model.setEffectBypass(effect.id, in: node.id, !effect.bypass) }
+        }
+        .accessibilityLabel("Calibration: \(effect.calibration?.name ?? "not set up")")
+        .accessibilityValue(effect.bypass ? "Off" : "On")
+        .accessibilityHint("Opens the Calibration view")
+    }
+
+    private func chip(_ effect: Effect) -> some View {
+                        Button {
+                            model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
+                                Text(effect.title).lineLimit(1).strikethrough(effect.bypass)
+                                Spacer(minLength: 0)
+                            }
+                            .font(.system(size: 10))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(effect.bypass ? "\(effect.title) is bypassed: click to turn it on" : "Click to bypass \(effect.title)")
+                        .accessibilityLabel(effect.title)
+                        .accessibilityValue(effect.bypass ? "Bypassed" : "On")
     }
 }
 

@@ -8,7 +8,8 @@ import JunctionKernel
 
 extension CalibrationProfile {
     /// The profile at `amount` (0…1): every filter's gain, the adjustment's tilt and shelves, and the preamp that makes
-    /// room for them, scaled in dB. A low-pass has no gain to scale: it runs whole above 0 and is switched off at 0.
+    /// room for them, scaled in dB. A low- or high-pass has no gain to scale: it runs whole above 0 and is switched off
+    /// at 0.
     /// Channels' delays and levels stay as they are.
     public func scaled(by amount: Double) -> CalibrationProfile {
         let amount = min(max(amount, 0), 1)
@@ -19,7 +20,7 @@ extension CalibrationProfile {
         for c in scaled.channels.indices {
             for f in scaled.channels[c].filters.indices {
                 scaled.channels[c].filters[f].gain *= amount
-                if amount == 0, scaled.channels[c].filters[f].kind == .lowPass { scaled.channels[c].filters[f].isOn = false }
+                if amount == 0, scaled.channels[c].filters[f].kind.isCut { scaled.channels[c].filters[f].isOn = false }
             }
         }
         return scaled

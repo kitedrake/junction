@@ -1,7 +1,8 @@
 # Junction
 
 A macOS app (SwiftUI, Liquid Glass) for making virtual audio devices and routing apps, system audio, microphones and
-interfaces into them, each on its own node-and-cable canvas.
+interfaces into them, each on its own node-and-cable canvas, and for calibrating headphones and speakers so they sound
+flat or the way you like them.
 
 **New to Junction? Read the [user guide](docs/GUIDE.md)**: installing, making devices, wiring them up, and streaming
 without your voice chat, step by step.
@@ -23,6 +24,46 @@ without your voice chat, step by step.
   it on another channel to move it, or on empty canvas (it turns red) to remove it. Clicking a cable and pressing
   Delete works too, and right-clicking the device offers **Disconnect** for each node wired to it. Meters show levels;
   cables glow with the audio they carry; dashed cables carry nothing right now (an end is missing or routing is off).
+- **Calibration** (⌘3): makes headphones or speakers sound flat, or the way you like them, in a view of its own
+  beside the canvas and the mixer. Pick an output at the top of the view (it follows the output selected on the
+  canvas); one without a correction offers the ways to get one. **Headphones** use a parametric EQ preset, chosen
+  from a library of thousands of ready-made presets (**Choose Headphones…**, below) or read from a text file
+  (**Import EQ File…**; the usual "Preamp: …" and "Filter 1: ON PK Fc … Gain … Q …" lines, with bells, shelves and
+  12 dB/octave low and high cuts). **Speakers** are measured in the room: **Calibrate Speakers…** opens a guided
+  sheet. Pick the measurement microphone, its input channel and its calibration file (or go on without one, with a
+  note on what that costs in accuracy) and the speakers to measure, named as the output names its channels; after a
+  level check, Junction plays a sine sweep on each speaker at 1 to 9 listening positions (7 by default: ear height
+  where you sit first, then within about 30 cm), with a diagram of where to put the microphone, progress, **Redo
+  Last** and dropping a position. The results show, per speaker, the average and each position, the target, the
+  correction and the predicted result; tilt, bass and treble shelves, the range (dragged on the graph), the most
+  boost, the number of filters and lining the speakers up (delay and level) refit at once from the saved
+  measurements, and a **Before/After** switch compares with the correction off at matched loudness. **Save** puts
+  the profile into the output (undoable); **Adjust Measurement…** reopens the results later without measuring.
+  - **The graph** fills most of the view: the preset, your target and the correction that plays (headphones), or
+    the measurement, the target, the correction and the predicted result (speakers), from 20 Hz to 20 kHz.
+  - **Range**: drag the graph's two edges to limit the correction (only the bass, say); outside them the sound
+    stays as it is, and the graph shades it. A speaker correction is fitted again from its measurements within the
+    range, a preset to its own curve; **Whole Range** puts it back as it came. The ⓘ beside "Range" explains it.
+  - **Target**: what the output should sound like. A tilt about 1 kHz, bass and treble shelves (with their
+    frequencies) and up to ten filters of your own (bells, shelves, low and high cuts) shape it. Filters are edited
+    on the graph like an EQ: double-click to add a bell (or use **Add Filter**), drag a point to change its
+    frequency and gain (cuts move sideways only), scroll over it or ⌥-drag to make it narrower or wider, and
+    right-click it to change its type, turn it off or delete it (Delete works too). The bar under the graph takes
+    exact values for the selected filter. On headphones the target plays on top of the preset; a speaker
+    correction is fitted again to reach it. The **Target** menu shows Flat, a saved target's name or Custom;
+    **Save Target…** (the save button beside it) keeps the current one by name, to use on any output, and the menu
+    renames and deletes them. Saved targets live in `targets.json` beside the setup.
+  - **Amount** scales the correction with its tilt and shelves (your filters always play in full), the switch turns
+    it off, and **Export EQ File…** saves it as text (per channel for speakers), target included. The footer credits
+    a preset's author, warns when the output now plays on another device than the profile's (Default Output
+    follows Sound settings), and counts the filters in use and the preamp.
+
+  Calibration belongs to its output: the output's node shows a Calibration line under its channels (the dot turns
+  it on or off, the name opens the view), the node's context menu has **Calibrate…** or **Edit Calibration…**, the
+  mixer strip's Calibration chip opens the view, and the inspector shows a small graph with **Edit in Calibration
+  View**. It stays in the output's effect chain, so it can still be moved before or after other effects. The
+  correction is a cascade of minimum-phase filters, so it adds no delay. Everything runs inside Junction: the only
+  download is the headphone library's, when you ask for it.
 - **Effects**: every node has an effect chain in its inspector. On a source it processes that source before the mix;
   on the virtual device, the mix before it goes into the device (what apps recording it hear); on an output, what it
   receives. Gain, pan, mono and a noise gate are built in; a high-pass filter, a three-band equalizer, a compressor
@@ -30,41 +71,12 @@ without your voice chat, step by step.
   levels after the chain and the delay it adds (also counted in the destination's delay), and each effect's CPU share
   and delay while it runs. On the canvas, a node with effects lists them in a row under its channels; clicking one
   bypasses it or turns it back on.
-- **Calibration** (outputs only): makes speakers or headphones sound flat, or follow a curve you like. Speakers are
-  measured in the room: **Calibrate Speakers…** (in the Calibration inspector, or the output's context menu, which adds
-  the effect if there is none) opens a guided sheet. Pick the measurement microphone, its input channel and its
-  calibration file (or go on without one, with a note on what that costs in accuracy) and the speakers to measure,
-  named as the output names its channels; after a level check, Junction plays a sine sweep on each speaker at 1 to 9
-  listening positions (7 by default: ear height where you sit first, then within about 30 cm), with a diagram of
-  where to put the microphone, progress, **Redo Last** and dropping a position. The results show, per speaker, the
-  average and each position, the target, the correction and the predicted result; tilt, bass and treble shelves, the
-  correction range, the most boost, the number of filters and lining the speakers up (delay and level) refit at once
-  from the saved measurements, and a **Before/After** switch compares with the correction off at matched loudness.
-  **Save** puts the profile into the effect (undoable); **Adjust…** reopens the results later without measuring.
-  Headphones use a parametric EQ preset, chosen from a library of ready-made presets (**Choose Headphones…**, below) or
-  loaded from a text file (**Load EQ Preset…**; the usual "Preamp: …" and "Filter 1: ON PK Fc … Gain … Q …" lines,
-  with peaking, shelving and 12 dB/octave low-pass filters).
-  The inspector shows the preset's name, what kind it is, its date and the device it was made for, and its curve on
-  a 20 Hz–20 kHz graph; **Amount** scales the correction and **Export EQ Preset…** saves it as text again. A
-  headphone preset can be adjusted there with the speaker results' target controls (tilt about 1 kHz, bass and treble
-  shelves with frequency and gain), played as extra filters on top of the preset's own; the graph shows the preset,
-  the adjustment and the total, Amount scales all of it, the export includes it and **Reset** brings back the preset
-  as it came. Any correction can be limited to a **Range** (from the bottom or 30 Hz–500 Hz, up to 100 Hz–20 kHz;
-  "up to 200 Hz" fixes only the bass): a speaker correction is fitted again from its measurements within it, a preset
-  is fitted to its own curve there, and outside it the sound stays as it is (the graph shades it); the whole range
-  puts a preset back as it came. **Your Filters** adds up to ten bells and shelves of your own, from the list
-  (frequency, gain, Q, on/off) or by double-clicking the graph, and each one's numbered point on the graph drags its
-  frequency and gain while you listen; they play after the correction on every channel, whatever the Amount, and
-  export with it. It warns
-  when the output now plays on another device than the profile's (Default Output follows Sound settings). The
-  correction is a cascade of minimum-phase filters, so it adds no delay. Everything runs inside Junction: the only
-  download is the headphone library's, when you ask for it.
-- **Headphone presets**: **Choose Headphones…** (in the Calibration inspector, or an output's context menu, which adds
-  the effect if there is none) opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
+- **Headphone presets**: **Choose Headphones…** (in the Calibration view, or an output's context menu, which adds
+  Calibration if there is none) opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
   an open headphone EQ database, credited in the app. Search by brand or model and filter by type; each result shows
   its brand, model, type and number of presets. The chosen headphones' presets show their authors first, with their
-  details and links, and are compared as curves on one graph. **Use** loads one into the effect (undoable), and the
-  sheet reopens on the preset in use; the inspector credits its author. The library updates only when you click
+  details and links, and are compared as curves on one graph. **Use** loads one into Calibration (undoable), and the
+  sheet reopens on the preset in use; the Calibration view credits its author. The library updates only when you click
   **Update Library** (in the sheet or Settings, with progress, Cancel and errors), which keeps the current copy if the
   download fails its checks. Settings › Headphone Library shows the copy in use and the licences of its data and code.
 - **Audio Unit plugins**: **Add Effect › Audio Unit…** lists every effect Audio Unit installed on the Mac by maker,
@@ -74,7 +86,8 @@ without your voice chat, step by step.
   installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
   plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
 - **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
-  mute, solo, meters and effects, editing the same graph as the canvas; plus a **headphone monitor** per device with
+  mute, solo, meters and effects (an output's Calibration chip opens the Calibration view), editing the same graph as
+  the canvas; plus a **headphone monitor** per device with
   its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
 - **Navigation**: zoom about the pointer with a pinch or ⌘-scroll, or with ⌘+, ⌘−, ⌘0 (actual size) and ⌥⌘0 (fit);
   scroll or drag empty canvas to move around. A minimap shows the whole canvas and where you are; click it to go
@@ -82,7 +95,11 @@ without your voice chat, step by step.
 - **Keyboard and VoiceOver**: nodes, channels, cables and meters have VoiceOver labels and values. To connect from
   the keyboard, select a node, press → or ← to reach its channels, press Return, pick the other channel from the list
   and press Return.
-- **Editing**: select several nodes with a ⌘-drag box or ⇧-click, move them together, and cut, copy, paste or duplicate
+- **Editing**: click anywhere on a node to select it and drag anywhere on it to move it (channels, the bar beside the
+  title and the buttons keep their own clicks). To rename a node, click the title of the selected node (or choose
+  **Rename** from its context menu, or click the inspector's title), type and press Return; Esc cancels, and an empty
+  name brings back the device's or app's own. Renaming a virtual device renames the device. Select several nodes with
+  a ⌘-drag box or ⇧-click, move them together, and cut, copy, paste or duplicate
   (⌘D) them with the cables between them, onto the same canvas or another device's (cables plug into that device;
   ones it doesn't allow are left out). **Tidy Up** (⌃⌘T) lays a canvas out: sources, device, outputs. Every canvas
   and virtual-device edit can be undone and redone (⌘Z, ⇧⌘Z).
@@ -424,7 +441,11 @@ it has no outputs), and one wired on both sides is split. It stays as the inputs
 still find it), and a new node becomes the outputs, with the cables into it, its Calibration and copies of its level,
 mute, settings and other effects, which had worked on both sides. The new node's ID, its effects' copies and twins of
 MIDI mappings of its mute and those effects' bypass are derived from the originals, so scenes split into the same
-nodes. Each half goes to its own side of the virtual device, below the nodes there. A schema 1 file from the
+nodes. Each half goes to its own side of the virtual device, below the nodes there.
+Schema 9 adds, both optional, a node's own `name` (a virtual device keeps its name on the device) and low cuts
+(`highPass`, 12 dB/octave) among a profile's filters; schema 8 files load unchanged, and a development build's names
+and low cuts are dropped. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
+shelves, and filters; a file that can't be read is put aside as `targets.json.unreadable`. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
 schema 2 and 3 files get sample-rate conversion set to Automatic and start with no scenes and no effects (a schema 4
@@ -463,7 +484,7 @@ places, the cables and the minimap read it, and the graph gets the new places wh
 
 ```sh
 ./test.sh                                        # engine tests, kernel stress test + driver harness (sanitizers), installs nothing
-build/Junction.app/Contents/MacOS/Junction --self-test   # bundled driver, helper and installer, planning, kernel, XPC, saving, inspector width
+build/Junction.app/Contents/MacOS/Junction --self-test   # bundled driver, helper and installer, planning, kernel, XPC, saving, inspector and Calibration view sizes
 build/Junction.app/Contents/MacOS/Junction --list        # driver status, devices, apps using audio
 build/Junction.app/Contents/MacOS/Junction --diagnose [file]   # bug report: versions, devices, plan, events, setup
 build/Junction.app/Contents/MacOS/Junction --loopback-test   # with the driver installed: tone in, tone out
@@ -487,7 +508,12 @@ correction stage's response (an impulse through the kernel, read at the grid's f
 computed curve within 0.1 dB at 44.1, 48 and 96 kHz, at several Amounts and with low, high-Q filters at 96 kHz; check
 the delay and level sample by sample, that extra channels are left exactly as they were, that settings switched every
 buffer don't step, that changing them doesn't allocate on the audio thread, and the profile through `graph.json` and
-schema 4 files. The stress test also swaps correction blocks while another thread renders through them, and starts
+schema 4 files. The target tests check the low cut against the cookbook formulas, EQ files with low and high cuts
+read and written, your own cuts (no gain, a gentle Q), the target of a headphone profile (its tilt, shelves and
+filters) and of a measured one (fitted again, keeping your filters), saved targets (put on any profile and
+recognised, saved again under the same name, renamed, deleted, an unreadable file put aside), dragged range edges
+(rounded, snapped to the ends, kept apart), node names (shown everywhere, cleared, saved) and the schema 8 to 9
+upgrade. The stress test also swaps correction blocks while another thread renders through them, and starts
 and stops measurement takes while another thread runs the measurement IOProc with random buffers and lost ones. The plugin tests use Apple's
 units as stand-ins for third-party ones: the picker's list (AUDelay among the installed effects) and its search, a
 setting made directly on AUDelay surviving its state through `graph.json`, a missing component left out of its chain
@@ -521,14 +547,15 @@ fixed 240-point log grid through a frequency-dependent window, 1/3-, 1/6- and 1/
 power averaging of listening positions, microphone calibration files and measurement text exports, a target (flat,
 tilt, shelves), a fitter (peaking and shelving filters within boost and cut limits, narrow deep dips left alone, a
 preamp keeping the curve at or below 0 dB, per-channel delay and level), cookbook biquad coefficients for any rate
-(peaking, shelves and a second-order low-pass), parametric EQ preset import and export, and `CalibrationProfile`. The
+(peaking, shelves and second-order low- and high-passes), parametric EQ preset import and export, and
+`CalibrationProfile`. The
 tests use simulated rooms (known filters, delay, noise, clock drift).
 
 **Headphone library**: `HeadphoneLibrary` (JunctionCore) reads the bundled copy of an open headphone EQ database
 (`Resources/HeadphoneLibrary`, JSON Lines compressed with LZMA, credited in the app; `build.sh` copies the folder into
 `Contents/Resources`). It decompresses it with Foundation, reads brands, models and parametric EQ presets, ignores
 entry types and fields it doesn't know, and counts lines it can't read and presets whose model or brand is missing.
-A preset's bands become Calibration filters (peaking, shelves with their Q, 12 dB/octave low-passes); one with a band
+A preset's bands become Calibration filters (peaking, shelves with their Q, 12 dB/octave low- and high-passes); one with a band
 type Junction doesn't have is listed as unavailable with the reason and never half loaded. The index is built once,
 off the main thread; search ignores case, accents and spacing, ranks prefix matches first and filters by the styles
 the data has (over-ear, in-ear, earbuds…). A preset becomes a headphone `CalibrationProfile` named after the brand and
@@ -542,8 +569,13 @@ need more room. Amount scales the adjustment's gains with the preset's, and expo
 filters kept inside it and the response outside held flat; a preset's own response is fitted again within the range
 (`CalibrationFitter.fitBand`, no more filters than it had) and to no change outside, keeping the preset in
 `fullRange` to start each new range from and to put back for the whole range. A range is fitted off the main thread,
-and the inspector shows the picked range at once. The same file holds custom filters: played after the adjustment at
-full strength, only as many as fit in the 32 sections, with the preamp lowered for their boosts. The tests use
+and the Calibration view shows the picked range at once (`CalibrationLimits.dragged` rounds a dragged edge to two
+significant digits, snaps it to the ends and keeps the bottom at most two thirds of the top). The same file holds
+custom filters (bells, shelves, low and high cuts; cuts have no gain and a Q of 0.5 to 2): played after the
+adjustment at full strength, only as many as fit in the 32 sections, with the preamp lowered for their boosts.
+`CalibrationTargets.swift` presents the adjustment and custom filters as a target: a profile's target curve (no
+preamp), `retargeted` to change it (a measured profile is fitted again to the new target, a preset gets it as its
+adjustment), and `TargetLibrary`, the saved targets in `targets.json`, which knows which one a profile is on. The tests use
 made-up JSON Lines fixtures and the bundled file itself, and `--self-test` checks the bundled copy loads.
 
 The library updates only on request: `HeadphoneLibraryCache` (`HeadphoneLibraryUpdate.swift`) downloads the database
@@ -589,13 +621,21 @@ Microphone permission, asked with the usual prompt.
 The Calibrate Speakers sheet's model (`SpeakerCalibration.swift`, in JunctionCore so it can be tested without a
 window; the sheet is `CalibrateSpeakersSheet.swift`) runs the engine's blocking steps on another thread and keeps
 each position's captures itself, so a position can be redone or dropped. Results are fitted from the curves as they
-are saved with the profile (`CalibrationProfile.refitted`), so every change of the controls, and **Adjust…** on a
+are saved with the profile (`CalibrationProfile.refitted`), so every change of the controls, and **Adjust Measurement…** on a
 saved profile, refits without measuring, and refitting with the same settings gives the same profile. While the
 results show, the app plays the fitted correction in the effect without editing the setup (it is added to the graph
 that is heard, as a moving fader is); the before/after switch plays the correction off with only its average level
 change over 100 Hz–10 kHz made up, and **Save** is one undo step. The sheet's tests drive it with the simulated
 devices: the pages in order, redoing and dropping positions, refitting from the saved measurements, saving and
-undoing, Adjust… without measuring and the comparison's level.
+undoing, Adjust Measurement… without measuring and the comparison's level.
+
+The Calibration view (`CalibrationView.swift`, the app's third workspace beside the canvas and the mixer) edits the
+output's Calibration effect through `AppModel`: a range or a speaker target is fitted off the main thread
+(`AppModel.fit`, which merges changes made while one runs and lands them as one undo step, keeping filters edited
+meanwhile), and a filter dragged on the graph plays as it moves and is saved when let go. `FrequencyResponseGraph`
+draws every response graph in the app; given range or filter editing it adds the draggable edges and the filter
+points (their gestures, the scroll wheel, keys and VoiceOver actions). `--self-test` lays the view out at the
+window's minimum size with the inspector open (500 × 508 pt) and fails if it doesn't fit.
 
 `build.sh` always puts Junction Helper and its launch agent into Junction.app; `ROUTING_HELPER` decides whether the
 app registers and uses it (`JunctionRoutingHelper` in its Info.plist): `1` routes in the helper, `0` inside the app.
@@ -713,12 +753,12 @@ system-audio permissions and **Install Driver…** with the first one.
   EQ can't fix room nulls or reflections: deep narrow dips are left alone rather than boosted, and only level is
   corrected, not timing. A profile belongs to the device it was measured on (and the room and listening spot).
 - Calibration's filters are minimum phase only (peaking, shelving and
-  12 dB/octave low-pass biquads): they correct level, not timing, so a room's reflections and a speaker's phase aren't straightened. A
+  12 dB/octave low- and high-pass biquads): they correct level, not timing, so a room's reflections and a speaker's phase aren't straightened. A
   profile belongs to the device it was made for: on another one (or when Default Output moves) it still runs, with a
   warning. A preset's filters at or above the output's Nyquist frequency are left out, and only the first 32 per
   channel run. An EQ preset export holds one channel's filters and the preamp (delays and levels aren't part of the
-  format). A low-pass has no gain for **Amount** to scale: it runs whole at any Amount above 0 %. Presets with other
-  filter types (steeper low-passes, high-passes, band-passes) aren't read.
+  format). Low and high cuts have no gain for **Amount** to scale: they run whole at any Amount above 0 %. Cuts are
+  12 dB/octave only, yours included; presets with other filter types (steeper cuts, band-passes) aren't read.
 - Headphone presets: most aim at a researched target curve (what listeners have been found to prefer from
   headphones) rather than flat, so they may sound warmer or brighter than neutral; and a preset is one curve for both
   ears, so differences between your two ears, or between your pair and the one measured, aren't corrected.
