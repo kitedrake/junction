@@ -16,17 +16,18 @@ videos, and the people you're talking to on Discord don't hear themselves on str
 5. [Feed it and listen to it](#5-feed-it-and-listen-to-it)
 6. [Change the wiring](#6-change-the-wiring)
 7. [Levels and muting](#7-levels-and-muting)
-8. [Leave apps out](#8-leave-apps-out)
-9. [Stream without your voice chat (OBS and Discord)](#9-stream-without-your-voice-chat-obs-and-discord)
-10. [Podcast, DAW and call templates](#10-podcast-daw-and-call-templates)
-11. [Scenes](#11-scenes)
-12. [MIDI controllers](#12-midi-controllers)
-13. [Turning routing on and off](#13-turning-routing-on-and-off)
-14. [Permissions](#14-permissions)
-15. [No feedback loops](#15-no-feedback-loops)
-16. [Updating or removing the driver](#16-updating-or-removing-the-driver)
-17. [Troubleshooting](#17-troubleshooting)
-18. [Shortcuts](#18-shortcuts)
+8. [Calibrate headphones and speakers](#8-calibrate-headphones-and-speakers)
+9. [Leave apps out](#9-leave-apps-out)
+10. [Stream without your voice chat (OBS and Discord)](#10-stream-without-your-voice-chat-obs-and-discord)
+11. [Podcast, DAW and call templates](#11-podcast-daw-and-call-templates)
+12. [Scenes](#12-scenes)
+13. [MIDI controllers](#13-midi-controllers)
+14. [Turning routing on and off](#14-turning-routing-on-and-off)
+15. [Permissions](#15-permissions)
+16. [No feedback loops](#16-no-feedback-loops)
+17. [Updating or removing the driver](#17-updating-or-removing-the-driver)
+18. [Troubleshooting](#18-troubleshooting)
+19. [Shortcuts](#19-shortcuts)
 
 ## 1. Install Junction
 
@@ -78,7 +79,7 @@ the sidebar and the canvas offer **Install Driver…**.
   <img src="screenshots/canvas-dark.png" alt="The Junction window: sidebar, the Stream Mix canvas, and the inspector">
 </picture>
 
-- **Sidebar** (left): your **virtual devices**, each with an on/off switch, and your **scenes** (section 11). Below
+- **Sidebar** (left): your **virtual devices**, each with an on/off switch, and your **scenes** (section 12). Below
   them, everything you can add: **Sources** (System Audio, your input devices), **Apps** that have played sound, and
   **Outputs** (speakers, headphones, interfaces).
 - **Canvas** (middle): every virtual device has its own canvas. Click a device in the sidebar to see it. Sources sit
@@ -86,8 +87,8 @@ the sidebar and the canvas offer **Install Driver…**.
   outputs appears as two items, its inputs on the left and its outputs on the right.
 - **Inspector** (right): settings and levels for whatever you select. Show or hide it with the button at the top
   right (⌥⌘I).
-- **Toolbar**: **Canvas** and **Mixer** switch between the canvas and the mixer (section 7); the power button turns
-  all routing on or off; **+** adds things to the canvas.
+- **Toolbar**: **Canvas**, **Mixer** and **Calibration** switch between the canvas, the mixer (section 7) and the
+  Calibration view (section 8); the power button turns all routing on or off; **+** adds things to the canvas.
 
 ## 4. Make a virtual device
 
@@ -106,7 +107,8 @@ Click the device on the canvas to see its settings in the inspector:
 </picture>
 
 - **Available to apps**: when off, apps don't see the device (the sidebar switch does the same).
-- **Name**: what apps call it. Pick something you'll recognise in OBS or Discord, like "Stream Mix".
+- **Name** (the title at the top): what apps call it. Click it to rename the device, type, and press Return. Pick
+  something you'll recognise in OBS or Discord, like "Stream Mix".
 - **Channels**: 2 is stereo. Use more to keep things apart, for example 4 channels with your mic on 1–2 and a call
   on 3–4.
 - **Sample rate**: 48 kHz suits streaming and video. Devices running at another rate are converted (see
@@ -185,7 +187,7 @@ device's own, and only while the app is playing into the device; when the app st
 DJ Deck" and its cables turn dashed until it plays again.
 
 This needs the Junction driver and **Junction Driver Installer** (allowed in System Settings › General › Login Items &
-Extensions; see section 16): the driver keeps each app's sound in a buffer of its own and the installer hands it to
+Extensions; see section 17): the driver keeps each app's sound in a buffer of its own and the installer hands it to
 Junction only. The standard Junction doesn't use the installer yet, so there the node shows why it hears nothing.
 
 You don't need an output for a device that another app records (like OBS): add one only when you want to listen
@@ -217,6 +219,17 @@ Every cable goes into the canvas's device or out of it. Junction refuses anythin
 bottom of the canvas.
 
 ### Select, copy and tidy up
+
+- **Select an item**: click anywhere on it, and drag anywhere on it to move it. Its channels, the bar beside its title
+  and its buttons keep their own clicks.
+- **Rename an item**: click the title of the selected item (or right-click it › **Rename**, or click the title at the
+  top of the inspector), type the new name and press Return; Escape keeps the old one. Clearing the name brings back
+  the device's or app's own name. Renaming a virtual device renames it for every app.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/node-rename-light.png">
+  <img src="screenshots/node-rename-dark.png" alt="The headphones' name being edited in place on the canvas">
+</picture>
 
 - **Select several items**: hold ⌘ and drag a box over empty canvas (⇧-drag adds to the selection), or hold ⇧ and click items to add or take them out of the
   selection. ⌘A selects everything on the canvas. Drag any selected item to move them all; the inspector lists them.
@@ -316,178 +329,16 @@ levels after the effects (the meters on the canvas do too). Some effects, such a
 little delay: the box says how much, and the delay under **Delay** includes it. Effects are saved with the setup and
 with scenes, and they keep working when Junction routes in the background.
 
-On the canvas, an item with effects lists them under its channels, in order: a green dot when an effect is on, struck
+**Calibration** is offered on outputs only and has its own view: see section 8.
+
+On the canvas, an item with effects lists them under its channels, in order (an output's Calibration has a line of
+its own, above them): a green dot when an effect is on, struck
 through when it's bypassed. Click one to bypass it or turn it back on. When they don't all fit, the names get shorter,
 then the last ones show as **+2** (or the item says **4 effects**): click that to select the item and see them all in
 the inspector.
 
 Under each effect the box shows what it costs while it runs: how much of the Mac's processor it uses ("CPU 1.2 %"),
 the delay it adds, and "own process" for a plugin macOS runs on its own.
-
-### Calibrating speakers and headphones
-
-**Calibration** makes speakers or headphones sound flat, or follow a curve you prefer. It is offered under **Add
-Effect** on outputs only: headphones, speakers, an interface's playback channels and **Default Output**. Speakers are
-measured in your room with a measurement microphone; headphones use a parametric EQ preset for your model, chosen
-from the headphone library that comes with Junction or loaded from a file. Everything happens inside Junction: the
-only download is the headphone library's, and only when you ask for it.
-
-#### Speakers
-
-You need a measurement microphone (one made for measuring, ideally with its own calibration file) on a stand or
-something steady, and a quiet room.
-
-1. Right-click the speakers' output in the canvas and choose **Calibrate Speakers…** (or click it in the Calibration
-   effect's box in the inspector). A Calibration effect is added if the output has none.
-2. **Setup**: choose the microphone and, for an interface, the input it's plugged into. Click **Load…** beside
-   **Calibration file** and pick the text file that came with your microphone (frequency and dB lines); without one,
-   the microphone's own response is measured too, which matters most in the deep bass and the treble. Choose the
-   speakers to measure (named as the output names its channels, such as **Left and Right**) and how many listening
-   positions to measure (1 to 9; 7 is a good balance). Pause music, videos and calls: anything else playing ends up in
-   the measurement. Click **Continue**; the first time, macOS asks whether Junction may use the microphone.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-setup-light.png">
-  <img src="screenshots/calibrate-setup-dark.png" alt="Calibrate Speakers, Setup: the microphone, its input and calibration file, the speakers to measure, seven listening positions and a reminder to pause other audio">
-</picture>
-
-3. **Measure**: Junction first plays a soft hiss on the first speaker and checks what the microphone hears. It needs
-   the sound well above the room's noise and the microphone not overloaded; if not, it says what to change (turn the
-   speakers or the microphone's gain up or down, make the room quieter) and **Check Again** tries again. While it
-   measures, Junction stops its own routing to these speakers and from the microphone, and starts it again afterwards.
-4. Put the microphone where your head is when you listen, at ear height, and click **Measure Position 1**. Each
-   speaker plays a rising tone in turn; keep quiet and still. Then move the microphone to the next spot on the
-   diagram, within about 30 cm of the first and at the same height, and measure again until every position is done.
-   **Redo Last** measures the last position again (if something made a noise), and **Drop** leaves out any position.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-measuring-light.png">
-  <img src="screenshots/calibrate-measuring-dark.png" alt="Calibrate Speakers, Measure: the level check passed, three of seven positions measured, and a diagram of the listening positions around the first">
-</picture>
-
-5. **Results**: click **See Results**. For each speaker the graph shows the measured average (**Show each position**
-   adds every position's measurement), the target, the correction and the result it should give. Change the target's
-   **Tilt** (a gentle downward tilt often sounds more natural in a room), **Bass** and **Treble**, which frequencies are
-   corrected (**From** the speaker's own limit or a frequency you pick, **Up to** a frequency), the **Most boost**, the
-   number of **Filters**, and **Line up speakers** (delays the nearer speakers and lowers the louder ones so all arrive
-   together, equally loud). Every change fits the correction again at once, from the measurements already made.
-6. While the results show you hear the correction. Switch **Before/After** to compare: **Before** turns the correction
-   off and plays at the same loudness, so neither sounds better just for being louder.
-7. Click **Save**. The correction goes into the output's Calibration effect, with its measurements; **Edit › Undo**
-   takes it back. Later, **Adjust…** in the effect's box opens the results again to change the target or limits
-   without measuring.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-results-light.png">
-  <img src="screenshots/calibrate-results-dark.png" alt="Calibrate Speakers, Results: the measured average, target, correction and predicted result for the left speaker, with the target, range, boost, filter and alignment controls and the Before/After switch">
-</picture>
-
-A correction fixes how loud each frequency is, not echoes: a room's reflections, and deep narrow dips where sound
-cancels itself at your listening spot, can't be fixed with EQ (Junction leaves those dips alone rather than boosting
-them). A correction belongs to the speakers, room and listening spot it was measured in.
-
-#### Headphones
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-light.png">
-  <img src="screenshots/calibration-dark.png" alt="Calibration on the headphones: an EQ preset's name and curve, Amount at 80 %, and the Choose Headphones, Load EQ Preset and Export EQ Preset buttons">
-</picture>
-
-1. Select the output in the canvas and choose **Add Effect › Calibration**. Until a correction is loaded it lets the
-   sound through unchanged.
-2. Click **Load EQ Preset…** and pick a parametric EQ preset for your headphone model: a text file with a line such as
-   `Preamp: -6.2 dB` and lines such as `Filter 1: ON PK Fc 105 Hz Gain 5.8 dB Q 0.70`. Peaking (PK), shelving
-   (LS, HS, LSC, HSC) and 12 dB/octave low-pass (LP, LPQ: a cutoff and a Q, no gain) filters are read; a file with
-   other filter types is refused and says which line. The preset is kept with your setup, so you don't need the file
-   afterwards.
-3. The box shows the preset's name, that it's for headphones, the date you loaded it and the device it was loaded
-   for, and a graph of the correction from 20 Hz to 20 kHz. **Amount** sets how much of it you hear: 100 % is the
-   whole correction, 50 % half of every boost and cut, 0 % none. A low-pass filter has no boost or cut to scale: it
-   stays whole above 0 %.
-
-**Adjust** (under the graph, for headphone presets from the library or a file) changes the sound on top of the
-preset with the same controls as the speaker results' target: **Tilt** in dB per octave about 1 kHz (negative is
-warmer, positive brighter), **Bass** and **Treble** shelves with their gain and the frequency they turn at. The
-preset's own filters stay as they are; your changes are added as extra filters, and the preamp comes down if they
-boost more than it leaves room for. The graph then shows the **Preset**, the **Adjustment** and the **Total**, and
-**Amount** scales all of it. Each change is one **Edit › Undo** step, and **Reset** takes them off so the preset
-plays exactly as it came. Choosing another preset starts again without adjustments. A preset with more than 25
-filters leaves no room for them in the correction's 32, and the box says so.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-adjusted-light.png">
-  <img src="screenshots/calibration-adjusted-dark.png" alt="Calibration on the headphones with Adjust: a warmer tilt, more bass and less treble, the graph showing the preset, the adjustment and the total">
-</picture>
-
-A correction is made for one device. When the output plays on another one (for example **Default Output** after you
-pick other headphones in Sound settings), the box warns you; load the preset for those headphones (or measure those speakers) instead. **Export
-EQ Preset…** saves the correction (at full amount, with any adjustments as extra filters after the preset's) as a
-text file in the same format, to use elsewhere or keep. A
-speaker correction with different filters per channel asks which channel to export.
-
-#### Range and your own filters
-
-Under the graph of any correction, speakers or headphones:
-
-- **Range** sets which frequencies the correction works on: **From** the bottom (for speakers, the speaker's own
-  limit) or a frequency from 30 Hz to 500 Hz, **Up to** a frequency from 100 Hz to 20 kHz. Outside the range the sound
-  stays exactly as it is, and the graph shades it. For example, **Up to 200 Hz** fixes only the room's bass and leaves
-  everything above it alone. A speaker correction is fitted again from its measurements; a preset is fitted to its own
-  curve within the range, and choosing the whole range again puts it back as it came. Fitting takes a moment
-  ("Fitting…"), and each change is one **Edit › Undo** step.
-- **Your Filters** adds bells and shelves of your own, up to ten: **Add** offers a **Bell**, a **Low Shelf** or a
-  **High Shelf** (flat until you change it), and double-clicking the graph adds a bell at that frequency and level.
-  Each filter has a numbered point on the graph: drag it to change its frequency and gain while you listen, and let go
-  to keep it. In the list, change its type, frequency, gain and, for a bell, its **Q** (higher is narrower), switch it
-  off or remove it. Your filters play after the correction on every channel, at full strength whatever the
-  **Amount**; the graph shows them as **Your filters**, and the correction's curve includes them. Boosts bring the
-  preamp down to make room. If the correction already uses most of its 32 filters, the ones that don't fit don't play, and the box says so.
-  **Export EQ Preset…** includes them.
-
-Calibration adds no delay, works on every channel of the output (a correction made per channel works on those
-channels and leaves the others alone), and is switched off, moved and controlled by MIDI like any other effect.
-
-#### Headphone presets
-
-Junction comes with a library of ready-made parametric EQ presets for thousands of headphones, from an open headphone
-EQ database (credited in the app). Each preset was made by someone who measured those headphones, and the library
-names them.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/headphones-presets-light.png">
-  <img src="screenshots/headphones-presets-dark.png" alt="Choose Headphones: the search results on the left, and on the right one model's two presets with their authors, both drawn on the graph">
-</picture>
-
-1. Click **Choose Headphones…** in the Calibration box, or right-click an output on the canvas and choose **Choose
-   Headphones…** (an output without Calibration gets the effect when you use a preset).
-2. Type your headphones' brand or model in the search field (case, accents and spaces don't matter: "studio40"
-   finds "Studio 40"), and narrow the list with the type menu (over-ear, in-ear, earbuds…) if you like. Each result shows the
-   brand, the model, its type and how many presets it has.
-3. Click your headphones. Their presets are listed with their **authors** first, then what each was made from or
-   for, and a link to the author's page when there is one. The selected preset's correction is drawn on the graph;
-   tick others to draw them too (dashed) and compare them. A preset Junction can't run (one with a filter type it
-   doesn't have) says why and can't be used.
-4. Pick a preset and click **Use**. It goes into the output's Calibration effect, named after the headphones; **Edit ›
-   Undo** takes it back out. **Amount** works as for any other preset.
-
-The Calibration box then shows who made the preset, its details, a link to the author's page and where it came from.
-Open **Choose Headphones…** again and it starts on the preset in use, marked **In use**.
-
-<picture>
-  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-library-light.png">
-  <img src="screenshots/calibration-library-dark.png" alt="Calibration on the headphones with a library preset: the headphones' name, the preset's author, details and links, and its curve">
-</picture>
-
-Most presets aim at a researched target curve (what listeners have been found to prefer from headphones) rather than
-flat, so a preset can sound warmer or brighter than "neutral"; comparing two authors' presets shows how much they
-differ. A preset has one curve for both ears.
-
-**The library updates only when you ask.** The sheet's bottom line, and **Settings › Headphone Library**, show which
-copy is in use (the one that came with Junction, or the one you downloaded, with its date) and how many headphones and
-presets it has. **Update Library** downloads the latest copy and uses it once Junction has checked it is complete; it
-shows its progress and can be cancelled, and if the download fails or doesn't check out, Junction says why and keeps
-the copy it had. **Settings › Headphone Library › Show Licences…** shows the licences the library's data and code come
-with.
 
 ### Audio Unit plugins
 
@@ -560,7 +411,8 @@ Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see 
   the canvas too. Double-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
 - The **effects** box lists the chain: click an effect to bypass it or turn it back on, and **Add** to add one. Click
-  the strip's name to edit the effects' settings in the inspector.
+  the strip's name to edit the effects' settings in the inspector. An output's **Calibration** chip opens the
+  Calibration view; right-click it to turn Calibration off or on.
 
 Everything you change in the mixer changes the canvas, and the other way round, with the same undo.
 
@@ -579,7 +431,239 @@ choose **Listen on Monitor** to hear that one channel alone. Solo and listen nev
 your outputs play. Click **S** again, or **Stop Listening** in the Monitor strip, to go back to the monitor's mix.
 Solo isn't kept when Junction restarts, and scenes don't change the monitor.
 
-## 8. Leave apps out
+## 8. Calibrate headphones and speakers
+
+**Calibration** makes headphones or speakers sound flat, or the way you like them. Headphones use a parametric EQ
+preset for your model, chosen from the headphone library that comes with Junction or read from a file; speakers are
+measured in your room with a measurement microphone. Then you shape the **target**, what the output should sound
+like, with a tilt, bass, treble and filters of your own, right on the graph. Everything happens inside Junction: the
+only download is the headphone library's, and only when you ask for it.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-view-light.png">
+  <img src="screenshots/calibration-view-dark.png" alt="The Calibration view on the headphones: the output, correction and target menus and Amount along the top, a large graph of the preset, the target and the correction with two filter points, and the range, filter and target controls under it">
+</picture>
+
+### The Calibration view
+
+Click **Calibration** in the toolbar (or choose **View › Show Calibration**, ⌘3). You can also get there from:
+
+- the **Calibration line** on an output's node on the canvas, under its channels: click the name to open the view, or
+  the dot to turn Calibration off or on;
+- an output's context menu: **Calibrate…** (or **Edit Calibration…** once it has one);
+- an output's **Calibration** chip in the mixer (right-click it to turn Calibration off or on);
+- **Edit in Calibration View** in the inspector, which shows a small graph of the correction and the target's name.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-light.png">
+  <img src="screenshots/calibration-dark.png" alt="The headphones on the canvas with their Calibration line, and the inspector's Calibration summary: the preset's name, the target, a small graph and Edit in Calibration View">
+</picture>
+
+Pick the output from the menu at the top left. It lists the canvas's outputs (headphones, speakers, an interface's
+playback channels and **Default Output**) and follows the output you select on the canvas. An output without a
+correction offers **Choose Headphones…**, **Calibrate Speakers…** and **Import EQ File…**.
+
+Along the top:
+
+- **On** turns Calibration off and back on, to compare.
+- **Correction** shows the correction's name. Its menu chooses another one (**Choose Headphones…**, **Calibrate
+  Speakers…**, **Import EQ File…**), opens a speaker measurement's results again (**Adjust Measurement…**), saves the
+  correction as a text file (**Export EQ File…**) or takes Calibration off the output (**Remove Calibration**).
+- **Target** shows what the output aims for: **Flat**, a saved target's name, or **Custom** (see below). The save
+  button beside it keeps the current target.
+- **Amount** sets how much of the correction you hear: 100 % is the whole correction, 50 % half of every boost and
+  cut, 0 % none. It scales the tilt, bass and treble too; your own filters always play in full. A low or high cut has
+  no boost or cut to scale: it stays whole above 0 %.
+
+The graph shows the curves its legend names, from 20 Hz to 20 kHz:
+
+- **headphones**: the **Preset** as it came (faint), your **Target** (dashed) and the **Correction** that plays;
+- **speakers**: what was **Measured**, the **Target**, the **Correction** (one per speaker where they differ) and the
+  **Result** it should give.
+
+Under the graph are the range, your filters and the target's tilt, bass and treble. The bottom line credits a
+preset's author, warns when the output now plays on another device than the correction was made for, and counts the
+filters in use and the preamp (how far the level comes down to leave room for boosts). **Edit › Undo** takes back any
+change.
+
+### Headphones
+
+1. Choose **Choose Headphones…** to pick a preset for your model from the library (see
+   [Headphone presets](#headphone-presets) below), or **Import EQ File…** to read one from a text file with a line
+   such as `Preamp: -6.2 dB` and lines such as `Filter 1: ON PK Fc 105 Hz Gain 5.8 dB Q 0.70`. Peaking (PK),
+   shelving (LS, HS, LSC, HSC), and 12 dB/octave high-cut (LP, LPQ) and low-cut (HP, HPQ: a cutoff and a Q, no gain)
+   filters are read; a file with other filter types is refused and says which line. The preset is kept with your
+   setup, so you don't need the file afterwards.
+2. The view shows the preset's name and its curve. Shape the target (below) if you'd like it warmer, brighter, or
+   with less of a peak that bothers you; the preset's own filters stay as they are, and **Reset** plays it exactly as
+   it came.
+
+A correction is made for one device. When the output plays on another one (for example **Default Output** after you
+pick other headphones in Sound settings), the view warns you; choose the preset for those headphones (or measure
+those speakers) instead.
+
+### Speakers
+
+You need a measurement microphone (one made for measuring, ideally with its own calibration file) on a stand or
+something steady, and a quiet room.
+
+1. In the Calibration view, choose **Calibrate Speakers…** (or right-click the speakers' output on the canvas and
+   choose **Calibrate Speakers…**). Calibration is added to the output if it has none.
+2. **Setup**: choose the microphone and, for an interface, the input it's plugged into. Click **Load…** beside
+   **Calibration file** and pick the text file that came with your microphone (frequency and dB lines); without one,
+   the microphone's own response is measured too, which matters most in the deep bass and the treble. Choose the
+   speakers to measure (named as the output names its channels, such as **Left and Right**) and how many listening
+   positions to measure (1 to 9; 7 is a good balance). Pause music, videos and calls: anything else playing ends up in
+   the measurement. Click **Continue**; the first time, macOS asks whether Junction may use the microphone.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-setup-light.png">
+  <img src="screenshots/calibrate-setup-dark.png" alt="Calibrate Speakers, Setup: the microphone, its input and calibration file, the speakers to measure, seven listening positions and a reminder to pause other audio">
+</picture>
+
+3. **Measure**: Junction first plays a soft hiss on the first speaker and checks what the microphone hears. It needs
+   the sound well above the room's noise and the microphone not overloaded; if not, it says what to change (turn the
+   speakers or the microphone's gain up or down, make the room quieter) and **Check Again** tries again. While it
+   measures, Junction stops its own routing to these speakers and from the microphone, and starts it again afterwards.
+4. Put the microphone where your head is when you listen, at ear height, and click **Measure Position 1**. Each
+   speaker plays a rising tone in turn; keep quiet and still. Then move the microphone to the next spot on the
+   diagram, within about 30 cm of the first and at the same height, and measure again until every position is done.
+   **Redo Last** measures the last position again (if something made a noise), and **Drop** leaves out any position.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-measuring-light.png">
+  <img src="screenshots/calibrate-measuring-dark.png" alt="Calibrate Speakers, Measure: the level check passed, three of seven positions measured, and a diagram of the listening positions around the first">
+</picture>
+
+5. **Results**: click **See Results**. For each speaker the graph shows the measured average (**Show each position**
+   adds every position's measurement), the target, the correction and the result it should give. Change the target's
+   **Tilt** (a gentle downward tilt often sounds more natural in a room), **Bass** and **Treble**, which frequencies are
+   corrected (drag the graph's edges, as in the Calibration view below; **Whole Range** corrects them all again), the
+   **Most boost**, the number of **Filters**, and **Line up speakers** (delays the nearer speakers and lowers the
+   louder ones so all arrive together, equally loud). Every change fits the correction again at once, from the
+   measurements already made.
+6. While the results show you hear the correction. Switch **Before/After** to compare: **Before** turns the correction
+   off and plays at the same loudness, so neither sounds better just for being louder.
+7. Click **Save**. The correction goes into the output's Calibration, with its measurements; **Edit › Undo** takes it
+   back. Later, **Adjust Measurement…** in the **Correction** menu opens the results again without measuring. The
+   target, range and filters can also be changed straight in the Calibration view: the correction is fitted again
+   from the same measurements.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibrate-results-light.png">
+  <img src="screenshots/calibrate-results-dark.png" alt="Calibrate Speakers, Results: the measured average, target, correction and predicted result for the left speaker, with the target, range, boost, filter and alignment controls and the Before/After switch">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-view-speakers-light.png">
+  <img src="screenshots/calibration-view-speakers-dark.png" alt="The Calibration view on measured speakers: the measurement, the target, the correction and the predicted result">
+</picture>
+
+A correction fixes how loud each frequency is, not echoes: a room's reflections, and deep narrow dips where sound
+cancels itself at your listening spot, can't be fixed with EQ (Junction leaves those dips alone rather than boosting
+them). A correction belongs to the speakers, room and listening spot it was measured in.
+
+### Range
+
+The correction works only between the graph's two **edges**, the vertical lines at its ends. Drag one to limit it:
+drag the top edge to 200 Hz to fix only the room's bass and leave everything above it alone, for example. Outside the
+range the sound stays exactly as it is, and the graph shades it. Edges move to round frequencies, snap to the ends of
+the graph when you bring them close, and stay a little apart. The line under the graph shows the range; its ⓘ
+explains it in short.
+
+A speaker correction is fitted again from its measurements within the range (with the bottom edge at the far left,
+it starts where the speakers do); a preset is fitted to its own curve within it. **Whole Range** puts it back as it
+came. Fitting takes a moment ("Fitting…"). Your own filters play over the whole range, and on headphones so do the
+tilt, bass and treble.
+
+### Target and your own filters
+
+The **target** is what the output should sound like. It starts **Flat**; change it with:
+
+- **Tilt**, in dB per octave about 1 kHz (negative is warmer, positive brighter), and **Bass** and **Treble** shelves
+  with their gain and the frequency they turn at. **Reset** takes them off; your filters stay. On headphones they
+  play as extra filters on top of the preset (a preset with more than 25 filters leaves no room for them in the
+  correction's 32, and the view says so); on speakers the correction is fitted again to reach them.
+- **Your own filters**, up to ten, edited on the graph like an EQ. They play after the correction on every channel.
+  - **Add** one: double-click the graph for a bell at that spot, or choose a **Bell**, **Low shelf**, **High shelf**,
+    **Low cut** or **High cut** from **Add Filter**.
+  - **Select** one: click its numbered point (it gets a ring, and its own curve shows faintly). The bar under the
+    graph then shows its type, frequency, gain and **Q** (higher is narrower) to type exact values, switch it off or
+    delete it. Click empty graph to deselect.
+  - **Move** it: drag the point to change its frequency and gain while you listen, or use the arrow keys (← → a
+    twelfth of an octave, ↑ ↓ half a dB). A cut only moves sideways: its height is its Q, which sets how much it
+    peaks at the cutoff (0.5 to 2; about 0.7 doesn't peak).
+  - **Make it narrower or wider**: scroll over the selected point, or ⌥-drag it up or down.
+  - **Change its type, switch it off or delete it**: right-click the point. Delete removes the selected one.
+  - With VoiceOver, each point reads its filter, adjusts with up and down, and has actions to make it narrower or
+    wider, switch it off and delete it; the range edges adjust the same way.
+
+Boosts bring the preamp down to make room. If the correction already uses most of its 32 filters, the ones that
+don't fit don't play, and the view says so.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-view-filters-light.png">
+  <img src="screenshots/calibration-view-filters-dark.png" alt="The Calibration view with a filter selected: its ring and faint curve on the graph, the range limited to 2 kHz and shaded above, and the filter's type, frequency, gain and Q under the graph">
+</picture>
+
+**Saved targets.** Click the save button beside **Target** and give the target a name: it keeps the tilt, bass,
+treble and your filters, to use on any output (another pair of headphones, the speakers, another device's canvas).
+Saving under a name you already have replaces that target. The **Target** menu then lists it: choose it to put it on
+the output you're looking at, or **Flat** to take everything off. **Rename** and **Delete** in the same menu tidy the
+list; an output using a deleted target keeps sounding the same. When you change a saved target on an output, the
+menu says **Custom** until you save it again.
+
+**Export EQ File…** saves the correction at full amount, with the target and your filters as extra filters after it,
+as a text file in the same format, to use elsewhere or keep. A speaker correction with different filters per channel
+asks which channel to export.
+
+Calibration adds no delay, works on every channel of the output (a correction made per channel works on those
+channels and leaves the others alone), and is switched off and controlled by MIDI like an effect. It sits in the
+output's effect chain in the inspector, so you can move it before or after other effects there.
+
+### Headphone presets
+
+Junction comes with a library of ready-made parametric EQ presets for thousands of headphones, from an open headphone
+EQ database (credited in the app). Each preset was made by someone who measured those headphones, and the library
+names them.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/headphones-presets-light.png">
+  <img src="screenshots/headphones-presets-dark.png" alt="Choose Headphones: the search results on the left, and on the right one model's two presets with their authors, both drawn on the graph">
+</picture>
+
+1. Choose **Choose Headphones…** in the Calibration view, or right-click an output on the canvas and choose **Choose
+   Headphones…** (an output without Calibration gets it when you use a preset).
+2. Type your headphones' brand or model in the search field (case, accents and spaces don't matter: "studio40"
+   finds "Studio 40"), and narrow the list with the type menu (over-ear, in-ear, earbuds…) if you like. Each result shows the
+   brand, the model, its type and how many presets it has.
+3. Click your headphones. Their presets are listed with their **authors** first, then what each was made from or
+   for, and a link to the author's page when there is one. The selected preset's correction is drawn on the graph;
+   tick others to draw them too (dashed) and compare them. A preset Junction can't run (one with a filter type it
+   doesn't have) says why and can't be used.
+4. Pick a preset and click **Use**. It goes into the output's Calibration, named after the headphones; **Edit ›
+   Undo** takes it back out. **Amount** works as for any other preset.
+
+The Calibration view then shows who made the preset, its details, a link to the author's page and where it came from.
+Open **Choose Headphones…** again and it starts on the preset in use, marked **In use**.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/calibration-library-light.png">
+  <img src="screenshots/calibration-library-dark.png" alt="The Calibration view with a library preset: the correction named after the headphones, its curve, and the preset's author, details and links in the bottom line">
+</picture>
+
+Most presets aim at a researched target curve (what listeners have been found to prefer from headphones) rather than
+flat, so a preset can sound warmer or brighter than "neutral"; comparing two authors' presets shows how much they
+differ. A preset has one curve for both ears.
+
+**The library updates only when you ask.** The sheet's bottom line, and **Settings › Headphone Library**, show which
+copy is in use (the one that came with Junction, or the one you downloaded, with its date) and how many headphones and
+presets it has. **Update Library** downloads the latest copy and uses it once Junction has checked it is complete; it
+shows its progress and can be cancelled, and if the download fails or doesn't check out, Junction says why and keeps
+the copy it had. **Settings › Headphone Library › Show Licences…** shows the licences the library's data and code come
+with.
+
+## 9. Leave apps out
 
 Select a **System Audio** node to see its **Leave out** list in the inspector.
 
@@ -593,7 +677,7 @@ too.
 **Only through Junction** (on System Audio and app nodes) takes that sound away from your speakers while Junction
 captures it, so you hear it only where you route it.
 
-## 9. Stream without your voice chat (OBS and Discord)
+## 10. Stream without your voice chat (OBS and Discord)
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/stream-template-light.png">
@@ -610,7 +694,7 @@ captures it, so you hear it only where you route it.
 Check it: play a video and talk on Discord. OBS's meter for Stream Mix should move with the video, not with the
 voices from Discord.
 
-## 10. Podcast, DAW and call templates
+## 11. Podcast, DAW and call templates
 
 Next to **Stream Without Chat…** (File menu, the **+** menu, and the **Templates** menu on the empty canvas and in the
 inspector) are three more templates. Each makes a virtual microphone, a device apps see as an input only, and wires it
@@ -645,7 +729,7 @@ on its canvas. Choosing the same name again reuses that device (and turns it on)
 The apps on offer are the ones using audio now and the known chat or music apps installed on your Mac; **Choose
 App…** picks any other.
 
-## 11. Scenes
+## 12. Scenes
 
 A scene remembers a whole setup so you can come back to it in one step: which virtual devices are on, their volumes
 and mutes, and every canvas with its nodes, cables, levels and mutes. Use one per show, session or room.
@@ -669,7 +753,7 @@ Turning a device off in a scene takes it away from apps while that scene is on.
 Scenes don't change a device's name, channels, sample rate or direction. A virtual device made after a scene stays as
 it is when you switch to that scene; deleting a device removes it from every scene.
 
-## 12. MIDI controllers
+## 13. MIDI controllers
 
 Any MIDI controller can work Junction's levels and switches: faders, knobs, endless encoders, buttons, pads and keys,
 and program changes. Plug it in (USB, Bluetooth or a network session) and map its controls with **MIDI Learn**:
@@ -712,13 +796,13 @@ big jumps, try another). The **−** button removes a mapping; Undo (⌘Z) bring
   <img src="screenshots/midi-settings-dark.png" alt="Settings listing a fader on the microphone's level, a pad muting System Audio, a button bypassing the noise gate and program changes switching scenes" width="72%">
 </picture>
 
-MIDI works wherever routing runs: with **Keep routing after quitting Junction** on (section 13), your controller keeps
+MIDI works wherever routing runs: with **Keep routing after quitting Junction** on (section 14), your controller keeps
 working after you quit Junction, and Junction finds the changes when you open it again. Deleting a node, cable, effect,
 device or scene removes the mappings that drive it, unless a scene still holds it: then the mapping works again once
 you switch to that scene. Moving a control isn't an undo step (the controller still shows where it is); learning one
 is.
 
-## 13. Turning routing on and off
+## 14. Turning routing on and off
 
 - The **power button** in the toolbar, **Routing › Routing On** (⇧⌘R), or the **menu bar icon** turn all routing on
   or off. When it's off, your virtual devices still exist but stay silent.
@@ -727,9 +811,9 @@ is.
 - The menu bar icon also switches scenes and each virtual device on or off, and offers driver updates.
 - **Junction › Settings…** (also in the menu bar icon's menu) has **Open at login**, so routing is ready after a
   restart (Junction then starts in the menu bar, without its window), and **Show in Dock**: turn it off to keep
-  Junction in the menu bar only. It also turns crash reports on (section 17) and uninstalls Junction (section 16); in
+  Junction in the menu bar only. It also turns crash reports on (section 18) and uninstalls Junction (section 17); in
   a Junction built with its driver installer, it shows whether the driver installs without a password (section 2). Its
-  **MIDI** section lists your MIDI mappings (section 12).
+  **MIDI** section lists your MIDI mappings (section 13).
 
 ### Routing in the background
 
@@ -751,10 +835,10 @@ anything: Junction starts the helper when it needs it and sends it every change 
 If you build Junction yourself, routing runs inside Junction unless you build with `ROUTING_HELPER=1`, and the driver
 installs with your password unless you build with `DRIVER_DAEMON=1`.
 
-## 14. Permissions
+## 15. Permissions
 
 macOS asks for two permissions the first time Junction needs them. They belong to the process that routes:
-**Junction**, or **Junction Helper** when routing runs in the background (see section 13). The prompts and banners
+**Junction**, or **Junction Helper** when routing runs in the background (see section 14). The prompts and banners
 say which.
 
 - **Microphone**: to read any input, including Junction's own virtual devices. Calibrating speakers asks for it
@@ -771,7 +855,7 @@ If you said no:
 
 If you build Junction yourself, macOS may ask again after each rebuild.
 
-## 15. No feedback loops
+## 16. No feedback loops
 
 Sending a device's sound back into itself would make it ring louder and louder. Junction prevents that:
 
@@ -787,7 +871,7 @@ Sending a device's sound back into itself would make it ring louder and louder. 
 If you change Sound settings later in a way that would close a loop, Junction stops using that cable (it turns
 dashed) and explains why on the node.
 
-## 16. Updating or removing the driver
+## 17. Updating or removing the driver
 
 - When a new Junction comes with a newer driver, the sidebar and the menu bar show **Driver update available** with
   both version numbers. Click **Update Driver…**: your password, then a short silence while audio restarts.
@@ -814,11 +898,11 @@ Junction itself updates through **Junction › Check for Updates…** (also in t
 open it, Junction asks whether to check automatically. Updating the app doesn't touch the driver; a new driver, when
 there is one, is offered as above.
 
-## 17. Troubleshooting
+## 18. Troubleshooting
 
 | Problem | Try this |
 | --- | --- |
-| OBS hears nothing from the device | Is routing on (power button)? Is the device switched on in the sidebar? Are its cables solid, not dashed? Check both permissions (section 14). |
+| OBS hears nothing from the device | Is routing on (power button)? Is the device switched on in the sidebar? Are its cables solid, not dashed? Check both permissions (section 15). |
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari and other apps built on Safari share one process, so they can only be left out together. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
 | Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
@@ -846,7 +930,7 @@ report as Copy Report, followed by the crash log macOS wrote. Nothing is sent un
 - **Copy Report** copies it, to paste into a bug report yourself. Copies of Junction built from source can only copy.
 - **Don't Send** leaves it. Each crash is offered once; crashes from before you turned the setting on never are.
 
-## 18. Shortcuts
+## 19. Shortcuts
 
 | Action | Shortcut |
 | --- | --- |
@@ -854,7 +938,7 @@ report as Copy Report, followed by the crash log macOS wrote. Nothing is sent un
 | Routing on/off | ⇧⌘R |
 | Switch to scene 1–9 | ⌃⌘1 … ⌃⌘9 |
 | Show or hide the inspector | ⌥⌘I |
-| Show the canvas / the mixer | ⌘1 / ⌘2 |
+| Show the canvas / the mixer / Calibration | ⌘1 / ⌘2 / ⌘3 |
 | Routing Log | ⌥⌘L |
 | Settings | ⌘, |
 | Delete the selected cable or items | Delete (on the canvas) or ⌘⌫ |
@@ -863,6 +947,11 @@ report as Copy Report, followed by the crash log macOS wrote. Nothing is sent un
 | Duplicate the selected items | ⌘D |
 | Select everything on the canvas | ⌘A |
 | Add an item to the selection, or take it out | ⇧-click |
+| Rename the selected item | Click its title; Return keeps the name, Escape doesn't |
+| Add a filter in the Calibration view | Double-click the graph |
+| Move the selected filter | Drag it, or ← → ↑ ↓ |
+| Make the selected filter narrower or wider | Scroll over it, or ⌥-drag it |
+| Delete the selected filter | Delete |
 | Select with a box | ⌘-drag on empty canvas (⇧-drag adds to the selection) |
 | Move around the canvas | Scroll, or drag empty canvas |
 | Zoom in / out | ⌘+ / ⌘−, pinch, or ⌘-scroll |
