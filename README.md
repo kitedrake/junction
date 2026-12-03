@@ -47,7 +47,13 @@ without your voice chat, step by step.
   headphone preset can be adjusted there with the speaker results' target controls (tilt about 1 kHz, bass and treble
   shelves with frequency and gain), played as extra filters on top of the preset's own; the graph shows the preset,
   the adjustment and the total, Amount scales all of it, the export includes it and **Reset** brings back the preset
-  as it came. It warns
+  as it came. Any correction can be limited to a **Range** (from the bottom or 30 Hz–500 Hz, up to 100 Hz–20 kHz;
+  "up to 200 Hz" fixes only the bass): a speaker correction is fitted again from its measurements within it, a preset
+  is fitted to its own curve there, and outside it the sound stays as it is (the graph shades it); the whole range
+  puts a preset back as it came. **Your Filters** adds up to ten bells and shelves of your own, from the list
+  (frequency, gain, Q, on/off) or by double-clicking the graph, and each one's numbered point on the graph drags its
+  frequency and gain while you listen; they play after the correction on every channel, whatever the Amount, and
+  export with it. It warns
   when the output now plays on another device than the profile's (Default Output follows Sound settings). The
   correction is a cascade of minimum-phase filters, so it adds no delay. Everything runs inside Junction: the only
   download is the headphone library's, when you ask for it.
@@ -399,7 +405,10 @@ its `calibration` profile: name, kind, date, device, per-channel filters, delay 
 measured curves and, for measured speakers, `alignment` (each channel's arrival and whether the channels are lined
 up; optional, so profiles without it still load and refit from their delays); new in schema 5, so schema 4 files load unchanged with none).
 Schema 6 adds, both optional, a library preset's `library` credit and a headphone profile's `adjustment` (tilt and
-shelves on top of the preset); schema 5 files load unchanged, and any a development build wrote there are dropped. A schema 1 file from the
+shelves on top of the preset); schema 5 files load unchanged, and any a development build wrote there are dropped.
+Schema 7 adds, both optional, a profile's `customFilters` (the user's bells and shelves) and a ranged preset's
+`fullRange` (its filters and preamp as they came); schema 6 files load unchanged, and a development build's are put
+back as they came, without custom filters. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
 schema 2 and 3 files get sample-rate conversion set to Automatic and start with no scenes and no effects (a schema 4
@@ -497,7 +506,13 @@ model that keeps the preset's id, author, details and link (`library`, new in gr
 `CalibrationTarget`, also new in schema 6): extra cookbook shelves after the preset's filters (the tilt as five
 shelves two octaves apart, within about 0.3 dB per dB/octave of a straight slope from 20 Hz to 20 kHz), at most seven
 sections, played only when they fit beside the preset in the correction stage's 32, with the preamp lowered when they
-need more room. Amount scales the adjustment's gains with the preset's, and exports write its filters too. The tests use
+need more room. Amount scales the adjustment's gains with the preset's, and exports write its filters too.
+`CalibrationRange.swift` limits a profile to a range: a measured one is refitted with the fitter's range set, its
+filters kept inside it and the response outside held flat; a preset's own response is fitted again within the range
+(`CalibrationFitter.fitBand`, no more filters than it had) and to no change outside, keeping the preset in
+`fullRange` to start each new range from and to put back for the whole range. A range is fitted off the main thread,
+and the inspector shows the picked range at once. The same file holds custom filters: played after the adjustment at
+full strength, only as many as fit in the 32 sections, with the preamp lowered for their boosts. The tests use
 made-up JSON Lines fixtures and the bundled file itself, and `--self-test` checks the bundled copy loads.
 
 The library updates only on request: `HeadphoneLibraryCache` (`HeadphoneLibraryUpdate.swift`) downloads the database

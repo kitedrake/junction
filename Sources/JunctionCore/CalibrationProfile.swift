@@ -40,13 +40,21 @@ public struct CalibrationProfile: Codable, Hashable, Identifiable, Sendable {
     /// A headphone profile's tilt and shelves on top of its preset, played as extra filters after the preset's (absent
     /// when there are none; see `HeadphoneAdjustment.swift`).
     public var adjustment: CalibrationTarget?
+    /// Bells and shelves the user added, played on every channel after everything else (absent when there are none;
+    /// see `CalibrationRange.swift`).
+    public var customFilters: [CalibrationFilter]?
+    /// A preset as it came, kept while a range limits it (its filters are then fitted to the range; see
+    /// `CalibrationRange.swift`). Absent for a preset playing its whole range and for measured profiles, which fit
+    /// their range from the measurements.
+    public var fullRange: FullRangePreset?
 
     public init(id: UUID = UUID(), name: String, kind: Kind, date: Date = Date(), deviceUID: String? = nil,
                 deviceName: String? = nil, channels: [CalibrationChannel], preamp: Double,
                 target: CalibrationTarget = .flat, limits: CalibrationLimits = CalibrationLimits(),
                 micCalibration: String? = nil, measurements: [CalibrationMeasurement] = [],
                 alignment: CalibrationAlignment? = nil, library: HeadphoneLibraryCredit? = nil,
-                adjustment: CalibrationTarget? = nil) {
+                adjustment: CalibrationTarget? = nil, customFilters: [CalibrationFilter]? = nil,
+                fullRange: FullRangePreset? = nil) {
         self.id = id
         self.name = name
         self.kind = kind
@@ -62,6 +70,8 @@ public struct CalibrationProfile: Codable, Hashable, Identifiable, Sendable {
         self.alignment = alignment
         self.library = library
         self.adjustment = adjustment
+        self.customFilters = customFilters
+        self.fullRange = fullRange
     }
 
     /// The correction for an output channel (the single entry, or the last one for channels beyond the list).

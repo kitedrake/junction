@@ -363,9 +363,6 @@ private struct ResultsPage: View {
 private struct ResultControls: View {
     @Bindable var calibration: SpeakerCalibration
 
-    private static let lowChoices: [Double?] = [nil, 30, 40, 50, 60, 80, 100, 150, 200]
-    private static let highChoices: [Double] = [2_000, 5_000, 10_000, 15_000, 20_000]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -377,13 +374,19 @@ private struct ResultControls: View {
                 SettingSlider(name: "Treble", value: $calibration.settings.trebleShelf,
                               range: SpeakerCalibrationSettings.shelfRange, step: 0.5, format: "%+.1f dB")
                 Text("Correction").font(.headline).padding(.top, 4)
+                // The same choices as the inspector's Range, each list kept to what fits beside the other's value.
+                let low = calibration.settings.lowFrequency, high = calibration.settings.highFrequency
                 Picker("From", selection: $calibration.settings.lowFrequency) {
-                    ForEach(Self.lowChoices, id: \.self) { hertz in
-                        Text(hertz.map(Self.hertz) ?? "Speaker's limit").tag(hertz)
+                    ForEach(CalibrationLimits.lowFrequencyChoices.filter { ($0 ?? 0) * 1.5 <= high || $0 == low },
+                            id: \.self) { hertz in
+                        Text(hertz.map(CalibrationLimits.label) ?? "Speaker's limit").tag(hertz)
                     }
                 }
                 Picker("Up to", selection: $calibration.settings.highFrequency) {
-                    ForEach(Self.highChoices, id: \.self) { hertz in Text(Self.hertz(hertz)).tag(hertz) }
+                    ForEach(CalibrationLimits.highFrequencyChoices.filter { $0 >= (low ?? 0) * 1.5 || $0 == high },
+                            id: \.self) { hertz in
+                        Text(CalibrationLimits.label(hertz)).tag(hertz)
+                    }
                 }
                 SettingSlider(name: "Most boost", value: $calibration.settings.maxBoost,
                               range: SpeakerCalibrationSettings.boostRange, step: 0.5, format: "%.1f dB")
@@ -398,10 +401,6 @@ private struct ResultControls: View {
             .controlSize(.small)
             .padding(.trailing, 6)
         }
-    }
-
-    private static func hertz(_ value: Double) -> String {
-        value >= 1000 ? "\(Int(value / 1000)) kHz" : "\(Int(value)) Hz"
     }
 }
 

@@ -291,8 +291,10 @@ public struct Graph: Codable, Equatable, Sendable {
     /// loaded from the headphone library keeps its credits (`CalibrationProfile.library`: the preset's id, author,
     /// details and link; absent for other profiles), a headphone profile keeps its tilt and shelves on top of the
     /// preset (`CalibrationProfile.adjustment`; absent when there are none), and filters can be low-passes; schema 5
-    /// files load unchanged.
-    public static let currentSchema = 6
+    /// files load unchanged. 7: a profile keeps the user's own bells and shelves (`CalibrationProfile.customFilters`;
+    /// absent when there are none), and a preset limited to a range keeps itself as it came
+    /// (`CalibrationProfile.fullRange`; absent at the whole range); schema 6 files load unchanged.
+    public static let currentSchema = 7
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -374,7 +376,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// keeps one at most, and solo/listen starts off. Schema 5 adds Calibration's profiles, which a schema 4 file can't
     /// have: any there (from a development build) are dropped and the rest of the file is kept as it is. Schema 6 adds
     /// library credits and adjustments to profiles, which a schema 5 file can't have either: any there are dropped the
-    /// same way.
+    /// same way. Schema 7 adds custom filters and ranged presets: a schema 6 file's custom filters are dropped and a
+    /// ranged preset is put back as it came, over the whole range.
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -387,6 +390,7 @@ public struct Graph: Codable, Equatable, Sendable {
         }
         if schema < 5 { convertCalibrations() }
         if schema < 6 { convertLibraryCredits() }
+        if schema < 7 { convertCustomFilters() }
         schema = Graph.currentSchema
         tidyCanvases()
         let devices = Set(virtualDevices.map(\.id))
@@ -476,6 +480,28 @@ public struct Graph: Codable, Equatable, Sendable {
                 for effect in nodes[node].effects.indices {
                     nodes[node].effects[effect].calibration?.library = nil
                     nodes[node].effects[effect].calibration?.adjustment = nil
+                }
+            }
+        }
+        clear(&nodes)
+        for scene in scenes.indices { clear(&scenes[scene].nodes) }
+    }
+
+    /// Drops custom filters and puts ranged presets back as they came (see `upgrade`).
+    mutating func convertCustomFilters() {
+        func clear(_ nodes: inout [Node]) {
+            for node in nodes.indices {
+                for effect in nodes[node].effects.indices {
+                    guard var profile = nodes[node].effects[effect].calibration else { continue }
+                    profile.customFilters = nil
+                    if let preset = profile.fullRange {
+                        profile.channels = preset.channels
+                        profile.preamp = preset.preamp
+                        profile.limits.lowFrequency = nil
+                        profile.limits.highFrequency = CalibrationGrid.high
+                        profile.fullRange = nil
+                    }
+                    nodes[node].effects[effect].calibration = profile
                 }
             }
         }

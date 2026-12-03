@@ -17,12 +17,24 @@ enum InspectorLayoutCheck {
         Demo.load(into: model)
         var inventory = model.inventory, statuses = model.statuses, graph = model.graph
         guard let canvas = graph.virtualDevices.first?.id else { return [("made-up setup", 0)] }
+        // A headphone preset with an adjustment, a range and the most custom filters, so every control shows.
+        func calibration() -> Effect {
+            var effect = Demo.adjustedCalibration  // a new effect each time
+            effect.calibration?.limits.highFrequency = 2_000
+            effect.calibration?.customFilters = (0..<CalibrationProfile.maximumCustomFilters).map { index in
+                var filter = CalibrationFilter.custom([.peaking, .lowShelf, .highShelf][index % 3], frequency: 12_500,
+                                                      gain: -12.5)
+                filter.isOn = index != 1
+                return filter
+            }
+            return effect
+        }
         let delay = PluginInfo(subtype: "dely", manufacturer: "appl", name: "AUDelay", vendor: "Apple")
         for channels in interfaceChannels {
             let device = DeviceInfo(uid: "check.\(channels)", name: "Studio Interface \(channels)", inputChannels: channels,
                                     outputChannels: channels)
             inventory.devices.append(device)
-            let effects = [Effect(.calibration), Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
+            let effects = [calibration(), Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
             let node = Node(kind: .device(device.ref), x: 900, y: Double(channels) * 20, canvas: canvas, effects: effects)
             graph.nodes.append(node)
             let costs = Dictionary(uniqueKeysWithValues: effects.map {

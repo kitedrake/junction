@@ -147,6 +147,9 @@ final class AppModel {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// What the Calibrate Speakers sheet plays in an output's Calibration effect without saving it (see `heardGraph`).
     @ObservationIgnored private var calibrationAudition: (node: UUID, effect: UUID, profile: CalibrationProfile)?
+    /// Calibration effects whose correction is being fitted to a new range, with the range picked (shown at once).
+    private(set) var fittingRanges: [UUID: (low: Double?, high: Double)] = [:]
+    @ObservationIgnored private var rangeTasks: [UUID: Task<Void, Never>] = [:]
     /// Nodes being dragged on the canvas (see `dragNodes`).
     @ObservationIgnored let nodeDrag = NodeDrag()
     /// Fader moves not in `graph` yet (see `moveFader`).
@@ -1466,6 +1469,57 @@ final class AppModel {
             node.effects[index].calibration = profile.adjusted(adjustment)
         }
         endEditing()
+    }
+
+    /// The correction works only from `low` (nil: the bottom of the whole range) up to `high`, leaving the rest as it
+    /// is: a measured profile is fitted again from its measurements, a preset to its own curve. Fitting takes a moment
+    /// (longer with many channels), so it runs in the background and lands as one undo step; what was edited meanwhile
+    /// (custom filters, the adjustment) is kept.
+    func setCalibrationRange(_ low: Double?, _ high: Double, effect: UUID, in node: UUID) {
+        guard let profile = calibration(effect, in: node) else { return }
+        rangeTasks[effect]?.cancel()  // a range picked a moment ago and still fitting doesn't land
+        rangeTasks[effect] = nil
+        fittingRanges[effect] = nil
+        guard profile.limits.lowFrequency != low || profile.limits.highFrequency != high else { return }
+        fittingRanges[effect] = (low, high)
+        rangeTasks[effect] = Task { [weak self] in
+            let limited = await Task.detached(priority: .userInitiated) { profile.limited(from: low, to: high) }.value
+            guard let self, !Task.isCancelled else { return }
+            self.fittingRanges[effect] = nil
+            self.rangeTasks[effect] = nil
+            guard let current = self.calibration(effect, in: node), current.id == profile.id,
+                  current.channels == profile.channels, current.fullRange == profile.fullRange,
+                  current.measurements == profile.measurements else { return }  // replaced meanwhile
+            var updated = current
+            (updated.channels, updated.preamp, updated.limits) = (limited.channels, limited.preamp, limited.limits)
+            (updated.fullRange, updated.alignment) = (limited.fullRange, limited.alignment)
+            self.updateNode(node, "Change Correction Range") { node in
+                guard let index = node.effects.firstIndex(where: { $0.id == effect }) else { return }
+                node.effects[index].calibration = updated
+            }
+            self.endEditing()
+        }
+    }
+
+    /// The custom bells and shelves played after a correction (one undo step named `name`).
+    func setCustomFilters(_ filters: [CalibrationFilter], effect: UUID, in node: UUID, _ name: String = "Change Filter") {
+        updateNode(node, name) { node in
+            guard let index = node.effects.firstIndex(where: { $0.id == effect }),
+                  let profile = node.effects[index].calibration else { return }
+            node.effects[index].calibration = profile.withCustomFilters(filters.map { $0.clampedForCustom() })
+        }
+        endEditing()
+        if calibrationAudition?.effect == effect { audition(nil, node: node, effect: effect) }
+    }
+
+    /// While a filter's point is dragged on the graph: heard at once, not yet an edit (nil: what is saved again).
+    func auditionCustomFilters(_ filters: [CalibrationFilter]?, effect: UUID, in node: UUID) {
+        guard let filters, let profile = calibration(effect, in: node) else { return audition(nil, node: node, effect: effect) }
+        audition(profile.withCustomFilters(filters.map { $0.clampedForCustom() }), node: node, effect: effect)
+    }
+
+    private func calibration(_ effect: UUID, in node: UUID) -> CalibrationProfile? {
+        self.node(node)?.effects.first { $0.id == effect }?.calibration
     }
 
     /// Saves one channel's filters and the preamp as a parametric EQ preset, the adjustment's filters after the

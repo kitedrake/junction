@@ -413,6 +413,25 @@ EQ Preset…** saves the correction (at full amount, with any adjustments as ext
 text file in the same format, to use elsewhere or keep. A
 speaker correction with different filters per channel asks which channel to export.
 
+#### Range and your own filters
+
+Under the graph of any correction, speakers or headphones:
+
+- **Range** sets which frequencies the correction works on: **From** the bottom (for speakers, the speaker's own
+  limit) or a frequency from 30 Hz to 500 Hz, **Up to** a frequency from 100 Hz to 20 kHz. Outside the range the sound
+  stays exactly as it is, and the graph shades it. For example, **Up to 200 Hz** fixes only the room's bass and leaves
+  everything above it alone. A speaker correction is fitted again from its measurements; a preset is fitted to its own
+  curve within the range, and choosing the whole range again puts it back as it came. Fitting takes a moment
+  ("Fitting…"), and each change is one **Edit › Undo** step.
+- **Your Filters** adds bells and shelves of your own, up to ten: **Add** offers a **Bell**, a **Low Shelf** or a
+  **High Shelf** (flat until you change it), and double-clicking the graph adds a bell at that frequency and level.
+  Each filter has a numbered point on the graph: drag it to change its frequency and gain while you listen, and let go
+  to keep it. In the list, change its type, frequency, gain and, for a bell, its **Q** (higher is narrower), switch it
+  off or remove it. Your filters play after the correction on every channel, at full strength whatever the
+  **Amount**; the graph shows them as **Your filters**, and the correction's curve includes them. Boosts bring the
+  preamp down to make room. If the correction already uses most of its 32 filters, the ones that don't fit don't play, and the box says so.
+  **Export EQ Preset…** includes them.
+
 Calibration adds no delay, works on every channel of the output (a correction made per channel works on those
 channels and leaves the others alone), and is switched off, moved and controlled by MIDI like any other effect.
 

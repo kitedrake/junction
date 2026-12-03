@@ -644,6 +644,8 @@ private struct CalibrationDetails: View {
     @Environment(AppModel.self) private var model
     let node: Node
     let effect: Effect
+    /// The custom filters while one's point is dragged on the graph: heard at once, saved when it is let go.
+    @State private var draft: [CalibrationFilter]?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -661,8 +663,13 @@ private struct CalibrationDetails: View {
                         .foregroundStyle(.orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                FrequencyResponseGraph(curves: curves(profile))
+                let shown = profile.withCustomFilters(draft ?? profile.customFilters ?? [])
+                FrequencyResponseGraph(curves: curves(shown), band: band(profile), handles: handles(shown),
+                                       onDrag: { drag($0, to: $1, $2, ended: $3, in: profile) },
+                                       onDoubleClick: CustomFilters.canAdd(to: profile) ? { add(at: $0, $1, to: profile) } : nil)
+                CorrectionRange(profile: profile, node: node.id, effect: effect.id)
                 if profile.isAdjustable { HeadphoneAdjustments(profile: profile, node: node.id, effect: effect.id) }
+                CustomFilters(profile: profile, node: node.id, effect: effect.id)
             } else {
                 Text("No correction loaded, so the audio passes through. Measure your speakers, or choose your headphones for a ready-made EQ preset.")
                     .font(.caption)
@@ -725,38 +732,81 @@ private struct CalibrationDetails: View {
 
     /// The correction per channel (at Amount), and for a measured profile each channel's average measurement and,
     /// for the first channel, the result with the correction. An adjusted headphone preset shows the preset, the
-    /// adjustment and their total instead.
+    /// adjustment and their total instead. Custom filters add a curve of their own (at full strength: Amount doesn't
+    /// scale them).
     private func curves(_ profile: CalibrationProfile) -> [ResponseCurve] {
         let amount = effect.value(EffectKind.calibration.parameters[0]) / 100
         let scaled = profile.scaled(by: amount)
         let frequencies = CalibrationGrid.frequencies
+        let custom = scaled.playedCustomFilters.isEmpty ? [] : [
+            ResponseCurve(name: "Your filters", color: CustomFilters.color, frequencies: frequencies,
+                          levels: scaled.customCurve(sampleRate: 48_000), isDashed: true),
+        ]
         if !profile.adjustmentFilters.isEmpty {
             return [ResponseCurve(name: "Preset", color: .secondary, frequencies: frequencies,
                                   levels: scaled.presetCurve(channel: 0, sampleRate: 48_000), isDashed: true),
                     ResponseCurve(name: "Adjustment", color: .orange, frequencies: frequencies,
-                                  levels: scaled.adjustmentCurve(sampleRate: 48_000), isDashed: true),
-                    ResponseCurve(name: "Total", color: .accentColor, frequencies: frequencies,
-                                  levels: scaled.curve(channel: 0, sampleRate: 48_000))]
+                                  levels: scaled.adjustmentCurve(sampleRate: 48_000), isDashed: true)]
+                + custom
+                + [ResponseCurve(name: "Total", color: .accentColor, frequencies: frequencies,
+                                 levels: scaled.curve(channel: 0, sampleRate: 48_000))]
         }
         let colors: [Color] = [.accentColor, .orange, .green, .pink]
         let channels = Set(profile.channels.map(\.filters)).count > 1 || Set(profile.channels.map(\.level)).count > 1
             ? min(profile.channels.count, colors.count) : 1
+        let averages = profile.measurements.filter { $0.position == nil }.sorted { $0.channel < $1.channel }.prefix(2)
+        // Every curve that plays, reading the preamp once (it weighs every channel's filters).
+        let played = scaled.curves(channels: Array(0..<channels) + averages.prefix(1).map(\.channel), sampleRate: 48_000)
         var curves = (0..<channels).map { channel in
             ResponseCurve(name: channels == 1 ? "Correction" : "Correction \(channel + 1)", color: colors[channel],
-                          frequencies: frequencies, levels: scaled.curve(channel: channel, sampleRate: 48_000))
+                          frequencies: frequencies, levels: played[channel])
         }
-        let averages = profile.measurements.filter { $0.position == nil }.sorted { $0.channel < $1.channel }.prefix(2)
         for measurement in averages {
             curves.append(ResponseCurve(name: averages.count == 1 ? "Measured" : "Measured \(measurement.channel + 1)",
                                         color: measurement.channel == 0 ? .secondary : .brown,
                                         frequencies: frequencies, levels: centered(measurement), isDashed: true))
         }
-        if let first = averages.first {
-            let correction = scaled.curve(channel: first.channel, sampleRate: 48_000)
+        if let first = averages.first, let correction = played.last {
             curves.append(ResponseCurve(name: "Result", color: .purple, frequencies: frequencies,
                                         levels: zip(centered(first), correction).map(+)))
         }
-        return curves
+        return curves + custom
+    }
+
+    /// The range shaded on the graph (the one being fitted, while it is).
+    private func band(_ profile: CalibrationProfile) -> ClosedRange<Double>? {
+        let pending = model.fittingRanges[effect.id]
+        var limits = profile.limits
+        if let pending { (limits.lowFrequency, limits.highFrequency) = (pending.low, pending.high) }
+        return limits.isFullRange ? nil : (limits.lowFrequency ?? CalibrationGrid.low)...limits.highFrequency
+    }
+
+    private func handles(_ profile: CalibrationProfile) -> [GraphHandle] {
+        (profile.customFilters ?? []).enumerated().map { index, filter in
+            GraphHandle(id: index, frequency: filter.frequency, gain: filter.gain, label: "\(index + 1)", isOn: filter.isOn)
+        }
+    }
+
+    /// A custom filter's point moves: heard at once, saved (one undo step) when it is let go.
+    private func drag(_ index: Int, to frequency: Double, _ level: Double, ended: Bool, in profile: CalibrationProfile) {
+        var filters = draft ?? profile.customFilters ?? []
+        guard filters.indices.contains(index) else { return }
+        filters[index].frequency = CustomFilters.rounded(frequency)
+        filters[index].gain = (level * 10).rounded() / 10
+        filters[index] = filters[index].clampedForCustom()
+        if ended {
+            draft = nil
+            model.setCustomFilters(filters, effect: effect.id, in: node.id, "Move Filter")
+        } else {
+            draft = filters
+            model.auditionCustomFilters(filters, effect: effect.id, in: node.id)
+        }
+    }
+
+    /// A double-click on the graph: a bell there.
+    private func add(at frequency: Double, _ level: Double, to profile: CalibrationProfile) {
+        let bell = CalibrationFilter.custom(.peaking, frequency: CustomFilters.rounded(frequency), gain: (level * 10).rounded() / 10)
+        model.setCustomFilters((profile.customFilters ?? []) + [bell], effect: effect.id, in: node.id, "Add Filter")
     }
 
     /// A measurement on the grid, moved so its midrange sits at 0 dB (the correction's scale).
@@ -765,6 +815,218 @@ private struct CalibrationDetails: View {
         let midrange = zip(CalibrationGrid.frequencies, levels).filter { CalibrationAnalysis.midrange.contains($0.0) }.map(\.1)
         let offset = midrange.isEmpty ? 0 : midrange.reduce(0, +) / Double(midrange.count)
         return levels.map { $0 - offset }
+    }
+}
+
+/// Where the correction works: from (the whole range's bottom, or a frequency) up to a frequency. Outside it the sound
+/// stays as it is. A measured profile is fitted again from its measurements, a preset to its own curve; that takes a
+/// moment, so the picked range shows at once with "Fitting…" until it lands.
+private struct CorrectionRange: View {
+    @Environment(AppModel.self) private var model
+    let profile: CalibrationProfile
+    let node: UUID
+    let effect: UUID
+
+    var body: some View {
+        let pending = model.fittingRanges[effect]
+        let low = pending.map(\.low) ?? profile.limits.lowFrequency
+        let high = pending?.high ?? profile.limits.highFrequency
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Range").font(.callout.weight(.medium))
+                Spacer()
+                if pending != nil {
+                    ProgressView().controlSize(.mini)
+                    Text("Fitting…").font(.caption).foregroundStyle(.secondary)
+                } else if !profile.limits.isFullRange {
+                    Button("Whole Range") { model.setCalibrationRange(nil, CalibrationGrid.high, effect: effect, in: node) }
+                        .help("Corrects every frequency again")
+                }
+            }
+            Picker("From", selection: Binding(get: { low }, set: { model.setCalibrationRange($0, high, effect: effect, in: node) })) {
+                ForEach(lowChoices(current: low, below: high), id: \.self) { hertz in
+                    Text(hertz.map(CalibrationLimits.label) ?? (profile.canRefit ? "Speaker's limit" : "20 Hz")).tag(hertz)
+                }
+            }
+            Picker("Up to", selection: Binding(get: { high }, set: { model.setCalibrationRange(low, $0, effect: effect, in: node) })) {
+                ForEach(highChoices(current: high, above: low), id: \.self) { hertz in
+                    Text(CalibrationLimits.label(hertz)).tag(hertz)
+                }
+            }
+            Text(profile.canRefit
+                 ? "Fitted again from your measurements within the range. Outside it the sound stays as it is."
+                 : "The preset plays only within the range. Outside it the sound stays as it is.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .controlSize(.small)
+    }
+
+    private func lowChoices(current: Double?, below high: Double) -> [Double?] {
+        var choices = CalibrationLimits.lowFrequencyChoices.filter { ($0 ?? 0) * 1.5 <= high }
+        if !choices.contains(current) { choices.append(current) }
+        return choices.sorted { ($0 ?? 0) < ($1 ?? 0) }
+    }
+
+    private func highChoices(current: Double, above low: Double?) -> [Double] {
+        Array(Set(CalibrationLimits.highFrequencyChoices.filter { $0 >= (low ?? 0) * 1.5 } + [current])).sorted()
+    }
+}
+
+/// The user's own bells and shelves, played after the correction on every channel at full strength. Each has a
+/// numbered point on the graph to drag; here its type, frequency, gain and (for a bell) Q, a switch and a remove
+/// button. Each change is one undo step.
+private struct CustomFilters: View {
+    @Environment(AppModel.self) private var model
+    let profile: CalibrationProfile
+    let node: UUID
+    let effect: UUID
+
+    static let color = Color.teal
+
+    var body: some View {
+        let filters = profile.customFilters ?? []
+        let playing = Self.playing(profile)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Your Filters").font(.callout.weight(.medium))
+                Spacer()
+                Menu {
+                    Button("Bell") { add(.peaking, at: 1_000) }
+                    Button("Low Shelf") { add(.lowShelf, at: 100) }
+                    Button("High Shelf") { add(.highShelf, at: 8_000) }
+                } label: {
+                    Label("Add", systemImage: "plus")
+                }
+                .fixedSize()
+                .disabled(!Self.canAdd(to: profile))
+                .help(Self.canAdd(to: profile) ? "Adds a bell or shelf of your own, flat until you change it"
+                                               : "No room for another filter")
+            }
+            if filters.isEmpty {
+                Text("Add a bell or shelf of your own, or double-click the graph. They play after the correction on every channel, whatever the Amount.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(filters.enumerated()), id: \.offset) { index, filter in
+                CustomFilterRow(number: index + 1, filter: filter, plays: playing.contains(index)) { changed, name in
+                    var all = filters
+                    all[index] = changed
+                    model.setCustomFilters(all, effect: effect, in: node, name)
+                } onRemove: {
+                    var all = filters
+                    all.remove(at: index)
+                    model.setCustomFilters(all, effect: effect, in: node, "Remove Filter")
+                }
+            }
+            let left = filters.filter(\.isOn).count - playing.count
+            if left > 0 {
+                Text("\(left == 1 ? "One of your filters doesn't" : "\(left) of your filters don't") play: the correction already uses \(CalibrationLimits.maximumFilters - profile.roomForCustomFilters) of its \(CalibrationLimits.maximumFilters) filters.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .controlSize(.small)
+    }
+
+    private func add(_ kind: CalibrationFilter.Kind, at frequency: Double) {
+        model.setCustomFilters((profile.customFilters ?? []) + [.custom(kind, frequency: frequency, gain: 0)], effect: effect,
+                               in: node, "Add Filter")
+    }
+
+    /// Whether another switched-on filter fits (and the list isn't full).
+    static func canAdd(to profile: CalibrationProfile) -> Bool {
+        let filters = profile.customFilters ?? []
+        return filters.count < CalibrationProfile.maximumCustomFilters && profile.roomForCustomFilters > filters.filter(\.isOn).count
+    }
+
+    /// The indices of the filters that play: switched on, and among the first that fit.
+    static func playing(_ profile: CalibrationProfile) -> Set<Int> {
+        let on = (profile.customFilters ?? []).enumerated().filter { $0.element.isOn }.map(\.offset)
+        return Set(on.prefix(profile.playedCustomFilters.count))
+    }
+
+    /// A dragged or clicked frequency: whole hertz below 1 kHz, tens above.
+    static func rounded(_ frequency: Double) -> Double {
+        frequency < 1_000 ? frequency.rounded() : (frequency / 10).rounded() * 10
+    }
+}
+
+/// One custom filter: its number (as on the graph), type, switch and remove button, then its frequency, gain and Q.
+private struct CustomFilterRow: View {
+    let number: Int
+    let filter: CalibrationFilter
+    let plays: Bool
+    let onChange: (CalibrationFilter, String) -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text("\(number)")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 15, height: 15)
+                    .background(Circle().fill(filter.isOn ? CustomFilters.color : Color.secondary))
+                    .accessibilityHidden(true)
+                Picker("Type", selection: Binding(get: { filter.kind }, set: { kind in
+                    var changed = filter
+                    changed.kind = kind
+                    changed.q = CalibrationFilter.custom(kind, frequency: filter.frequency).q
+                    onChange(changed, "Change Filter Type")
+                })) {
+                    Text("Bell").tag(CalibrationFilter.Kind.peaking)
+                    Text("Low shelf").tag(CalibrationFilter.Kind.lowShelf)
+                    Text("High shelf").tag(CalibrationFilter.Kind.highShelf)
+                }
+                .labelsHidden()
+                .fixedSize()
+                Spacer(minLength: 0)
+                Toggle("On", isOn: Binding(get: { filter.isOn }, set: { on in
+                    var changed = filter
+                    changed.isOn = on
+                    onChange(changed, on ? "Turn On Filter" : "Turn Off Filter")
+                }))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .help(filter.isOn ? "On: turn off" : "Off: turn on")
+                Button(action: onRemove) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless)
+                    .help("Remove")
+                    .accessibilityLabel("Remove filter \(number)")
+            }
+            HStack(spacing: 4) {
+                field(\.frequency, "Frequency in hertz", format: .number.precision(.fractionLength(0)), width: 56)
+                Text("Hz").foregroundStyle(.secondary)
+                field(\.gain, "Gain in decibels", format: .number.precision(.fractionLength(1)), width: 42)
+                Text("dB").foregroundStyle(.secondary)
+                if filter.kind == .peaking {
+                    Text("Q").foregroundStyle(.secondary)
+                    field(\.q, "Q, the bell's narrowness", format: .number.precision(.fractionLength(2)), width: 38)
+                }
+            }
+            .font(.caption)
+        }
+        .opacity(plays || !filter.isOn ? 1 : 0.5)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filter \(number), \(filter.kindTitle)")
+    }
+
+    private func field(_ path: WritableKeyPath<CalibrationFilter, Double>, _ label: String,
+                       format: FloatingPointFormatStyle<Double>, width: CGFloat) -> some View {
+        TextField(label, value: Binding(get: { filter[keyPath: path] }, set: { value in
+            var changed = filter
+            changed[keyPath: path] = value
+            onChange(changed.clampedForCustom(), "Change Filter")
+        }), format: format)
+        .labelsHidden()
+        .multilineTextAlignment(.trailing)
+        .frame(width: width)
+        .accessibilityLabel(label)
     }
 }
 

@@ -51,6 +51,16 @@ enum Demo {
         return effect
     }
 
+    /// The preset corrected only up to 2 kHz, with two filters of the user's own: a bell and a high shelf.
+    static var customCalibration: Effect {
+        var effect = calibration
+        effect.calibration = effect.calibration?.limited(from: nil, to: 2_000).withCustomFilters([
+            CalibrationFilter(.peaking, frequency: 3_000, gain: -2.5, q: 2),
+            CalibrationFilter(.highShelf, frequency: 10_000, gain: 1.5, q: 0.707),
+        ])
+        return effect
+    }
+
     /// A made-up headphone library (made-up brands, models and authors, in the database's format), dated like the
     /// bundled copy. Update Library fails at once: snapshot mode never downloads.
     @MainActor static var headphoneLibrary: HeadphoneLibraryStore {
@@ -328,6 +338,11 @@ enum Snapshot {
                 if let effect = model.graph.nodes[index].effects.lastIndex(where: { $0.kind == .calibration }) {
                     model.graph.nodes[index].effects[effect].calibration = Demo.adjustedCalibration.calibration
                     await both("calibration-adjusted")
+                    // The preset only up to 2 kHz, the rest shaded, and two filters of the user's own.
+                    if wanted("calibration-custom") {
+                        model.graph.nodes[index].effects[effect].calibration = Demo.customCalibration.calibration
+                        await both("calibration-custom")
+                    }
                 }
                 model.graph = saved
             }

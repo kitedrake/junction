@@ -104,24 +104,30 @@ public enum CalibrationFitter {
         desired = desired.map { max(-limits.maxCut, min(limits.maxBoost, $0)) }
 
         let problem = Problem(frequencies: frequencies, desired: desired, range: low...high, limits: limits,
-                              sampleRate: sampleRate)
-        let count = max(1, min(CalibrationLimits.maximumFilters, limits.filterCount))
-        var filters: [CalibrationFilter] = []
-        for _ in 0..<count {
-            let response = problem.response(of: filters)
-            guard let next = problem.nextFilter(after: filters, response: response) else { break }
-            filters.append(next)
-            filters = problem.optimise(filters, iterations: 15)
-        }
-        filters = problem.optimise(filters, iterations: 100)
-        filters = enforceLimits(filters, limits: limits, sampleRate: sampleRate)
-            .filter { abs($0.gain) >= 0.05 }
-            .sorted { $0.frequency < $1.frequency }
+                              sampleRate: sampleRate, keepsBelow: limits.lowFrequency != nil)
+        let filters = problem.solve()
 
         let correction = CalibrationFilter.response(of: filters, sampleRate: sampleRate, at: frequencies)
         let corrected = CalibrationCurve(frequencies: frequencies,
                                          levels: zip(measured.levels, correction).map { $0 - offset + $1 })
         return CalibrationFit(filters: filters, offset: offset, range: low...high, corrected: corrected)
+    }
+
+    /// Filters that play `filters`' curve within `range` and leave everything outside it as it is (a preset limited to
+    /// a band): fitted to that curve with at most as many filters as it has switched on.
+    public static func fitBand(of filters: [CalibrationFilter], range: ClosedRange<Double>,
+                               sampleRate: Double = 48_000) -> [CalibrationFilter] {
+        let frequencies = CalibrationGrid.frequencies
+        let desired = CalibrationFilter.response(of: filters, sampleRate: sampleRate, at: frequencies)
+        let inBand = zip(frequencies, desired).filter { range.contains($0.0) }.map(\.1)
+        let limits = CalibrationLimits(lowFrequency: range.lowerBound, highFrequency: range.upperBound,
+                                       maxBoost: max(6, (inBand.max() ?? 0) + 1), maxCut: max(15, -(inBand.min() ?? 0) + 1),
+                                       filterCount: max(1, filters.filter(\.isOn).count))
+        let low = max(frequencies.first ?? 20, range.lowerBound)
+        let high = max(low * 1.01, min(range.upperBound, 0.45 * sampleRate, frequencies.last ?? 20_000))
+        let problem = Problem(frequencies: frequencies, desired: desired, range: low...high, limits: limits,
+                              sampleRate: sampleRate, keepsBelow: true)
+        return problem.solve()
     }
 
     /// The preamp for a set of channels' filters: low enough that no channel's combined curve goes above 0 dB (rounded
@@ -206,6 +212,8 @@ public enum CalibrationFitter {
     }
 
     /// The fitting problem on the measurement's frequencies, with the cosines the biquad responses need worked out once.
+    /// Above the range the correction is to leave the sound as it is; below it too with `keepsBelow` (a bottom the
+    /// user chose), else it only mustn't boost there (below the speaker's −6 dB point, where cutting is harmless).
     struct Problem {
         let frequencies: [Double]
         var desired: [Double]
@@ -213,16 +221,18 @@ public enum CalibrationFitter {
         let limits: CalibrationLimits
         let sampleRate: Double
         private let inRange: [Bool]
+        private let keptAsIs: [Bool]
         private let cosines: [(Double, Double)]
 
         init(frequencies: [Double], desired: [Double], range: ClosedRange<Double>, limits: CalibrationLimits,
-             sampleRate: Double) {
+             sampleRate: Double, keepsBelow: Bool = false) {
             self.frequencies = frequencies
             self.desired = desired
             self.range = range
             self.limits = limits
             self.sampleRate = sampleRate
             inRange = frequencies.map { range.contains($0) }
+            keptAsIs = frequencies.map { $0 > range.upperBound || (keepsBelow && $0 < range.lowerBound) }
             cosines = frequencies.map {
                 let w = 2 * Double.pi * $0 / sampleRate
                 return (cos(w), cos(2 * w))
@@ -244,19 +254,37 @@ public enum CalibrationFitter {
             return total
         }
 
-        /// What's left to fix, weighted: inside the range the miss; outside it only boosting (cutting where the
-        /// speaker doesn't play is harmless); anywhere, going past the limits, heavily.
+        /// What's left to fix, weighted: inside the range the miss; where the sound is to stay as it is, any change;
+        /// below the speaker's −6 dB point only boosting (cutting where it doesn't play is harmless); anywhere, going
+        /// past the limits, heavily.
         func residuals(_ response: [Double]) -> [Double] {
             var residuals = [Double]()
             residuals.reserveCapacity(2 * response.count)
             for (i, level) in response.enumerated() {
-                residuals.append(inRange[i] ? level - desired[i] : 0.3 * max(0, level))
+                residuals.append(inRange[i] ? level - desired[i] : keptAsIs[i] ? level : 0.3 * max(0, level))
                 residuals.append(10 * (max(0, level - limits.maxBoost) + min(0, level + limits.maxCut)))
             }
             return residuals
         }
 
         func cost(_ response: [Double]) -> Double { residuals(response).reduce(0) { $0 + $1 * $1 } }
+
+        /// Up to `limits.filterCount` filters, added one at a time where the largest error is, then optimised together and
+        /// kept within the limits; sorted by frequency, the ones that barely do anything left out.
+        func solve() -> [CalibrationFilter] {
+            let count = max(1, min(CalibrationLimits.maximumFilters, limits.filterCount))
+            var filters: [CalibrationFilter] = []
+            for _ in 0..<count {
+                let response = response(of: filters)
+                guard let next = nextFilter(after: filters, response: response) else { break }
+                filters.append(next)
+                filters = optimise(filters, iterations: 15)
+            }
+            filters = optimise(filters, iterations: 100)
+            return CalibrationFitter.enforceLimits(filters, limits: limits, sampleRate: sampleRate)
+                .filter { abs($0.gain) >= 0.05 }
+                .sorted { $0.frequency < $1.frequency }
+        }
 
         /// The filter that best takes out the largest remaining error: a peak with the error's width there, or a shelf
         /// when the error runs to the range's edge. Nil when nothing worth fixing is left.

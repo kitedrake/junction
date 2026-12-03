@@ -73,15 +73,20 @@ extension CalibrationProfile {
         return presetSections + filters.count <= CalibrationLimits.maximumFilters ? filters : []
     }
 
-    /// A channel's filters as they play: the preset's, then the adjustment's.
+    /// A channel's filters as they play: the preset's (or the fitted ones), the adjustment's, then the custom ones
+    /// that fit.
     public func playedFilters(channel index: Int) -> [CalibrationFilter] {
-        channel(index).filters + adjustmentFilters
+        channel(index).filters + adjustmentFilters + playedCustomFilters
     }
 
-    /// The preamp as it plays: the preset's, or lower when the adjustment needs more room than it leaves (the
-    /// fitter's preamp for the combined filters, at 48 kHz).
-    public var playedPreamp: Double {
-        let added = adjustmentFilters
+    /// The preamp as it plays: the profile's, or lower when the adjustment and custom filters need more room than it
+    /// leaves (the fitter's preamp for the combined filters, at 48 kHz).
+    public var playedPreamp: Double { preamp(making: adjustmentFilters + playedCustomFilters) }
+
+    /// The preamp with room for the adjustment alone.
+    var adjustedPreamp: Double { preamp(making: adjustmentFilters) }
+
+    private func preamp(making added: [CalibrationFilter]) -> Double {
         guard !added.isEmpty else { return preamp }
         let channels = channels.isEmpty ? [added] : channels.map { $0.filters + added }
         return min(preamp, CalibrationFitter.preamp(for: channels, sampleRate: 48_000))
@@ -96,9 +101,9 @@ extension CalibrationProfile {
     }
 
     /// What the adjustment adds in dB: its filters and the extra room the preamp makes for them. With the preset's
-    /// curve it makes `curve`.
+    /// curve and `customCurve` it makes `curve`.
     public func adjustmentCurve(sampleRate: Double, at frequencies: [Double] = CalibrationGrid.frequencies) -> [Double] {
-        CalibrationFilter.response(of: adjustmentFilters, preamp: playedPreamp - preamp, sampleRate: sampleRate,
+        CalibrationFilter.response(of: adjustmentFilters, preamp: adjustedPreamp - preamp, sampleRate: sampleRate,
                                    at: frequencies)
     }
 

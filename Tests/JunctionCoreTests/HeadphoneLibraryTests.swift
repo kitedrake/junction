@@ -283,8 +283,7 @@ final class HeadphoneLibraryTests: XCTestCase {
         let store = Store(folder: folder)
         try old.write(to: store.graphURL)
         var loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.schema, 6)
-        XCTAssertEqual(Graph.currentSchema, 6)
+        XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 5
         XCTAssertEqual(loaded, graph, "nothing else changes")
         XCTAssertEqual(try encoder.encode(loaded), old)
@@ -304,7 +303,7 @@ final class HeadphoneLibraryTests: XCTestCase {
         XCTAssertEqual(development.scenes[0].nodes.last?.effects[1].calibration?.library, credit)
         XCTAssertEqual(development.scenes[0].nodes.last?.effects[1].calibration?.adjustment, adjustment)
         development.upgrade()
-        XCTAssertEqual(development.schema, 6)
+        XCTAssertEqual(development.schema, Graph.currentSchema)
         XCTAssertEqual(development.node(output.id)?.calibrationEffect?.calibration, profile)
         XCTAssertTrue(development.scenes[0].nodes.flatMap(\.effects).allSatisfy { $0.calibration?.library == nil })
         XCTAssertTrue(development.scenes[0].nodes.flatMap(\.effects).allSatisfy { $0.calibration?.adjustment == nil })
