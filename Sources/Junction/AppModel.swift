@@ -161,6 +161,8 @@ final class AppModel {
     @ObservationIgnored private var listedPlugins: [PluginInfo]?
     @ObservationIgnored private var refreshPending = false
     @ObservationIgnored private var timers: [Timer] = []
+    /// Notes window freezes and memory growth in the routing log (not in demo mode).
+    @ObservationIgnored private var freezeWatch: FreezeWatch?
     @ObservationIgnored private var started = false
     /// Virtual devices Junction just created, turned on or reformatted, and until when its own sample rate wins.
     @ObservationIgnored private var assertRateUntil: [UUID: Date] = [:]
@@ -203,6 +205,11 @@ final class AppModel {
         if isDemo { EventLog.shared.keepInMemoryOnly() }
         EventLog.shared.observe {
             Task { @MainActor in AppModel.shared.events = EventLog.shared.recent }
+        }
+        if !isDemo {
+            let watch = FreezeWatch()
+            watch.start()
+            freezeWatch = watch
         }
         refreshInstalledChatApps()
         for (name, editing) in [(NSText.didBeginEditingNotification, true), (NSText.didEndEditingNotification, false)] {

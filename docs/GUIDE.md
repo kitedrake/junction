@@ -795,6 +795,7 @@ there is one, is offered as above.
 | A device or interface shows "Not connected" | It's unplugged or off. Its cables come back to life when it returns. |
 | A virtual device switched sample rate on its own | Other apps (Audio MIDI Setup, a DAW) can set it, and macOS restores the last rate it remembers. Junction follows such changes; set the rate you want in the inspector. |
 | Something stops or comes back on its own | Open **Routing › Show Routing Log** (⌥⌘L). It lists what Junction started, rebuilt or retried, and why. |
+| Junction's window is slow or stops responding | The Routing Log notes each time the window stopped responding for a second or more, how long it lasted and how much memory Junction used, and Junction's memory each time it passes another gigabyte. Include **Copy Report** when you report it. |
 
 To report a problem, open the Routing Log and click **Copy Report**, then paste it into your report. It lists your
 Junction and macOS versions, your audio devices and apps, your setup and recent routing events. It names your

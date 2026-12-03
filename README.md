@@ -98,7 +98,9 @@ without your voice chat, step by step.
   with Junction. To turn the helper off altogether, switch Junction off in System Settings › General › Login Items &
   Extensions; Junction then routes by itself, as plain builds always do.
 - **Routing Log** (Routing › Show Routing Log, ⌥⌘L): what the router did and why (started, rebuilt, failed, trying
-  again, tap membership). Events are also appended to `events.log` next to `graph.json`. **Copy Report** (or
+  again, tap membership). It also notes when Junction's window stops responding for a second or more (how long, and
+  after 5 s while it lasts) and Junction's memory each time it passes another gigabyte, with how long Junction had
+  been running (`FreezeWatch`). Events are also appended to `events.log` next to `graph.json`. **Copy Report** (or
   `Junction --diagnose`) makes a plain-text report for bug reports; it names your devices and apps.
 - **Driver installs without a password** (builds made with `DRIVER_DAEMON=1`; off by default, like the helper): once
   Junction is allowed in Login Items, its driver installer installs, updates and removes the driver with no password
@@ -450,7 +452,8 @@ and stops measurement takes while another thread runs the measurement IOProc wit
 units as stand-ins for third-party ones: the picker's list (AUDelay among the installed effects) and its search, a
 setting made directly on AUDelay surviving its state through `graph.json`, a missing component left out of its chain
 with its state kept, overloads counted per sink and stalls per stage (a fake effect that sleeps through its buffer),
-the cost read from two timings, when `StallWatch` offers a bypass, and the routing log's plugin lines (loaded,
+the cost read from two timings, when `StallWatch` offers a bypass, when `FreezeWatch` notes a freeze or memory (with
+a stand-in clock and memory, and once with the main thread really held), and the routing log's plugin lines (loaded,
 reloaded for a new rate, a missing one logged once, closed, the picker list's changes). They also print what AUDelay costs as a plugin
 (where it ran, load time, CPU share at 256 frames, latency); `--self-test` prints the same for a 512-frame buffer. The driver harness (`Tests/DriverHarness/harness.c`) loads the driver into a test process with a stand-in Core Audio
 host and checks the device list, properties, configuration changes, saved state across a simulated restart (also a
