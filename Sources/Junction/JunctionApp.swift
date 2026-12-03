@@ -303,7 +303,7 @@ struct RootView: View {
         .navigationSubtitle(subtitle)
         .inspector(isPresented: $model.showInspector) {
             InspectorView()
-                .inspectorColumnWidth(min: 260, ideal: 300, max: 400)
+                .inspectorColumnWidth(min: InspectorView.narrowest, ideal: InspectorView.ideal, max: InspectorView.widest)
         }
         .sheet(item: $model.template) { kind in
             TemplateSheet(kind: kind)

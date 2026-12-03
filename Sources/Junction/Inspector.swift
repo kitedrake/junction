@@ -3,25 +3,33 @@ import SwiftUI
 
 /// Settings for whatever is selected on the canvas.
 struct InspectorView: View {
+    /// The inspector column's widths. Its content has to fit the narrowest (`--self-test` checks).
+    static let narrowest: CGFloat = 260, ideal: CGFloat = 300, widest: CGFloat = 400
+
+    var body: some View {
+        ScrollView { InspectorContent() }
+    }
+}
+
+/// The inspector's content, without its scroll view (so `--self-test` can measure it).
+struct InspectorContent: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                switch model.selection {
-                case .node(let id):
-                    if let node = model.node(id) { NodeInspector(node: node) } else { Overview() }
-                case .nodes(let ids):
-                    SelectionInspector(nodes: model.canvasNodes.filter { ids.contains($0.id) })
-                case .cable(let id):
-                    if let cable = model.graph.cables.first(where: { $0.id == id }) { CableInspector(cable: cable) } else { Overview() }
-                case nil:
-                    Overview()
-                }
+        VStack(alignment: .leading, spacing: 18) {
+            switch model.selection {
+            case .node(let id):
+                if let node = model.node(id) { NodeInspector(node: node) } else { Overview() }
+            case .nodes(let ids):
+                SelectionInspector(nodes: model.canvasNodes.filter { ids.contains($0.id) })
+            case .cable(let id):
+                if let cable = model.graph.cables.first(where: { $0.id == id }) { CableInspector(cable: cable) } else { Overview() }
+            case nil:
+                Overview()
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -491,13 +499,10 @@ private struct EffectsSection: View {
                     }
                 }
                 if !node.effects.isEmpty, channels > 0 {
-                    HStack(spacing: 6) {
+                    HStack(alignment: .top, spacing: 8) {
                         Text("After effects").font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        ForEach(0..<min(channels, 8), id: \.self) { channel in
-                            LevelBar(level: model.level(node.id, output: metersOutput, channel: channel), tint: .green,
-                                     label: "Level after effects, channel \(channel + 1)")
-                        }
+                            .fixedSize()
+                        AfterEffectsMeters(node: node.id, output: metersOutput, channels: channels)
                     }
                 }
             }
@@ -510,6 +515,34 @@ private struct EffectsSection: View {
         if model.isDeviceNode(node) { return "Effects here process the mix before it goes into the device, so apps recording it hear them." }
         if model.info.ports(node).inputs > 0 { return "Effects here process what this output receives." }
         return "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone."
+    }
+}
+
+/// A meter per channel after a node's effects, up to eight to a row: they share the row's width, so an interface
+/// with many channels takes more rows instead of widening the inspector.
+private struct AfterEffectsMeters: View {
+    @Environment(AppModel.self) private var model
+    let node: UUID
+    let output: Bool
+    let channels: Int
+
+    static let perRow = 8
+
+    var body: some View {
+        let columns = min(channels, Self.perRow)
+        Grid(horizontalSpacing: 4, verticalSpacing: 5) {
+            ForEach(Array(stride(from: 0, to: channels, by: columns)), id: \.self) { start in
+                GridRow {
+                    ForEach(start..<min(start + columns, channels), id: \.self) { channel in
+                        LevelBar(level: model.level(node, output: output, channel: channel), tint: .green,
+                                 label: "Level after effects, channel \(channel + 1)", width: nil)
+                            .frame(minWidth: 6, maxWidth: 44)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.top, 5)
     }
 }
 

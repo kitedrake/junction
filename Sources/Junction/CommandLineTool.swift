@@ -344,6 +344,11 @@ enum CommandLineTool {
         }
         try? FileManager.default.removeItem(at: store.folder)
 
+        // The inspector fits its narrowest column for every node, interfaces with many channels included.
+        let wide = MainActor.assumeIsolated { InspectorLayoutCheck.overflows() }
+        check(wide.isEmpty, "inspector fits \(Int(InspectorView.narrowest)) pt for every node"
+              + (wide.isEmpty ? "" : " (too wide: " + wide.map { "\($0.name) \(Int($0.width)) pt" }.joined(separator: ", ") + ")"))
+
         // Reading the system needs no permission.
         let live = HAL.readInventory()
         check(true, "read \(live.devices.count) audio devices; driver \(live.driver.isInstalled ? "installed" : "not installed")")

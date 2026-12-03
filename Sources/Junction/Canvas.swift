@@ -1119,17 +1119,28 @@ struct LevelBar: View {
     let level: Float
     let tint: Color
     var label = "Level"
+    /// Its width; nil takes the width it is offered (the inspector's meters, which share a row).
+    var width: CGFloat? = 44
 
     var body: some View {
         let dB = level > 0 ? 20 * log10(Double(level)) : -90
         let fraction = max(0, min(1, (dB + 60) / 60))
-        ZStack(alignment: .leading) {
-            Capsule().fill(.quaternary)
-            Capsule()
-                .fill(level >= 1 ? Color.red : (dB > -6 ? Color.yellow : tint))
-                .frame(width: 44 * fraction)
+        let fill = level >= 1 ? Color.red : (dB > -6 ? Color.yellow : tint)
+        Group {
+            if let width {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.quaternary)
+                    Capsule().fill(fill).frame(width: width * fraction)
+                }
+                .frame(width: width, height: 4)
+            } else {
+                Capsule().fill(.quaternary)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { proxy in Capsule().fill(fill).frame(width: proxy.size.width * fraction) }
+                    }
+                    .frame(height: 4)
+            }
         }
-        .frame(width: 44, height: 4)
         .opacity(level > 0 ? 1 : 0.5)
         .accessibilityElement()
         .accessibilityLabel(label)
