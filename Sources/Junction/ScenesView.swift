@@ -106,6 +106,7 @@ struct ScenesSection: View {
             if isChanged {
                 Button("Update") { model.updateScene(scene.id) }
                     .buttonStyle(.borderless)
+                    .foregroundStyle(.tint)
                     .controlSize(.small)
                     .help("Keep the changes in \(scene.name)")
                     .accessibilityLabel("Update \(scene.name) from Current Setup")

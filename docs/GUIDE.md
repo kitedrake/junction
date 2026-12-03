@@ -772,6 +772,11 @@ cables, levels, mutes and effects.
 - **Change one**: right-click it in the sidebar for **Update from Current Setup**, **Rename…** and **Delete Scene**.
   Switching, saving, updating, renaming and deleting can all be undone (⌘Z).
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/scene-changed-light.png">
+  <img src="screenshots/scene-changed-dark.png" alt="The Routing menu with Streaming (changed) and Update “Streaming” from Current Setup" width="60%">
+</picture>
+
 Switching changes only what differs. A destination whose wiring is the same in both scenes keeps playing and just
 takes the scene's levels; the ones that change are rebuilt next to the running ones and cross-faded, without a gap.
 Turning a device off in a scene takes it away from apps while that scene is on.
