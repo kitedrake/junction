@@ -22,8 +22,8 @@ enum Demo {
     static let missingPlugin = Effect(type: "aufx", subtype: "vrdr", manufacturer: "Exmp", state: Data([0x62, 0x70, 0x6C, 0x69]),
                                       name: "Vocal Rider", vendor: "Example Audio")
 
-    /// A made-up parametric EQ preset for the headphones, as Load EQ Preset… makes it, at 80 %.
-    static var calibration: Effect {
+    /// A made-up parametric EQ preset for the headphones, as Load EQ Preset… makes it.
+    static var preset: CalibrationProfile {
         let preset = ParametricPreset(preamp: -6.2, filters: [
             CalibrationFilter(.lowShelf, frequency: 105, gain: 5.8, q: 0.7),
             CalibrationFilter(.peaking, frequency: 210, gain: -2.4, q: 0.9),
@@ -34,68 +34,70 @@ enum Demo {
         ])
         var profile = CalibrationProfile(name: "Over-Ear Reference", preset: preset)
         profile.date = Date(timeIntervalSinceReferenceDate: 815_000_000)
-        profile.deviceUID = "demo.headphones"
-        profile.deviceName = "AirPods Pro"
-        var effect = Effect(.calibration)
-        effect.calibration = profile
-        effect.set(EffectKind.calibration.parameters[0], 80)
-        return effect
+        profile.deviceUID = "demo.desk"
+        profile.deviceName = "Desk Interface"
+        return profile
     }
 
     /// The same preset with a warmer tilt, more bass and a little less treble on top.
-    static var adjustedCalibration: Effect {
-        var effect = calibration
-        effect.calibration = effect.calibration?.adjusted(
-            CalibrationTarget(tilt: -0.5, lowShelf: .init(frequency: 80, gain: 3),
-                              highShelf: .init(frequency: CalibrationTarget.defaultTrebleFrequency, gain: -1.5)))
-        return effect
+    static var adjustedPreset: CalibrationProfile {
+        preset.adjusted(CalibrationTarget(tilt: -0.5, lowShelf: .init(frequency: 80, gain: 3),
+                                          highShelf: .init(frequency: CalibrationTarget.defaultTrebleFrequency, gain: -1.5)))
     }
 
     /// The preset from the made-up headphone library with a warmer target: a tilt, more bass, and a low cut and a bell
     /// of the user's own.
-    static var targetCalibration: Effect {
-        var effect = adjustedCalibration
-        effect.calibration?.name = "Studio Cans One"
-        effect.calibration?.library = HeadphoneLibraryCredit(presetID: "demo:studio-cans-one", author: "Measuring Person",
-                                                             details: "Over-ear target, rig A")
-        effect.calibration = effect.calibration?.withCustomFilters([
+    static var targetProfile: CalibrationProfile {
+        var profile = adjustedPreset
+        profile.name = "Studio Cans One"
+        profile.library = HeadphoneLibraryCredit(presetID: "demo:studio-cans-one", author: "Measuring Person",
+                                                 details: "Over-ear target, rig A")
+        return profile.withCustomFilters([
             CalibrationFilter.custom(.highPass, frequency: 25),
             CalibrationFilter(.peaking, frequency: 3_000, gain: -2.5, q: 2),
         ])
-        return effect
     }
 
-    /// The MacBook Pro Speakers measured (see `speakerPositions`), corrected up to 500 Hz towards a slightly warm
-    /// target, with a low cut of the user's own.
-    static var speakerCalibration: Effect {
+    /// Speakers on the made-up interface's outputs 1–2, measured (see `speakerPositions`) and corrected up to 500 Hz
+    /// towards a slightly warm target, with a low cut of the user's own.
+    static var speakerProfile: CalibrationProfile {
         var limits = CalibrationLimits()
         limits.highFrequency = 500
-        var profile = CalibrationProfile.speakers(name: "Desk", deviceUID: "demo.speakers", deviceName: "MacBook Pro Speakers",
+        let profile = CalibrationProfile.speakers(name: "Desk", deviceUID: "demo.desk", deviceName: "Desk Interface",
                                                   captures: speakerPositions, target: CalibrationTarget(tilt: -0.3),
                                                   limits: limits, sampleRate: 48_000,
                                                   date: Date(timeIntervalSinceReferenceDate: 815_000_000))
-        profile = profile.withCustomFilters([CalibrationFilter.custom(.highPass, frequency: 45)])
-        var effect = Effect(.calibration)
-        effect.calibration = profile
-        return effect
+        return profile.withCustomFilters([CalibrationFilter.custom(.highPass, frequency: 45)])
     }
+
+    /// A calibration of the made-up setup: the profile at `amount` %.
+    static func calibration(_ name: String, _ profile: CalibrationProfile, amount: Double = 100) -> Calibration {
+        var calibration = Calibration(name: name, profile: profile)
+        calibration.effect.set(EffectKind.calibration.parameters[0], amount)
+        return calibration
+    }
+
+    /// Adds a calibration and places it between the canvas's virtual device and these channels of an output. Returns
+    /// its node.
+    @discardableResult
+    static func place(_ calibration: Calibration, into output: Node, channels: [Int], graph: inout Graph,
+                      inventory: Inventory) -> Node {
+        graph.calibrations.append(calibration)
+        let node = Node(kind: .calibration(calibration.id), x: CanvasColumn.calibrations, y: output.y, canvas: output.canvas)
+        graph.nodes.append(node)
+        Editing.spliceCalibration(node.id, into: output.id, channels: channels, graph: &graph, inventory: inventory)
+        return graph.node(node.id) ?? node
+    }
+
+    /// The made-up four-output interface: speakers on outputs 1–2, headphones on 3–4.
+    static let desk = DeviceInfo(uid: "demo.desk", name: "Desk Interface", inputChannels: 2, outputChannels: 4)
 
     /// Targets saved in the made-up setup.
     static var targets: TargetLibrary {
         var library = TargetLibrary()
-        if let profile = targetCalibration.calibration { library.save("Warm", profile: profile) }
-        if let profile = calibration.calibration?.adjusted(CalibrationTarget(tilt: 0.3)) { library.save("Bright", profile: profile) }
+        library.save("Warm", profile: targetProfile)
+        library.save("Bright", profile: preset.adjusted(CalibrationTarget(tilt: 0.3)))
         return library
-    }
-
-    /// The preset corrected only up to 2 kHz, with two filters of the user's own: a bell and a high shelf.
-    static var customCalibration: Effect {
-        var effect = calibration
-        effect.calibration = effect.calibration?.limited(from: nil, to: 2_000).withCustomFilters([
-            CalibrationFilter(.peaking, frequency: 3_000, gain: -2.5, q: 2),
-            CalibrationFilter(.highShelf, frequency: 10_000, gain: 1.5, q: 0.707),
-        ])
-        return effect
     }
 
     /// A made-up headphone library (made-up brands, models and authors, in the database's format), dated like the
@@ -251,6 +253,7 @@ enum Demo {
                 DeviceInfo(uid: "demo.speakers", name: "MacBook Pro Speakers", inputChannels: 0, outputChannels: 2),
                 DeviceInfo(uid: "demo.mic", name: "MacBook Pro Microphone", inputChannels: 1, outputChannels: 0),
                 DeviceInfo(uid: "demo.interface", name: "Scarlett 2i2 USB", inputChannels: 2, outputChannels: 2),
+                desk,
                 headphones,
                 DeviceInfo(uid: stream.uid, name: stream.name, inputChannels: 2, outputChannels: 2, isJunction: true,
                            clockDomain: 0x6A6E_6374),
@@ -366,35 +369,43 @@ enum Snapshot {
                 model.selection = .node(mic.id)
             }
             await both("effects")
-            // Calibration on the headphones: a made-up library preset with a warm target and two filters of the
-            // user's own. The canvas's Calibration line and the inspector's summary, then the Calibration view: the
-            // target, a filter selected with the range limited, and at the window's minimum size; then measured
-            // speakers (taken out again afterwards).
-            if let phones = model.canvasNodes.first(where: { model.isOutputNode($0) }),
-               let index = model.graph.nodes.firstIndex(where: { $0.id == phones.id }) {
+            // Calibrations on the made-up four-output interface: measured speakers on outputs 1–2 and a library
+            // preset with a warm target and two filters of the user's own on the headphones on 3–4. The canvas with the
+            // Headphones node selected (its inspector), then the Calibration view: the headphones, a filter selected
+            // with the range limited, at the window's minimum size, and the speakers (all taken out again afterwards).
+            if let canvas = model.canvas, let first = model.canvasNodes.first(where: { model.isOutputNode($0) }),
+               let stream = model.graph.deviceNode(canvas) {
                 let saved = model.graph
-                model.graph.nodes[index].effects.append(Demo.targetCalibration)
-                model.selection = .node(phones.id)
-                await both("calibration")
-                model.showCalibration(phones.id)
-                await both("calibration-view")
-                if wanted("calibration-view-filters") || wanted("calibration-view-minimum-size"),
-                   let effect = model.graph.nodes[index].effects.lastIndex(where: { $0.kind == .calibration }) {
-                    model.graph.nodes[index].effects[effect].calibration =
-                        model.graph.nodes[index].effects[effect].calibration?.limited(from: nil, to: 2_000)
-                    model.calibrationFilter = (phones.id, 1)
-                    await both("calibration-view-filters")
-                    resize(980, 560)
-                    await both("calibration-view-minimum-size")
-                    resize(1440, 810)
-                    model.calibrationFilter = nil
+                let output = Node(kind: .device(Demo.desk.ref), role: .output, x: CanvasColumn.outputs, y: first.y + 190,
+                                  canvas: canvas)
+                model.graph.nodes.append(output)
+                for channel in 0..<4 {
+                    model.graph.cables.append(Cable(from: PortRef(node: stream.id, channel: channel % 2),
+                                                    to: PortRef(node: output.id, channel: channel), gainDB: channel < 2 ? -6 : -12))
                 }
-                if wanted("calibration-view-speakers"),
-                   let speakers = model.inventory.devices.first(where: { $0.uid == "demo.speakers" }) {
-                    let node = Node(kind: .device(speakers.ref), role: .output, x: CanvasColumn.outputs, y: 330,
-                                    canvas: phones.canvas, effects: [Demo.speakerCalibration])
-                    model.graph.nodes.append(node)
-                    model.showCalibration(node.id)
+                var graph = model.graph
+                Demo.place(Demo.calibration("Speakers", Demo.speakerProfile), into: output, channels: [0, 1], graph: &graph,
+                           inventory: model.inventory)
+                let phones = Demo.place(Demo.calibration("Headphones", Demo.targetProfile, amount: 80), into: output,
+                                        channels: [2, 3], graph: &graph, inventory: model.inventory)
+                model.graph = graph
+                if let id = phones.calibrationID {
+                    model.selection = .node(phones.id)
+                    await both("calibration")
+                    model.showCalibration(id)
+                    await both("calibration-view")
+                    if wanted("calibration-view-filters") || wanted("calibration-view-minimum-size") {
+                        model.graph.updateCalibration(id) { $0.profile = $0.profile.limited(from: nil, to: 2_000) }
+                        model.calibrationFilter = (id, 1)
+                        await both("calibration-view-filters")
+                        resize(980, 560)
+                        await both("calibration-view-minimum-size")
+                        resize(1440, 810)
+                        model.calibrationFilter = nil
+                    }
+                }
+                if wanted("calibration-view-speakers"), let speakers = model.graph.calibrations.first {
+                    model.showCalibration(speakers.id)
                     await both("calibration-view-speakers")
                 }
                 model.workspace = .canvas
@@ -409,14 +420,13 @@ enum Snapshot {
                 model.renaming = nil
                 model.selection = nil
             }
-            // Choose Headphones on the headphones (which have no Calibration yet), in the made-up library: search
-            // results, then headphones with two presets compared, also at the window's minimum size; Use adds the
-            // effect, and the Calibration view credits the preset (taken out again afterwards).
+            // Choose Headphones on the headphones (Calibrate… first: an empty calibration), in the made-up library:
+            // search results, then headphones with two presets compared, also at the window's minimum size; Use loads
+            // the preset, and the Calibration view credits it (taken out again afterwards).
             if let phones = model.canvasNodes.first(where: { model.isOutputNode($0) }) {
                 let saved = model.graph
-                model.selection = .node(phones.id)
-                model.chooseHeadphones(phones.id)
-                if let picker = model.headphonePicker {
+                if let calibration = model.calibrate(phones.id, channels: [0, 1]) { model.chooseHeadphones(calibration) }
+                if let picker = model.headphonePicker, let calibration = model.graph.calibrations.last?.id {
                     await picker.load()
                     picker.query = "studio"
                     try? await Task.sleep(for: .milliseconds(600))
@@ -434,7 +444,7 @@ enum Snapshot {
                     resize(1440, 810)
                     picker.use(date: Date(timeIntervalSinceReferenceDate: 815_000_000))
                     try? await Task.sleep(for: .milliseconds(500))
-                    model.showCalibration(phones.id)
+                    model.showCalibration(calibration)
                     await both("calibration-library")
                     resize(980, 560)
                     await both("calibration-library-minimum-size")
@@ -443,14 +453,21 @@ enum Snapshot {
                 }
                 model.headphonePicker = nil
                 model.graph = saved
+                model.selection = nil
             }
-            // Calibrate Speakers on Default Output (the MacBook Pro Speakers): every page with made-up measurements,
-            // then the results at the window's minimum size (the node and the effect are taken out again afterwards).
-            if let canvas = model.canvas, let first = model.canvasNodes.first(where: { model.isOutputNode($0) }) {
+            // Calibrate Speakers on Default Output (the MacBook Pro Speakers, Calibrate… first): every page with
+            // made-up measurements, then the results at the window's minimum size (the node and the calibration are
+            // taken out again afterwards).
+            if let canvas = model.canvas, let first = model.canvasNodes.first(where: { model.isOutputNode($0) }),
+               let stream = model.graph.deviceNode(canvas) {
                 let saved = model.graph
                 let speakers = Node(kind: .defaultOutput, x: first.x, y: first.y + 160, canvas: canvas)
                 model.graph.nodes.append(speakers)
-                model.calibrateSpeakers(speakers.id)
+                for channel in 0..<2 {
+                    model.graph.cables.append(Cable(from: PortRef(node: stream.id, channel: channel),
+                                                    to: PortRef(node: speakers.id, channel: channel)))
+                }
+                if let calibration = model.calibrate(speakers.id, channels: [0, 1]) { model.calibrateSpeakers(calibration) }
                 if let sheet = model.speakerCalibration {
                     sheet.micUID = "demo.interface"
                     sheet.micChannel = 1
@@ -477,7 +494,9 @@ enum Snapshot {
                     model.closeSpeakerCalibration()
                     try? await Task.sleep(for: .milliseconds(500))
                 }
+                model.workspace = .canvas
                 model.graph = saved
+                model.selection = nil
             }
             // MIDI learn waiting for a control for the mic's mute.
             if let mic = model.canvasNodes.first(where: { !$0.effects.isEmpty && $0.kind == .defaultInput }) {

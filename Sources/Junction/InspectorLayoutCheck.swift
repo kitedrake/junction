@@ -17,28 +17,32 @@ enum InspectorLayoutCheck {
         Demo.load(into: model)
         var inventory = model.inventory, statuses = model.statuses, graph = model.graph
         guard let canvas = graph.virtualDevices.first?.id else { return [("made-up setup", 0)] }
-        // A headphone preset with an adjustment, a range and the most custom filters, so every control shows.
-        func calibration() -> Effect {
-            var effect = Demo.adjustedCalibration  // a new effect each time
-            effect.calibration?.limits.highFrequency = 2_000
-            effect.calibration?.customFilters = (0..<CalibrationProfile.maximumCustomFilters).map { index in
-                var filter = CalibrationFilter.custom([.peaking, .lowShelf, .highShelf][index % 3], frequency: 12_500,
-                                                      gain: -12.5)
-                filter.isOn = index != 1
-                return filter
-            }
-            return effect
+        // A headphone preset with an adjustment, a range and the most custom filters, so every control shows, under a
+        // long name.
+        var profile = Demo.adjustedPreset
+        profile.limits.highFrequency = 2_000
+        profile.customFilters = (0..<CalibrationProfile.maximumCustomFilters).map { index in
+            var filter = CalibrationFilter.custom([.peaking, .lowShelf, .highShelf][index % 3], frequency: 12_500, gain: -12.5)
+            filter.isOn = index != 1
+            return filter
         }
         let delay = PluginInfo(subtype: "dely", manufacturer: "appl", name: "AUDelay", vendor: "Apple")
+        guard let device = graph.deviceNode(canvas) else { return [("made-up setup", 0)] }
         for channels in interfaceChannels {
-            let device = DeviceInfo(uid: "check.\(channels)", name: "Studio Interface \(channels)", inputChannels: channels,
-                                    outputChannels: channels)
-            inventory.devices.append(device)
-            let effects = [calibration(), Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
-            let node = Node(kind: .device(device.ref), role: .output, x: 900, y: Double(channels) * 20, canvas: canvas,
+            let info = DeviceInfo(uid: "check.\(channels)", name: "Studio Interface \(channels)", inputChannels: channels,
+                                  outputChannels: channels)
+            inventory.devices.append(info)
+            let effects = [Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
+            let node = Node(kind: .device(info.ref), role: .output, x: 900, y: Double(channels) * 20, canvas: canvas,
                             effects: effects)
             graph.nodes.append(node)
-            graph.nodes.append(Node(kind: .device(device.ref), role: .source, x: 0, y: Double(channels) * 20, canvas: canvas,
+            // A calibration between the virtual device and the interface's last two outputs.
+            for channel in [channels - 2, channels - 1] {
+                graph.cables.append(Cable(from: PortRef(node: device.id, channel: channel % 2), to: PortRef(node: node.id, channel: channel)))
+            }
+            Demo.place(Demo.calibration("Headphones on the Studio Interface \(channels)", profile, amount: 80), into: node,
+                       channels: [channels - 2, channels - 1], graph: &graph, inventory: inventory)
+            graph.nodes.append(Node(kind: .device(info.ref), role: .source, x: 0, y: Double(channels) * 20, canvas: canvas,
                                     effects: [Effect(.equalizer), Effect(plugin: delay)]))
             let costs = Dictionary(uniqueKeysWithValues: effects.map {
                 ($0.id, EffectCost(load: 0.012, peak: 0.3, stalls: 0, latency: 0.002, outOfProcess: $0.isPlugin))
@@ -63,7 +67,7 @@ enum InspectorLayoutCheck {
 /// `--self-test`'s check of the Calibration view at the window's minimum size, beside the sidebar and the inspector at
 /// their usual widths (making the window smaller doesn't narrow them): laid out off screen for a headphone preset with
 /// a target and filters, the same with a filter selected and the range limited, measured speakers with a limited
-/// range, and an output without a correction. Returns those that need more room: the widest of the content's narrowest
+/// range, and a calibration without a correction (the own EQ's starter bands), also with a band selected. Returns those that need more room: the widest of the content's narrowest
 /// width and the view's minimum and ideal widths (the window sizes its columns from those), and the content's height
 /// at the width there is.
 @MainActor
@@ -77,24 +81,24 @@ enum CalibrationLayoutCheck {
         EventLog.shared.keepInMemoryOnly()
         let model = AppModel(demo: true)
         Demo.load(into: model)
-        guard let output = model.calibrationOutputs.first,
-              let index = model.graph.nodes.firstIndex(where: { $0.id == output.id }) else { return [("an output", .zero)] }
-        func limited(_ effect: Effect) -> Effect {
-            var effect = effect
-            effect.calibration = effect.calibration?.limited(from: nil, to: 2_000)
-            return effect
-        }
-        let cases: [(String, [Effect], Int?)] = [
-            ("headphone preset with a target", [Demo.targetCalibration], nil),
-            ("a filter selected, range limited", [limited(Demo.targetCalibration)], 1),
-            ("measured speakers, range limited", [limited(Demo.speakerCalibration)], nil),
-            ("no correction", [], nil),
+        guard let output = model.canvasNodes.first(where: { model.isOutputNode($0) }),
+              let id = model.calibrate(output.id, channels: [0, 1]) else { return [("an output", .zero)] }
+        let cases: [(String, CalibrationProfile, Int?)] = [
+            ("headphone preset with a target", Demo.targetProfile, nil),
+            ("a filter selected, range limited", Demo.targetProfile.limited(from: nil, to: 2_000), 1),
+            ("measured speakers, range limited", Demo.speakerProfile.limited(from: nil, to: 2_000), nil),
+            ("own EQ, no correction", .empty(), nil),
+            ("own EQ, a band selected", .empty(), 2),
         ]
         var overflowing: [(String, CGSize)] = []
-        for (name, effects, filter) in cases {
-            model.graph.nodes[index].effects = effects
-            model.showCalibration(output.id)
-            model.calibrationFilter = filter.map { (output.id, $0) }
+        let device = model.currentDevice(output)
+        for (name, made, filter) in cases {
+            // Made for the device it plays on: no warning that it may not suit it.
+            var profile = made
+            if profile.hasCorrection { (profile.deviceUID, profile.deviceName) = (device?.uid, device?.name) }
+            model.graph.updateCalibration(id) { $0.profile = profile }
+            model.showCalibration(id)
+            model.calibrationFilter = filter.map { (id, $0) }
             // The window lays its columns out from the view's widths; the content must fit in the narrowest of them.
             let view = NSHostingController(rootView: CalibrationView().environment(model))
             view.sizingOptions = [.intrinsicContentSize, .minSize]

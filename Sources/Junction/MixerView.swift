@@ -137,18 +137,20 @@ private struct StripEffects: View {
         VStack(alignment: .leading, spacing: 2) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(node.effects) { effect in
-                        if effect.kind == .calibration {
-                            calibration(effect)
-                        } else {
-                            chip(effect)
+                    // The calibrations an output plays through come first: they run before its own effects.
+                    ForEach(model.graph.calibrationNodes(feeding: node.id), id: \.node.id) { item in
+                        if let calibration = item.node.calibrationID.flatMap(model.graph.calibration) {
+                            self.calibration(calibration, outputs: item.outputs)
                         }
+                    }
+                    ForEach(node.effects) { effect in
+                        chip(effect)
                     }
                 }
             }
             .frame(height: StripMetrics.effectsHeight - 20)
             Menu {
-                ForEach(EffectKind.allCases.filter { $0.isOffered(onOutput: model.isOutputNode(node)) }, id: \.self) { kind in
+                ForEach(EffectKind.allCases.filter(\.isOffered), id: \.self) { kind in
                     Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node.id) }
                 }
                 Divider()
@@ -167,15 +169,16 @@ private struct StripEffects: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
     }
 
-    /// Calibration: opens the Calibration view (right-click turns it on or off).
-    private func calibration(_ effect: Effect) -> some View {
-        Button {
-            model.showCalibration(node.id)
+    /// A calibration the output plays through: opens the Calibration view (right-click turns it on or off).
+    private func calibration(_ calibration: Calibration, outputs: [Int]) -> some View {
+        let off = !calibration.isOn
+        return Button {
+            model.showCalibration(calibration.id)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "tuningfork").font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(effect.bypass ? Color.secondary : .orange)
-                Text(effect.calibration?.name ?? "Calibration").lineLimit(1).strikethrough(effect.bypass)
+                    .foregroundStyle(off ? Color.secondary : .green)
+                Text(calibration.name).lineLimit(1).strikethrough(off)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
             }
@@ -183,12 +186,12 @@ private struct StripEffects: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Open in the Calibration view; right-click to turn it \(effect.bypass ? "on" : "off")")
+        .help("\(calibration.name) on \(Editing.outputsTitle(outputs)). Open in the Calibration view; right-click to turn it \(off ? "on" : "off")")
         .contextMenu {
-            Button(effect.bypass ? "Turn On" : "Turn Off") { model.setEffectBypass(effect.id, in: node.id, !effect.bypass) }
+            Button(off ? "Turn On" : "Turn Off") { model.setCalibrationOn(calibration.id, off) }
         }
-        .accessibilityLabel("Calibration: \(effect.calibration?.name ?? "not set up")")
-        .accessibilityValue(effect.bypass ? "Off" : "On")
+        .accessibilityLabel("Calibration: \(calibration.name), \(Editing.outputsTitle(outputs))")
+        .accessibilityValue(off ? "Off" : "On")
         .accessibilityHint("Opens the Calibration view")
     }
 

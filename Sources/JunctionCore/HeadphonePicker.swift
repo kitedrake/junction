@@ -3,8 +3,8 @@ import Observation
 
 // The Choose Headphones sheet, without the window: the headphone library as the app holds it (loaded once, updated on
 // request, shared by the sheet and Settings), and the sheet itself: search, a style filter, the chosen headphones'
-// presets compared as curves, and Use, which loads one into the output's Calibration effect as one undo step. Opened
-// again on an effect with a library preset, the sheet starts on that preset.
+// presets compared as curves, and Use, which loads one into a calibration as one undo step (under the user's own filters).
+// Opened again on a calibration with a library preset, the sheet starts on that preset.
 
 /// The headphone library the app uses: the downloaded copy when there is a valid one, else the bundled one; and
 /// updating it when the user asks.
@@ -133,21 +133,19 @@ public final class HeadphoneLibraryStore {
 /// Where the sheet loads a preset: the app (or a test).
 @MainActor
 public protocol HeadphonePickerHost: AnyObject {
-    /// Puts `profile` into the node's Calibration effect `effect` (nil: its first one, added when it has none) as one
-    /// undo step.
-    func use(_ profile: CalibrationProfile, node: UUID, effect: UUID?)
+    /// Puts `profile` into a calibration as its correction (the user's own filters and target kept) as one undo step.
+    func use(_ profile: CalibrationProfile, calibration: UUID)
 }
 
 @MainActor @Observable
 public final class HeadphonePicker: Identifiable {
     public let id = UUID()
-    /// The output and its Calibration effect (nil: it has none yet; Use adds one).
-    public let node: UUID
-    public let effect: UUID?
-    /// The device the output plays on now: a loaded profile is made for it.
+    /// The calibration Use loads into.
+    public let calibration: UUID
+    /// The device the calibration plays on now: a loaded profile is made for it.
     public let deviceUID: String?
     public let deviceName: String?
-    /// The library preset the effect has now, if any.
+    /// The library preset the calibration has now, if any.
     public let presetInUse: String?
     public let store: HeadphoneLibraryStore
     @ObservationIgnored private weak var host: HeadphonePickerHost?
@@ -178,10 +176,9 @@ public final class HeadphonePicker: Identifiable {
     /// Why Use didn't load the preset.
     public private(set) var problem: String?
 
-    public init(node: UUID, effect: UUID?, deviceUID: String? = nil, deviceName: String? = nil,
+    public init(calibration: UUID, deviceUID: String? = nil, deviceName: String? = nil,
                 presetInUse: String? = nil, store: HeadphoneLibraryStore, host: HeadphonePickerHost) {
-        self.node = node
-        self.effect = effect
+        self.calibration = calibration
         self.deviceUID = deviceUID
         self.deviceName = deviceName
         self.presetInUse = presetInUse
@@ -244,7 +241,7 @@ public final class HeadphonePicker: Identifiable {
 
     public var canUse: Bool { selectedPreset?.isAvailable ?? false }
 
-    /// Loads the selected preset into the output's Calibration effect (one undo step). Returns whether it did.
+    /// Loads the selected preset into the calibration (one undo step). Returns whether it did.
     @discardableResult
     public func use(date: Date = Date()) -> Bool {
         guard let model = chosen, let preset = selectedPreset else { return false }
@@ -252,7 +249,7 @@ public final class HeadphonePicker: Identifiable {
             var profile = try CalibrationProfile.headphones(model, preset: preset, date: date)
             profile.deviceUID = deviceUID
             profile.deviceName = deviceName
-            host?.use(profile, node: node, effect: effect)
+            host?.use(profile, calibration: calibration)
             return true
         } catch {
             problem = error.localizedDescription

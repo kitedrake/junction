@@ -96,11 +96,13 @@ extension Graph {
         return order.compactMap { id in node(id).map { ($0, outputs[id] ?? []) } }
     }
 
-    /// Where a calibration plays: the first of its nodes that plays into an output, that output, and the output channel
-    /// each of its channels plays (nil for a channel wired nowhere). Nil when no node of it plays anywhere.
-    public func calibrationWiring(_ id: UUID) -> (node: Node, output: Node, channels: [Int?])? {
+    /// Where a calibration plays: the first of its nodes that plays into an output (one on `canvas` first, when given),
+    /// that output, and the output channel each of its channels plays (nil for a channel wired nowhere). Nil when no
+    /// node of it plays anywhere.
+    public func calibrationWiring(_ id: UUID, preferring canvas: UUID? = nil) -> (node: Node, output: Node, channels: [Int?])? {
         guard let calibration = calibration(id) else { return nil }
-        for placement in placements(of: id) {
+        let placed = placements(of: id)
+        for placement in placed.filter({ $0.canvas == canvas }) + placed.filter({ $0.canvas != canvas }) {
             let outs = cables.filter { $0.from.node == placement.id }.sorted { ($0.from.channel, $0.to.channel) < ($1.from.channel, $1.to.channel) }
             guard let first = outs.first, let output = node(first.to.node) else { continue }
             let channels = (0..<calibration.channels).map { k in

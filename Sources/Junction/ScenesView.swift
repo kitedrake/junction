@@ -141,7 +141,7 @@ struct SceneNameSheet: View {
             switch naming {
             case .new:
                 Text("New Scene").font(.title2.weight(.semibold))
-                Text("Saves which virtual devices are on, their volumes and mutes, and every canvas with its cables, levels, mutes and effects. Switch back to it from the Routing menu, the menu bar or the sidebar. Calibration isn't part of a scene: it stays as it is when you switch.")
+                Text("Saves which virtual devices are on, their volumes and mutes, and every canvas with its cables, levels, mutes and effects. Switch back to it from the Routing menu, the menu bar or the sidebar. A scene keeps where calibrations are wired, but not their EQ: each calibration stays as it is when you switch.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .rename:

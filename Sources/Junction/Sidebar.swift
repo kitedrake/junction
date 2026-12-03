@@ -70,6 +70,19 @@ struct Sidebar: View {
                 }
             }
 
+            Section("Calibrations") {
+                ForEach(model.graph.calibrations) { calibration in
+                    CalibrationRow(calibration: calibration)
+                }
+                Button {
+                    model.newCalibration()
+                } label: {
+                    Label("New Calibration", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("An empty EQ to place between a virtual device and an output, then correct with headphones, a speaker measurement or an EQ file")
+            }
+
             if case .installed(let version) = model.inventory.driver {
                 Section("Driver") {
                     Label("Junction driver \(version) installed", systemImage: "checkmark.seal")
@@ -194,6 +207,53 @@ struct PaletteRow: View {
         .onTapGesture(count: 2) { model.addNode(kind, as: role) }
         .draggable(PaletteItem(kind: kind, role: role))
         .accessibilityAction(named: "Add to Canvas") { model.addNode(kind, as: role) }
+    }
+}
+
+/// A calibration: where it plays. Drag it onto a cable from the virtual device to an output (or + to put it into the
+/// selected output); click it to edit it in the Calibration view.
+struct CalibrationRow: View {
+    @Environment(AppModel.self) private var model
+    let calibration: Calibration
+    @State private var deleting = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            NodeIcon(kind: .calibration(calibration.id),
+                     ports: PortCounts(inputs: calibration.channels, outputs: calibration.channels), size: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(calibration.name).lineLimit(1).strikethrough(!calibration.isOn)
+                Text(model.calibrationPlace(calibration.id)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button {
+                model.placeCalibration(calibration.id)
+            } label: {
+                Image(systemName: "plus.circle")
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.canvas == nil)
+            .help(model.canvasDevice.map { "Place on \($0.name)'s canvas: into the selected output, or beside the outputs" }
+                  ?? "Create a virtual device first")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { model.showCalibration(calibration.id) }
+        .draggable(PaletteItem(kind: .calibration(calibration.id), role: .output))
+        .accessibilityAction(named: "Place on Canvas") { model.placeCalibration(calibration.id) }
+        .accessibilityAction(named: "Edit") { model.showCalibration(calibration.id) }
+        .contextMenu {
+            Button("Edit in Calibration View") { model.showCalibration(calibration.id) }
+            Button("Place on Canvas") { model.placeCalibration(calibration.id) }
+                .disabled(model.canvas == nil)
+            Button(calibration.isOn ? "Turn Off" : "Turn On") { model.setCalibrationOn(calibration.id, !calibration.isOn) }
+            Divider()
+            Button("Delete Calibration\u{2026}", role: .destructive) { deleting = true }
+        }
+        .confirmationDialog("Delete the calibration \u{201C}\(calibration.name)\u{201D}?", isPresented: $deleting) {
+            Button("Delete", role: .destructive) { model.deleteCalibration(calibration.id) }
+        } message: {
+            Text(CalibrationDeletion.message(calibration, graph: model.graph))
+        }
     }
 }
 

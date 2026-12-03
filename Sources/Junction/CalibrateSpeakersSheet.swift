@@ -34,7 +34,7 @@ struct CalibrateSpeakersSheet: View {
         HStack(alignment: .firstTextBaseline) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(calibration.isAdjusting ? "Adjust Calibration" : "Calibrate Speakers").font(.title2.weight(.semibold))
-                Text(calibration.outputName).foregroundStyle(.secondary)
+                Text(subtitle).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
             if !calibration.isAdjusting {
@@ -49,6 +49,13 @@ struct CalibrateSpeakersSheet: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    /// "Speakers · Outputs 3–4 of Desk Interface": the calibration and the device outputs it measures.
+    private var subtitle: String {
+        let outputs = calibration.outputChannels.isEmpty
+            ? calibration.outputName : "\(Editing.outputsTitle(calibration.outputChannels)) of \(calibration.outputName)"
+        return [model.graph.calibration(calibration.calibration)?.name, outputs].compactMap { $0 }.joined(separator: " \u{00B7} ")
     }
 
     private func title(_ page: SpeakerCalibration.Page) -> String {
@@ -82,7 +89,7 @@ struct CalibrateSpeakersSheet: View {
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.glassProminent)
                     .disabled(calibration.result == nil)
-                    .help("Puts this correction into the output's Calibration effect (Undo takes it back)")
+                    .help("Puts this correction into the calibration, under your own filters (Undo takes it back)")
             }
         }
     }
@@ -132,6 +139,12 @@ private struct SetupPage: View {
                 }
                 Stepper(value: $calibration.positionCount, in: SpeakerCalibration.positionRange) {
                     LabeledContent("Listening positions", value: "\(calibration.positionCount)")
+                }
+                if let note = model.measuredOutputs(calibration.calibration)?.note {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Section {

@@ -347,7 +347,7 @@ final class MeasurementTests: XCTestCase {
     private func configuration(level: Double = -18) -> MeasurementEngine.Configuration {
         MeasurementEngine.Configuration(outputUID: MeasuringSetup.speakers.uid, outputName: "Desk Speakers",
                                         micUID: MeasuringSetup.mic.uid, micName: "Measuring Mic", micChannel: 1,
-                                        channels: 2, level: level, sweepDuration: 1.5, leadSilence: 0.2, tail: 0.6)
+                                        outputChannels: [0, 1], level: level, sweepDuration: 1.5, leadSilence: 0.2, tail: 0.6)
     }
 
     private func engine(_ device: SimulatedMeasurementDevice, routing: MeasurementRouting? = nil,
@@ -458,6 +458,40 @@ final class MeasurementTests: XCTestCase {
         XCTAssertEqual(profile.channels[1].delay, 0)
         XCTAssertEqual(profile.channels[0].level, -3, accuracy: 0.3)
         XCTAssertEqual(profile.measurements.count, 8)
+    }
+
+    func testItMeasuresTheOutputsACalibrationPlays() throws {
+        // Speakers on outputs 3 and 4 of a four-output interface; outputs 1 and 2 play into nothing.
+        let device = room()
+        device.outputChannels = 4
+        device.rooms = device.rooms.map { [nil, nil] + $0 }
+        var configuration = configuration()
+        configuration.outputChannels = [2, 3]
+        let engine = MeasurementEngine(configuration: configuration, plan: MeasuringSetup.plan().plan, device: device,
+                                       routing: nil)
+        try engine.start()
+        XCTAssertEqual(try engine.checkLevel().micLevel, -28, accuracy: 3, "the hiss plays on output 3")
+        let captures = try engine.measurePosition()
+        engine.finish()
+        XCTAssertEqual(captures.count, 2)
+        // The first speaker measured is the one on output 3 (10 dB down, its mode at 70 Hz), the second on output 4.
+        for (channel, output) in [(0, 2), (1, 3)] {
+            let curve = engine.captures[channel][0].curve.smoothed(.sixth)
+            let expected = CalibrationCurve(levels: device.response(position: 0, channel: output)).smoothed(.sixth)
+            let worst = zip(curve.frequencies.indices, curve.frequencies).filter { (30...16_000).contains($0.1) }
+                .map { abs(curve.levels[$0.0] - expected.levels[$0.0]) }.max() ?? .infinity
+            XCTAssertLessThanOrEqual(worst, 0.5, "measured channel \(channel) is output \(output + 1)")
+        }
+
+        // Outputs the device doesn't have, or none at all, can't be measured.
+        configuration.outputChannels = [3, 4]
+        let wide = MeasurementEngine(configuration: configuration, plan: RoutingPlan(), device: device, routing: nil)
+        assertError(.unusable("\u{201C}Desk Speakers\u{201D} has only 4 output channels.")) { try wide.start() }
+        wide.finish()
+        configuration.outputChannels = []
+        let none = MeasurementEngine(configuration: configuration, plan: RoutingPlan(), device: device, routing: nil)
+        assertError(.unusable("Nothing plays through this calibration on \u{201C}Desk Speakers\u{201D}.")) { try none.start() }
+        none.finish()
     }
 
     func testSweepsAreRecordedInStepWithWhatPlays() throws {

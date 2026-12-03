@@ -153,8 +153,9 @@ public enum EffectKind: String, CaseIterable, Sendable {
     /// Built into the render kernel (no Audio Unit).
     public var isBuiltIn: Bool { kernelKind != nil }
 
-    /// Whether Add Effect offers the kind on a node: Calibration belongs to outputs (one already elsewhere still runs).
-    public func isOffered(onOutput: Bool) -> Bool { self != .calibration || onOutput }
+    /// Whether Add Effect offers the kind: not Calibration, which is a node of its own between the virtual device and
+    /// outputs (see `Calibration`).
+    public var isOffered: Bool { self != .calibration }
 
     var kernelKind: JKEffectKind? {
         switch self {

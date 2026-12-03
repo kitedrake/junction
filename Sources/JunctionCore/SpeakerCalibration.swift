@@ -4,8 +4,9 @@ import Observation
 // The Calibrate Speakers sheet, without the window: setup (microphone, its input channel and calibration file, the
 // channels to measure), measuring (the level check, then a sweep per channel at each listening position) and results
 // (the measurements against the target, the correction and what it should sound like, refitted at once whenever a
-// control changes, from the saved curves). Saving puts the profile into the output's Calibration effect as one undo
-// step; Adjust… opens the results of a saved profile without measuring. The engine's steps block, so they run on
+// control changes, from the saved curves). It measures the device outputs a calibration plays (outputs 3–4 for
+// headphones-and-speakers interfaces, say), in the calibration's channel order. Saving puts the profile into the
+// calibration as one undo step; Adjust… opens the results of a saved profile without measuring. The engine's steps block, so they run on
 // another thread while the sheet waits.
 
 /// Where the sheet measures and saves: the app (or a test).
@@ -15,10 +16,10 @@ public protocol SpeakerCalibrationHost: AnyObject {
     func makeMeasurement(_ configuration: MeasurementEngine.Configuration) -> MeasurementEngine
     /// Asks for the Microphone permission measuring needs; whether it is allowed.
     func requestMicrophone() async -> Bool
-    /// Plays `profile` in the output's Calibration effect without editing the setup (nil: what is saved again).
-    func audition(_ profile: CalibrationProfile?, node: UUID, effect: UUID)
-    /// Saves `profile` into the output's Calibration effect as one undo step.
-    func save(_ profile: CalibrationProfile, node: UUID, effect: UUID)
+    /// Plays `profile` in a calibration without editing the setup (nil: what is saved again).
+    func audition(_ profile: CalibrationProfile?, calibration: UUID)
+    /// Saves `profile` into a calibration as one undo step.
+    func save(_ profile: CalibrationProfile, calibration: UUID)
 }
 
 /// The results page's controls: what the correction aims for and how far it may go.
@@ -107,11 +108,13 @@ public final class SpeakerCalibration: Identifiable {
     public static let defaultPositions = 7
 
     public let id = UUID()
-    public let node: UUID
-    public let effect: UUID
+    /// The calibration measured for.
+    public let calibration: UUID
     public let outputUID: String
     public let outputName: String
-    /// The output's channels by name (as the node shows them).
+    /// The device's output channels the calibration plays (0-based), in its channel order: what is measured.
+    public let outputChannels: [Int]
+    /// Those channels by name (as the output node shows them).
     public let channelNames: [String]
     public let microphones: [Microphone]
     /// Opened with Adjust…: results of a saved profile; there is nothing to measure.
@@ -128,7 +131,7 @@ public final class SpeakerCalibration: Identifiable {
     /// The microphone's input channel (0-based).
     public var micChannel = 0
     public private(set) var micCalibration: MicCalibration?
-    /// How many of the output's first channels are measured (1 to as many as it has).
+    /// How many of the calibration's first channels are measured (1 to as many as it plays).
     public var channelCount: Int {
         get { measuredChannelCount }
         set { measuredChannelCount = min(max(1, newValue), max(1, channelNames.count)) }
@@ -181,27 +184,28 @@ public final class SpeakerCalibration: Identifiable {
     /// The channel the graph shows.
     public var shownChannel = 0
 
-    /// A new measurement of an output, its Calibration effect being `effect` on `node`.
-    public init(node: UUID, effect: UUID, outputUID: String, outputName: String, channelNames: [String],
+    /// A new measurement for `calibration`, playing on `outputChannels` of the output device (named `channelNames`).
+    public init(calibration: UUID, outputUID: String, outputName: String, outputChannels: [Int], channelNames: [String],
                 microphones: [Microphone], defaultMicUID: String? = nil, host: SpeakerCalibrationHost) {
-        self.node = node
-        self.effect = effect
+        self.calibration = calibration
         self.outputUID = outputUID
         self.outputName = outputName
-        self.channelNames = channelNames
+        let count = min(outputChannels.count, channelNames.count)
+        self.outputChannels = Array(outputChannels.prefix(count))
+        self.channelNames = Array(channelNames.prefix(count))
         self.microphones = microphones
         self.host = host
         isAdjusting = false
         page = .setup
-        measuredChannelCount = max(1, min(2, channelNames.count))
+        measuredChannelCount = max(1, self.channelNames.count)  // every channel the calibration plays
         micUID = microphones.first { $0.uid == defaultMicUID }?.uid ?? microphones.first?.uid
     }
 
     /// Adjust…: the results of a saved profile, refitted from its measurements without measuring.
-    public init(adjusting profile: CalibrationProfile, node: UUID, effect: UUID, channelNames: [String],
+    public init(adjusting profile: CalibrationProfile, calibration: UUID, channelNames: [String],
                 host: SpeakerCalibrationHost) {
-        self.node = node
-        self.effect = effect
+        self.calibration = calibration
+        outputChannels = []
         outputUID = profile.deviceUID ?? ""
         outputName = profile.deviceName ?? profile.name
         self.channelNames = channelNames
@@ -332,19 +336,19 @@ public final class SpeakerCalibration: Identifiable {
         audition()
     }
 
-    /// Save: the profile goes into the output's Calibration effect (one undo step) and the sheet is done.
+    /// Save: the profile goes into the calibration (one undo step) and the sheet is done.
     public func save() {
         guard let result else { return }
-        host?.save(result, node: node, effect: effect)
+        host?.save(result, calibration: calibration)
         isComparing = false
-        host?.audition(nil, node: node, effect: effect)
+        host?.audition(nil, calibration: calibration)
     }
 
     /// Cancel or close: stops any measurement and plays what is saved again.
     public func cancel() {
         engine?.cancel()
         engine = nil
-        host?.audition(nil, node: node, effect: effect)
+        host?.audition(nil, calibration: calibration)
     }
 
     /// What the output plays while the results show: the fitted correction, or, while comparing, none at its level.
@@ -358,7 +362,7 @@ public final class SpeakerCalibration: Identifiable {
 
     private func audition() {
         guard page == .results else { return }
-        host?.audition(auditioned, node: node, effect: effect)
+        host?.audition(auditioned, calibration: calibration)
     }
 
     /// The shown channel's curves for the graph, all in dB relative to the target's level in the midrange: the
@@ -398,7 +402,7 @@ public final class SpeakerCalibration: Identifiable {
         guard let host, let microphone else { throw MeasurementError.unusable("Choose a microphone.") }
         let configuration = MeasurementEngine.Configuration(
             outputUID: outputUID, outputName: outputName, micUID: microphone.uid, micName: microphone.name,
-            micChannel: micChannel, channels: channelCount, micCalibration: micCalibration)
+            micChannel: micChannel, outputChannels: Array(outputChannels.prefix(channelCount)), micCalibration: micCalibration)
         let engine = host.makeMeasurement(configuration)
         self.engine = engine
         if positions.isEmpty { measuredAt = Date() }

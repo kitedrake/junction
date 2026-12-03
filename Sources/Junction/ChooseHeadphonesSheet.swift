@@ -34,10 +34,16 @@ struct ChooseHeadphonesSheet: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Choose Headphones").font(.title2.weight(.semibold))
-            Text(picker.deviceName.map { "Ready-made EQ presets for your headphones, loaded into Calibration on \($0)" }
-                 ?? "Ready-made EQ presets for your headphones, loaded into Calibration")
+            Text(subtitle)
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+    }
+
+    /// "Ready-made EQ presets for your headphones, loaded into “Headphones” on Desk Interface".
+    private var subtitle: String {
+        let name = model.graph.calibration(picker.calibration).map { "\u{201C}\($0.name)\u{201D}" } ?? "the calibration"
+        return "Ready-made EQ presets for your headphones, loaded into \(name)" + (picker.deviceName.map { " on \($0)" } ?? "")
     }
 
     private var footer: some View {
@@ -55,7 +61,7 @@ struct ChooseHeadphonesSheet: View {
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.glassProminent)
                 .disabled(!picker.canUse)
-                .help("Loads this preset into the output's Calibration effect (Undo takes it back)")
+                .help("Loads this preset into the calibration, under your own filters (Undo takes it back)")
         }
     }
 }

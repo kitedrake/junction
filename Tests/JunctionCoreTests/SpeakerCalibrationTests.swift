@@ -28,16 +28,17 @@ final class CalibrationTestHost: SpeakerCalibrationHost {
 
     func requestMicrophone() async -> Bool { allowsMicrophone }
 
-    func audition(_ profile: CalibrationProfile?, node: UUID, effect: UUID) { auditions.append(profile) }
+    func audition(_ profile: CalibrationProfile?, calibration: UUID) { auditions.append(profile) }
 
-    func save(_ profile: CalibrationProfile, node: UUID, effect: UUID) {
+    /// As the app does: the measurement goes under the calibration's own filters.
+    func save(_ profile: CalibrationProfile, calibration: UUID) {
         history.perform("Calibrate Speakers") { graph in
-            guard let index = graph.nodes.firstIndex(where: { $0.id == node }) else { return }
-            graph.nodes[index].setCalibration(profile, effect: effect)
+            graph.updateCalibration(calibration) { $0.profile = $0.profile.replacingCorrection(with: profile) }
         }
     }
 
-    var savedProfile: CalibrationProfile? { graph.nodes.first?.calibrationEffect?.calibration }
+    /// The calibration's correction, if it has one.
+    var savedProfile: CalibrationProfile? { graph.calibrations.first.map(\.profile).flatMap { $0.hasCorrection ? $0 : nil } }
 }
 
 @MainActor
@@ -58,14 +59,16 @@ final class SpeakerCalibrationTests: XCTestCase {
                                                   [left(8, moved: 35), right(4, moved: 17)]])
     }
 
-    /// An output node whose Calibration effect was just added (as Calibrate Speakers… does), the host and the sheet.
+    /// A new calibration (an empty EQ without filters of its own, so a saved measurement is exactly the result) playing
+    /// the speakers' two channels, the host and the sheet.
     private func setUpSheet() -> (SpeakerCalibration, CalibrationTestHost) {
-        var node = Node(kind: .device(DeviceRef(uid: MeasuringSetup.speakers.uid, name: "Desk Speakers", inputChannels: 0,
-                                                outputChannels: 2)), canvas: Demo.streamMix.id)
-        let effect = node.setCalibration(nil)
-        let host = CalibrationTestHost(graph: Graph(virtualDevices: [Demo.streamMix], nodes: [node]), device: room())
-        let sheet = SpeakerCalibration(node: node.id, effect: effect, outputUID: MeasuringSetup.speakers.uid,
-                                       outputName: "Desk Speakers", channelNames: ["Left", "Right"],
+        var graph = Graph(virtualDevices: [Demo.streamMix])
+        var empty = CalibrationProfile.empty()
+        empty.customFilters = nil
+        let calibration = graph.addCalibration(named: "Speakers", profile: empty)
+        let host = CalibrationTestHost(graph: graph, device: room())
+        let sheet = SpeakerCalibration(calibration: calibration, outputUID: MeasuringSetup.speakers.uid,
+                                       outputName: "Desk Speakers", outputChannels: [0, 1], channelNames: ["Left", "Right"],
                                        microphones: [.init(uid: "Webcam", name: "Webcam", channels: 1),
                                                      .init(uid: MeasuringSetup.mic.uid, name: "Measuring Mic", channels: 2)],
                                        defaultMicUID: MeasuringSetup.mic.uid, host: host)
@@ -245,13 +248,13 @@ final class SpeakerCalibrationTests: XCTestCase {
         let result = try XCTUnwrap(sheet.result)
         sheet.save()
         XCTAssertEqual(host.savedProfile, result)
-        XCTAssertEqual(host.graph.nodes[0].effects.count, 1, "into the Calibration effect it was opened for")
+        XCTAssertEqual(host.graph.calibrations.count, 1, "into the calibration it was opened for")
         XCTAssertEqual(host.history.undoName, "Calibrate Speakers")
         XCTAssertEqual(host.auditions.last, .some(nil), "the saved profile plays from the setup again")
 
         host.history.undo()
         XCTAssertNil(host.savedProfile)
-        XCTAssertEqual(host.graph.nodes[0].effects.count, 1)
+        XCTAssertEqual(host.graph.calibrations.count, 1)
         host.history.redo()
         XCTAssertEqual(host.savedProfile, result)
     }
@@ -263,10 +266,9 @@ final class SpeakerCalibrationTests: XCTestCase {
         sheet.save()
         let saved = try XCTUnwrap(host.savedProfile)
         let engines = host.engines, opens = host.device.opens
-        let node = host.graph.nodes[0]
+        let calibration = try XCTUnwrap(host.graph.calibrations.first).id
 
-        let adjusting = SpeakerCalibration(adjusting: saved, node: node.id, effect: try XCTUnwrap(node.calibrationEffect).id,
-                                           channelNames: ["Left", "Right"], host: host)
+        let adjusting = SpeakerCalibration(adjusting: saved, calibration: calibration, channelNames: ["Left", "Right"], host: host)
         XCTAssertTrue(adjusting.isAdjusting)
         XCTAssertEqual(adjusting.page, .results)
         XCTAssertEqual(adjusting.settings.tilt, -0.4)

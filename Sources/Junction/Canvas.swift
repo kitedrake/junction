@@ -843,8 +843,8 @@ struct NodeCard: View {
             .padding(.top, NodeLayout.topPadding)
             .padding(.bottom, NodeLayout.bottomPadding)
 
-            if let calibration = node.calibrationEffect {
-                CalibrationLine(node: node, effect: calibration)
+            if node.isCalibration {
+                CalibrationLine(node: node)
                     .padding(.horizontal, 12)
                     .frame(height: NodeLayout.calibrationRow, alignment: .top)
             }
@@ -893,12 +893,13 @@ struct NodeCard: View {
                     .disabled(linked.isEmpty)
             }
             if model.isOutputNode(node) {
-                Button(node.calibrationEffect?.calibration == nil ? "Calibrate…" : "Edit Calibration…") {
-                    model.showCalibration(node.id)
-                }
-                Button("Calibrate Speakers…") { model.calibrateSpeakers(node.id) }
-                    .disabled(model.currentDevice(node) == nil)
-                Button("Choose Headphones…") { model.chooseHeadphones(node.id) }
+                OutputCalibrationItems(node: node)
+            }
+            if let calibration = node.calibrationID, model.graph.calibration(calibration) != nil {
+                Button("Edit in Calibration View") { model.showCalibration(calibration) }
+                Button("Choose Headphones…") { model.chooseHeadphones(calibration) }
+                Button("Calibrate Speakers…") { model.calibrateSpeakers(calibration) }
+                    .disabled(model.measuredOutputs(calibration) == nil)
             }
             Divider()
             if !model.isDeviceNode(node) {
@@ -1078,35 +1079,67 @@ struct NodeTitle: View {
     }
 }
 
-/// An output's Calibration under its channels: a tuning fork, the correction's name and target, and whether it is on.
-/// Clicking it opens the Calibration view on the output; the dot turns it on or off.
+/// An output's Calibrate… items: one per group of channels the virtual device plays straight into (a submenu when
+/// there are several), and the calibrations it already plays through.
+struct OutputCalibrationItems: View {
+    @Environment(AppModel.self) private var model
+    let node: Node
+
+    var body: some View {
+        let groups = model.calibrationGroups(node.id)
+        let feeding = model.graph.calibrationNodes(feeding: node.id)
+        if groups.count > 1 {
+            Menu("Calibrate") {
+                ForEach(groups, id: \.self) { group in
+                    Button(Editing.outputsTitle(group)) { model.calibrate(node.id, channels: group) }
+                }
+            }
+        } else {
+            Button("Calibrate\u{2026}") { if let group = groups.first { model.calibrate(node.id, channels: group) } }
+                .disabled(groups.isEmpty)
+                .help(groups.isEmpty ? "The virtual device plays into none of this output's channels directly" : "")
+        }
+        ForEach(feeding, id: \.node.id) { item in
+            if let calibration = item.node.calibrationID.flatMap(model.graph.calibration) {
+                Button("Edit \(calibration.name) (\(Editing.outputsTitle(item.outputs)))\u{2026}") {
+                    model.showCalibration(calibration.id)
+                }
+            }
+        }
+    }
+}
+
+/// A calibration node's line under its channels: a tuning fork, the correction's name and target, and whether it is
+/// on. Clicking it opens the Calibration view on the calibration; the dot turns it on or off (everywhere it plays).
 struct CalibrationLine: View {
     @Environment(AppModel.self) private var model
     let node: Node
-    let effect: Effect
 
     var body: some View {
-        let profile = effect.calibration
-        let name = profile?.name ?? "Calibration: not set up"
+        let calibration = node.calibrationID.flatMap(model.graph.calibration)
+        let profile = calibration?.profile
+        let off = !(calibration?.isOn ?? false)
+        let name = profile.map { $0.hasCorrection ? $0.name : "Own EQ" } ?? "Deleted calibration"
         let target = profile.map { model.targetLibrary.name(for: $0) }
         HStack(spacing: 6) {
             Button {
-                model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
+                if let calibration { model.setCalibrationOn(calibration.id, !calibration.isOn) }
             } label: {
-                Circle().fill(effect.bypass || profile == nil ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
+                Circle().fill(off ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
                     .frame(width: 14, height: 18)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(effect.bypass ? "Calibration is off: click to turn it on" : "Click to turn Calibration off")
+            .disabled(calibration == nil)
+            .help(off ? "\(calibration?.name ?? "Calibration") is off: click to turn it on" : "Click to turn \(calibration?.name ?? "Calibration") off")
             .accessibilityLabel("Calibration on")
-            .accessibilityValue(effect.bypass ? "Off" : "On")
+            .accessibilityValue(off ? "Off" : "On")
             Button {
-                model.showCalibration(node.id)
+                if let calibration { model.showCalibration(calibration.id) }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "tuningfork").font(.system(size: 10, weight: .semibold))
-                    Text(name).lineLimit(1).strikethrough(effect.bypass)
+                    Text(name).lineLimit(1).strikethrough(off)
                     if let target, target != "Flat" {
                         Text("· \(target)").foregroundStyle(.tertiary).lineLimit(1)
                     }
@@ -1114,14 +1147,15 @@ struct CalibrationLine: View {
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
                 }
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(effect.bypass ? .tertiary : .secondary)
+                .foregroundStyle(off ? .tertiary : .secondary)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
-                .background(Capsule().fill(Color.orange.opacity(effect.bypass ? 0.06 : 0.14)))
+                .background(Capsule().fill(Color.green.opacity(off ? 0.06 : 0.14)))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .help("Open \(model.info.name(node)) in the Calibration view")
+            .disabled(calibration == nil)
             .accessibilityLabel("Calibration: \(name)")
             .accessibilityHint("Opens the Calibration view")
         }

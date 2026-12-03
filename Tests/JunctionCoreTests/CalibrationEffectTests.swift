@@ -334,9 +334,8 @@ final class CalibrationEffectTests: XCTestCase {
         XCTAssertEqual(amount.range, 0...100)
         XCTAssertEqual(effect.value(amount), 100)
         XCTAssertEqual(amount.text(75), "75 %")
-        XCTAssertFalse(EffectKind.calibration.isOffered(onOutput: false))
-        XCTAssertTrue(EffectKind.calibration.isOffered(onOutput: true))
-        XCTAssertTrue(EffectKind.allCases.filter { $0 != .calibration }.allSatisfy { $0.isOffered(onOutput: false) })
+        XCTAssertFalse(EffectKind.calibration.isOffered, "a calibration is a node of its own")
+        XCTAssertTrue(EffectKind.allCases.filter { $0 != .calibration }.allSatisfy(\.isOffered))
         // A profile is tied to its device; one without a device fits any.
         XCTAssertTrue(headphones().isForAnotherDevice(than: "demo.speakers"))
         XCTAssertFalse(headphones().isForAnotherDevice(than: "demo.headphones"))

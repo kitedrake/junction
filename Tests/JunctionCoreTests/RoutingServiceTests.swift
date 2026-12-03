@@ -364,7 +364,7 @@ final class RoutingServiceTests: XCTestCase {
         let device = SimulatedMeasurementDevice(rooms: [[.init(filters: [], level: -10, delay: 100), nil]])
         let configuration = MeasurementEngine.Configuration(outputUID: MeasuringSetup.speakers.uid, outputName: "Desk Speakers",
                                                             micUID: MeasuringSetup.mic.uid, micName: "Measuring Mic",
-                                                            micChannel: 1, channels: 1)
+                                                            micChannel: 1, outputChannels: [0])
         let engine = MeasurementEngine(configuration: configuration, plan: plan, device: device, routing: client)
         try engine.start()
         XCTAssertEqual(router.holds, [affected], "held before the devices opened")

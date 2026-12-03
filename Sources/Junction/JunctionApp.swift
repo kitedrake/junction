@@ -164,7 +164,7 @@ struct EditCommands: Commands {
         }
         CommandGroup(replacing: .pasteboard) {
             // Always enabled: a text field may want them even when the canvas has nothing to act on.
-            // The Calibration view edits one output: the canvas's selection isn't cut, pasted over or deleted from it.
+            // The Calibration view edits one calibration: the canvas's selection isn't cut, pasted over or deleted from it.
             Button("Cut") { if !forwardToText("cut:"), editsCanvas { model.cutSelection() } }
                 .keyboardShortcut("x")
             Button("Copy") { if !forwardToText("copy:") { model.copySelection() } }
@@ -297,7 +297,7 @@ struct RootView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .help("Show the canvas as nodes and cables, as a mixer, or its outputs' Calibration")
+                        .help("Show the canvas as nodes and cables, as a mixer, or its calibrations' EQ")
                         .disabled(model.canvas == nil)
                     }
                     ToolbarItemGroup(placement: .primaryAction) {

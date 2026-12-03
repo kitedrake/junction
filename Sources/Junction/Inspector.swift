@@ -19,7 +19,11 @@ struct InspectorContent: View {
         VStack(alignment: .leading, spacing: 18) {
             switch model.selection {
             case .node(let id):
-                if let node = model.node(id) { NodeInspector(node: node) } else { Overview() }
+                if let node = model.node(id) {
+                    if node.isCalibration { CalibrationInspector(node: node) } else { NodeInspector(node: node) }
+                } else {
+                    Overview()
+                }
             case .nodes(let ids):
                 SelectionInspector(nodes: model.canvasNodes.filter { ids.contains($0.id) })
             case .cable(let id):
@@ -74,6 +78,80 @@ private struct Help: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: symbol).frame(width: 18).foregroundStyle(.secondary)
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// A calibration node: its calibration's name, On, Amount, channels and correction (the same wherever it is placed),
+/// where it plays, and the ways to take it away.
+private struct CalibrationInspector: View {
+    @Environment(AppModel.self) private var model
+    let node: Node
+    @State private var deleting = false
+
+    var body: some View {
+        let info = model.info
+        let calibration = node.calibrationID.flatMap(model.graph.calibration)
+        HStack(spacing: 10) {
+            NodeIcon(kind: node.kind, ports: info.ports(node), size: 34)
+            VStack(alignment: .leading) {
+                NodeTitle(node: node, font: .title3.weight(.semibold), inInspector: true) {
+                    model.renaming = NodeRenaming(node: node.id, inInspector: true)
+                }
+                Text(calibration.map { model.calibrationPlace($0.id) } ?? "Deleted calibration")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if let calibration {
+            let parameter = EffectKind.calibration.parameters[0]
+            GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Toggle("On", isOn: Binding(get: { calibration.isOn },
+                                                   set: { model.setCalibrationOn(calibration.id, $0) }))
+                        Spacer()
+                        MIDILearnButton(target: .effectBypass(calibration.id))
+                    }
+                    EffectSlider(parameter: parameter, value: calibration.amount,
+                                 fader: AppModel.effectKey(calibration.id, parameter)) { value in
+                        model.setCalibrationAmount(calibration.id, value)
+                    }
+                    Stepper(value: Binding(get: { calibration.channels }, set: { model.setCalibrationChannels(calibration.id, $0) }),
+                            in: model.minimumCalibrationChannels(calibration.id)...Calibration.channelRange.upperBound) {
+                        LabeledContent("Channels", value: "\(calibration.channels)")
+                    }
+                    .help("The channels going through it: 2 for a pair of speakers or headphones. It can't have fewer than its cables use.")
+                    Divider()
+                    CalibrationSummary(calibration: calibration)
+                }
+            }
+            let canvases = Set(model.graph.placements(of: calibration.id).compactMap(\.canvas))
+            Text(canvases.count > 1
+                 ? "Placed on \(canvases.count) canvases. Its correction, On and Amount are the same on all of them."
+                 : "Its correction, On and Amount are the same wherever it is placed. Scenes keep how it is wired, not its EQ.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("Remove from Canvas") { model.removeNode(node.id) }
+                    .help("Takes this node away; the outputs it played get the sound straight from the virtual device again. The calibration stays in the list.")
+                Spacer()
+                Button("Delete\u{2026}", role: .destructive) { deleting = true }
+                    .help("Deletes the calibration from every canvas and scene")
+            }
+            .controlSize(.small)
+            .confirmationDialog("Delete the calibration \u{201C}\(calibration.name)\u{201D}?", isPresented: $deleting) {
+                Button("Delete", role: .destructive) { model.deleteCalibration(calibration.id) }
+            } message: {
+                Text(CalibrationDeletion.message(calibration, graph: model.graph))
+            }
+        } else {
+            Text("Its calibration was deleted. Remove this node, or Undo to bring the calibration back.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Remove from Canvas") { model.removeNode(node.id) }
         }
     }
 }
@@ -464,9 +542,7 @@ private struct EffectsSection: View {
                 HStack {
                     Menu("Add Effect") {
                         Section("Built in") {
-                            ForEach([EffectKind.gain, .pan, .mono, .gate, .calibration].filter {
-                                $0.isOffered(onOutput: model.isOutputNode(node))
-                            }, id: \.self) { kind in
+                            ForEach([EffectKind.gain, .pan, .mono, .gate], id: \.self) { kind in
                                 Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node.id) }
                             }
                         }
@@ -641,7 +717,6 @@ private struct EffectRow: View {
                     }
                 }
             }
-            if kind == .calibration { CalibrationSummary(node: node, effect: effect) }
         }
         .opacity(effect.bypass ? 0.6 : 1)
     }

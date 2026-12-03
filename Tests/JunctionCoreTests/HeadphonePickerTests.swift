@@ -2,9 +2,9 @@ import Foundation
 import XCTest
 @testable import JunctionCore
 
-// The Choose Headphones sheet's model: search, choosing headphones, comparing presets, Use as one undo step (adding
-// the Calibration effect when the output has none), reopening on the preset in use, the library's update states
-// through the fake transport, and the licences Settings shows.
+// The Choose Headphones sheet's model: search, choosing headphones, comparing presets, Use as one undo step (under
+// the calibration's own filters), reopening on the preset in use, the library's update states through the fake
+// transport, and the licences Settings shows.
 
 /// Stands in for the app: loads presets into a graph through the undo history.
 @MainActor
@@ -15,11 +15,10 @@ final class HeadphonePickerTestHost: HeadphonePickerHost {
 
     init(graph: Graph) { self.graph = graph }
 
-    func use(_ profile: CalibrationProfile, node: UUID, effect: UUID?) {
+    func use(_ profile: CalibrationProfile, calibration: UUID) {
         uses += 1
         history.perform("Use Headphone Preset") { graph in
-            guard let index = graph.nodes.firstIndex(where: { $0.id == node }) else { return }
-            graph.nodes[index].setCalibration(profile, effect: effect)
+            graph.updateCalibration(calibration) { $0.profile = $0.profile.replacingCorrection(with: profile) }
         }
     }
 }
@@ -65,24 +64,24 @@ final class HeadphonePickerTests: XCTestCase {
         return (store, cache)
     }
 
-    /// An output on the headphones, with a Calibration effect or (`withEffect: false`) none, the host and a sheet on it.
-    private func setUp(withEffect: Bool = true, store: HeadphoneLibraryStore? = nil)
-        async -> (HeadphonePicker, HeadphonePickerTestHost, Node) {
-        var node = Node(kind: .device(DeviceRef(uid: "phones", name: "Desk Phones", inputChannels: 0, outputChannels: 2)),
-                        canvas: Demo.streamMix.id)
-        if withEffect { node.setCalibration(nil) }
-        let host = HeadphonePickerTestHost(graph: Graph(virtualDevices: [Demo.streamMix], nodes: [node]))
-        let picker = HeadphonePicker(node: node.id, effect: node.calibrationEffect?.id, deviceUID: "phones",
-                                     deviceName: "Desk Phones", store: store ?? self.store().0, host: host)
+    /// A new calibration (an empty EQ, `own` its filters), the host and a sheet on it.
+    private func setUp(own: [CalibrationFilter]? = nil, store: HeadphoneLibraryStore? = nil)
+        async -> (HeadphonePicker, HeadphonePickerTestHost, UUID) {
+        var graph = Graph(virtualDevices: [Demo.streamMix])
+        var profile = CalibrationProfile.empty()
+        if let own { profile.customFilters = own }
+        let calibration = graph.addCalibration(named: "Headphones", profile: profile)
+        let host = HeadphonePickerTestHost(graph: graph)
+        let picker = HeadphonePicker(calibration: calibration, deviceUID: "phones", deviceName: "Desk Phones",
+                                     store: store ?? self.store().0, host: host)
         await picker.load()
-        return (picker, host, node)
+        return (picker, host, calibration)
     }
 
-    /// Reopens the sheet as the app does: on the effect's current library preset.
-    private func reopen(_ host: HeadphonePickerHost, graph: Graph, node: UUID, store: HeadphoneLibraryStore) -> HeadphonePicker {
-        let effect = graph.node(node)?.calibrationEffect
-        return HeadphonePicker(node: node, effect: effect?.id, deviceUID: "phones", deviceName: "Desk Phones",
-                               presetInUse: effect?.calibration?.library?.presetID, store: store, host: host)
+    /// Reopens the sheet as the app does: on the calibration's current library preset.
+    private func reopen(_ host: HeadphonePickerHost, graph: Graph, calibration: UUID, store: HeadphoneLibraryStore) -> HeadphonePicker {
+        HeadphonePicker(calibration: calibration, deviceUID: "phones", deviceName: "Desk Phones",
+                        presetInUse: graph.calibration(calibration)?.profile.library?.presetID, store: store, host: host)
     }
 
     // MARK: Browsing
@@ -108,7 +107,7 @@ final class HeadphonePickerTests: XCTestCase {
     func testNothingIsListedUntilTheLibraryIsRead() async {
         let (store, _) = store()
         let host = HeadphonePickerTestHost(graph: Graph())
-        let picker = HeadphonePicker(node: UUID(), effect: nil, presetInUse: "ash:studio_40::quiet", store: store, host: host)
+        let picker = HeadphonePicker(calibration: UUID(), presetInUse: "ash:studio_40::quiet", store: store, host: host)
         XCTAssertTrue(picker.results.isEmpty)
         XCTAssertNil(picker.chosen)
         XCTAssertEqual(store.status, "Reading the headphone library…")
@@ -163,12 +162,12 @@ final class HeadphonePickerTests: XCTestCase {
     // MARK: Use
 
     func testUseLoadsTheCreditedPresetAsOneUndoStep() async throws {
-        let (picker, host, node) = await setUp()
+        let (picker, host, calibration) = await setUp()
         picker.chosenID = "ash::studio_40"
         let date = Date(timeIntervalSince1970: 1_795_000_000)
         XCTAssertTrue(picker.use(date: date))
         XCTAssertEqual(host.uses, 1)
-        let profile = try XCTUnwrap(host.graph.node(node.id)?.calibrationEffect?.calibration)
+        let profile = try XCTUnwrap(host.graph.calibration(calibration)?.profile)
         XCTAssertEqual(profile.name, "Ashgrove Studio 40")
         XCTAssertEqual(profile.kind, .headphones)
         XCTAssertEqual(profile.date, date)
@@ -179,37 +178,35 @@ final class HeadphonePickerTests: XCTestCase {
                                                                        CalibrationFilter(.peaking, frequency: 3_000, gain: -3, q: 2)])])
         XCTAssertEqual(profile.library, HeadphoneLibraryCredit(presetID: "ash:studio_40::bench", author: "Bench Lab",
                                                                details: "Measured by Bench Lab", link: "https://example.com/s40"))
-        XCTAssertEqual(host.graph.node(node.id)?.effects.count, 1, "into the effect the output has")
+        XCTAssertEqual(host.graph.calibrations.count, 1, "into the calibration it was opened on")
         XCTAssertEqual(host.history.undoName, "Use Headphone Preset")
 
         host.history.undo()
-        XCTAssertNil(host.graph.node(node.id)?.calibrationEffect?.calibration, "Undo takes the preset back out")
+        XCTAssertEqual(host.graph.calibration(calibration)?.profile.kind, .manual, "Undo takes the preset back out")
         XCTAssertFalse(host.history.canUndo, "it was one step")
         host.history.redo()
-        XCTAssertEqual(host.graph.node(node.id)?.calibrationEffect?.calibration?.library?.presetID, "ash:studio_40::bench")
+        XCTAssertEqual(host.graph.calibration(calibration)?.profile.library?.presetID, "ash:studio_40::bench")
     }
 
-    func testUseAddsTheCalibrationEffectWhenTheOutputHasNone() async throws {
-        let (picker, host, node) = await setUp(withEffect: false)
-        XCTAssertNil(picker.effect)
+    func testUseKeepsTheCalibrationsOwnFilters() async throws {
+        let own = [CalibrationFilter.custom(.highShelf, frequency: 9_000, gain: -2)]
+        let (picker, host, calibration) = await setUp(own: own)
         picker.chosenID = "ash::buds"
         XCTAssertTrue(picker.use())
-        let effect = try XCTUnwrap(host.graph.node(node.id)?.calibrationEffect)
-        XCTAssertEqual(effect.calibration?.library?.presetID, "ash:buds::field")
-        host.history.undo()
-        XCTAssertEqual(host.graph.node(node.id)?.effects, [], "the effect and the preset go in one undo step")
-        XCTAssertFalse(host.history.canUndo)
+        let profile = try XCTUnwrap(host.graph.calibration(calibration)?.profile)
+        XCTAssertEqual(profile.library?.presetID, "ash:buds::field")
+        XCTAssertEqual(profile.customFilters, own, "the preset goes under the user's own filters")
     }
 
     func testAPresetThatCantBeLoadedIsntUsed() async {
-        let (picker, host, node) = await setUp()
+        let (picker, host, calibration) = await setUp()
         picker.chosenID = "ash::studio_40"
         picker.selectedPresetID = "ash:studio_40::band"
         XCTAssertFalse(picker.canUse)
         XCTAssertFalse(picker.use())
         XCTAssertEqual(picker.problem, "Junction can't load this preset: band 1 is a band-pass filter, which Junction doesn't have.")
         XCTAssertEqual(host.uses, 0)
-        XCTAssertNil(host.graph.node(node.id)?.calibrationEffect?.calibration)
+        XCTAssertEqual(host.graph.calibration(calibration)?.profile.kind, .manual)
         XCTAssertFalse(host.history.canUndo)
         picker.selectedPresetID = "ash:studio_40::quiet"
         XCTAssertNil(picker.problem, "picking another preset clears it")
@@ -217,12 +214,12 @@ final class HeadphonePickerTests: XCTestCase {
 
     func testTheSheetReopensOnThePresetInUse() async {
         let (store, _) = store()
-        let (picker, host, node) = await setUp(store: store)
+        let (picker, host, calibration) = await setUp(store: store)
         picker.chosenID = "ash::studio_40"
         picker.selectedPresetID = "ash:studio_40::quiet"
         picker.use()
 
-        let again = reopen(host, graph: host.graph, node: node.id, store: store)
+        let again = reopen(host, graph: host.graph, calibration: calibration, store: store)
         XCTAssertEqual(again.presetInUse, "ash:studio_40::quiet")
         XCTAssertEqual(again.chosenID, "ash::studio_40", "the library is read already: the sheet opens on it at once")
         XCTAssertEqual(again.selectedPresetID, "ash:studio_40::quiet")
@@ -231,12 +228,12 @@ final class HeadphonePickerTests: XCTestCase {
 
         // After Undo there's nothing in use: the sheet opens on nothing.
         host.history.undo()
-        let empty = reopen(host, graph: host.graph, node: node.id, store: store)
+        let empty = reopen(host, graph: host.graph, calibration: calibration, store: store)
         XCTAssertNil(empty.presetInUse)
         XCTAssertNil(empty.chosenID)
 
         // A preset that isn't in the library (any more) leaves the sheet on nothing.
-        let gone = HeadphonePicker(node: node.id, effect: nil, presetInUse: "ash:gone::bench", store: store, host: host)
+        let gone = HeadphonePicker(calibration: calibration, presetInUse: "ash:gone::bench", store: store, host: host)
         XCTAssertNil(gone.chosenID)
     }
 

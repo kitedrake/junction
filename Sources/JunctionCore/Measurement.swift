@@ -10,8 +10,8 @@ import JunctionKernel
 
 /// What goes wrong while measuring, as the user is told.
 public enum MeasurementError: Error, LocalizedError, Equatable, Sendable {
-    /// The microphone doesn't hear the test signal (`channel`: the output channel that played, 0-based; nil for the
-    /// level check).
+    /// The microphone doesn't hear the test signal (`channel`: the measured channel, the speaker that played, 0-based;
+    /// nil for the level check).
     case noSignal(channel: Int?)
     /// The microphone's input clipped; the test level was lowered to `level` dBFS.
     case inputClipping(level: Double)
@@ -108,8 +108,11 @@ public final class MeasurementEngine: @unchecked Sendable {
         public var micName: String
         /// The microphone's input channel on its device (0-based).
         public var micChannel: Int
-        /// Output channels measured: 0..<channels, the profile's channels.
-        public var channels: Int
+        /// The device's output channels measured (0-based), in the calibration's channel order: the profile's channel k
+        /// is the speaker on `outputChannels[k]`.
+        public var outputChannels: [Int]
+        /// How many channels are measured: the profile's channels.
+        public var channels: Int { outputChannels.count }
         /// The test signal's RMS level in dBFS (pink noise; the sweeps' RMS matches it).
         public var level: Double
         public var sweepDuration: Double
@@ -118,14 +121,14 @@ public final class MeasurementEngine: @unchecked Sendable {
         public var micCalibration: MicCalibration?
 
         public init(outputUID: String, outputName: String, micUID: String, micName: String, micChannel: Int,
-                    channels: Int, level: Double = -18, sweepDuration: Double = 3, leadSilence: Double = 0.25,
+                    outputChannels: [Int], level: Double = -18, sweepDuration: Double = 3, leadSilence: Double = 0.25,
                     tail: Double = 1.5, micCalibration: MicCalibration? = nil) {
             self.outputUID = outputUID
             self.outputName = outputName
             self.micUID = micUID
             self.micName = micName
             self.micChannel = micChannel
-            self.channels = channels
+            self.outputChannels = outputChannels
             self.level = level
             self.sweepDuration = sweepDuration
             self.leadSilence = leadSilence
@@ -224,7 +227,10 @@ public final class MeasurementEngine: @unchecked Sendable {
             guard format.sampleRate > 0, format.outputChannels > 0 else {
                 throw MeasurementError.unusable("“\(configuration.outputName)” has no output to measure.")
             }
-            guard configuration.channels <= format.outputChannels else {
+            guard !configuration.outputChannels.isEmpty, configuration.outputChannels.allSatisfy({ $0 >= 0 }) else {
+                throw MeasurementError.unusable("Nothing plays through this calibration on “\(configuration.outputName)”.")
+            }
+            if let highest = configuration.outputChannels.max(), highest >= format.outputChannels {
                 throw MeasurementError.unusable("“\(configuration.outputName)” has only \(format.outputChannels) output channels.")
             }
             self.format = format
@@ -251,7 +257,8 @@ public final class MeasurementEngine: @unchecked Sendable {
         }
     }
 
-    /// Plays pink noise on `channel` (the first by default) at the test level and reports what the microphone hears.
+    /// Plays pink noise on the measured `channel` (the first by default: the speaker on the first of
+    /// `Configuration.outputChannels`) at the test level and reports what the microphone hears.
     /// Checks the noise floor first if it hasn't been. Throws when the input clips (the level comes down: check
     /// again), when nothing is heard or when the signal doesn't stand far enough above the noise.
     @discardableResult
@@ -261,7 +268,7 @@ public final class MeasurementEngine: @unchecked Sendable {
             let format = try ready()
             levelChecked = false
             let noise = Self.pinkNoise(count: Int(1.5 * format.sampleRate), level: level, sampleRate: format.sampleRate)
-            let recording = try take(noise, channel: channel)
+            let recording = try take(noise, channel: configuration.outputChannels[min(max(0, channel), configuration.channels - 1)])
             let heard = recording.dropFirst(Int(0.5 * format.sampleRate))  // after the devices' latency
             let peak = recording.map(abs).max() ?? 0
             let reading = LevelReading(level: level, micLevel: Self.rms(heard), micPeak: Self.decibels(Double(peak)),
@@ -284,8 +291,8 @@ public final class MeasurementEngine: @unchecked Sendable {
             let sweep = sweep(at: format.sampleRate, level: level)
             let signal = sweep.samples.map(Float.init)
             var position: [CalibrationCapture] = []
-            for channel in 0..<configuration.channels {
-                let recording = try take(signal, channel: channel)
+            for (channel, output) in configuration.outputChannels.enumerated() {
+                let recording = try take(signal, channel: output)
                 if (recording.map(abs).max() ?? 0) >= Self.clipping {
                     levelChecked = false
                     throw lowerLevel()
@@ -397,7 +404,8 @@ public final class MeasurementEngine: @unchecked Sendable {
         try wait(measure) { jk_measure_cycles(measure) >= start + UInt64(max(1, cycles)) }
     }
 
-    /// Plays `signal` on `channel` and records as many frames; a take that lost IO buffers is played again.
+    /// Plays `signal` on the device's output `channel` and records as many frames; a take that lost IO buffers is
+    /// played again.
     private func take(_ signal: [Float], channel: Int) throws -> [Float] {
         guard let measure = lock.withLock({ measure }) else { throw MeasurementError.cancelled }
         for _ in 0..<Self.attempts {
