@@ -330,8 +330,10 @@ public struct Graph: Codable, Equatable, Sendable {
     /// (`CalibrationProfile.fullRange`; absent at the whole range); schema 6 files load unchanged. 8: a hardware
     /// device's node is one side of it (`Node.role`: its inputs or its outputs); in older files it was both, and
     /// `upgrade` splits it. 9: nodes can have the user's own name (`Node.name`; absent when they have none), and
-    /// filters, custom ones included, can be high-passes ("low cuts"); schema 8 files load unchanged.
-    public static let currentSchema = 9
+    /// filters, custom ones included, can be high-passes ("low cuts"); schema 8 files load unchanged. 10: the graph
+    /// keeps the scene last switched to, saved or updated (`activeScene`; absent when there is none), so a setup changed
+    /// since can show as that scene changed; schema 9 files load unchanged.
+    public static let currentSchema = 10
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -340,6 +342,9 @@ public struct Graph: Codable, Equatable, Sendable {
     public var isRoutingOn = true
     /// Saved setups to switch between (see `RoutingScene`).
     public var scenes: [RoutingScene] = []
+    /// The scene last switched to, saved or updated (nil: none, or it was deleted). The setup may have changed since:
+    /// see `Scenes.current` and `Scenes.changed`.
+    public var activeScene: UUID?
     /// MIDI controls and what they drive (see MIDI.swift).
     public var midi: [MIDIMapping] = []
     /// Headphone monitors, at most one per virtual device (see Mixer.swift).
@@ -356,8 +361,8 @@ public struct Graph: Codable, Equatable, Sendable {
         self.monitors = monitors
     }
 
-    /// Files from before scenes have no `scenes`, files from before MIDI control no `midi`, and files from before
-    /// monitors no `monitors`: they load with none (see `upgrade`).
+    /// Files from before scenes have no `scenes`, files from before MIDI control no `midi`, files from before
+    /// monitors no `monitors`, and files from before schema 10 no `activeScene`: they load with none (see `upgrade`).
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         schema = try values.decode(Int.self, forKey: .schema)
@@ -366,6 +371,7 @@ public struct Graph: Codable, Equatable, Sendable {
         cables = try values.decode([Cable].self, forKey: .cables)
         isRoutingOn = try values.decode(Bool.self, forKey: .isRoutingOn)
         scenes = try values.decodeIfPresent([RoutingScene].self, forKey: .scenes) ?? []
+        activeScene = try values.decodeIfPresent(UUID.self, forKey: .activeScene)
         midi = try values.decodeIfPresent([MIDIMapping].self, forKey: .midi) ?? []
         monitors = try values.decodeIfPresent([MonitorMix].self, forKey: .monitors) ?? []
     }
@@ -416,7 +422,7 @@ public struct Graph: Codable, Equatable, Sendable {
     /// same way. Schema 7 adds custom filters and ranged presets: a schema 6 file's custom filters are dropped and a
     /// ranged preset is put back as it came, over the whole range. Schema 8 splits hardware devices' nodes into their
     /// two sides (see `splitDevices`). Schema 9 adds node names and high-passes, which a schema 8 file can't have: any
-    /// there (from a development build) are dropped.
+    /// there (from a development build) are dropped. Schema 10 adds the active scene; it goes if its scene is gone.
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -436,6 +442,7 @@ public struct Graph: Codable, Equatable, Sendable {
         tidyCanvases()
         let devices = Set(virtualDevices.map(\.id))
         for index in scenes.indices { scenes[index].keepOnly(devices) }
+        if let active = activeScene, !scenes.contains(where: { $0.id == active }) { activeScene = nil }
         pruneMIDI()
         var monitored = Set<UUID>()
         monitors.removeAll { !devices.contains($0.device) || !monitored.insert($0.device).inserted }

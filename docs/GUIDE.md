@@ -732,27 +732,46 @@ App…** picks any other.
 
 ## 12. Scenes
 
-A scene remembers a whole setup so you can come back to it in one step: which virtual devices are on, their volumes
-and mutes, and every canvas with its nodes, cables, levels and mutes. Use one per show, session or room.
+A scene is a saved copy of your setup that you can switch back to in one step. Make one for each way you use your
+Mac. For example:
+
+- **Streaming**: Stream Mix is on, with the mic, game and music in it.
+- **Recording Only**: Stream Mix is off, and the mic goes only to the recorder.
+
+Switching from one to the other changes all of that at once.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/scene-menu-light.png">
   <img src="screenshots/scene-menu-dark.png" alt="The Routing menu listing the Streaming and Recording Only scenes, Streaming checked" width="60%">
 </picture>
 
+**What a scene saves**: which virtual devices are on, their volumes and mutes, and every canvas with its nodes,
+cables, levels, mutes and effects.
+
+**What it leaves as it is**, so changing these never takes you out of a scene:
+
+- where nodes sit on the canvas, and the names you gave them;
+- **Calibration**: it belongs to your speakers or headphones, not to one setup, so switching never changes it;
+- a device's name, channels, sample rate and direction, and the headphone monitor.
+
+**Using scenes**:
+
 - **Save one**: **Routing › New Scene from Current Setup…**, or **New Scene** in the sidebar's **Scenes** section.
   Give it a name and click **Save**.
 - **Switch**: choose it in the **Routing** menu (the first nine also with ⌃⌘1…⌃⌘9), in the **menu bar** icon's menu,
-  or click it in the sidebar. The scene you are in is checked; once you change something, none is.
+  or click it in the sidebar. A MIDI control can switch too (section 13). The scene you are in is checked.
+- **Keep changes**: changes you make after switching aren't saved into the scene by themselves. The scene you were
+  in shows as changed: **Streaming (changed)** in the menus, and **Changed** with an **Update** button in the
+  sidebar. **Update** keeps the changes in the scene; clicking the scene instead puts it back as it was saved.
 - **Change one**: right-click it in the sidebar for **Update from Current Setup**, **Rename…** and **Delete Scene**.
-  Switching, saving, renaming and deleting can all be undone (⌘Z).
+  Switching, saving, updating, renaming and deleting can all be undone (⌘Z).
 
 Switching changes only what differs. A destination whose wiring is the same in both scenes keeps playing and just
 takes the scene's levels; the ones that change are rebuilt next to the running ones and cross-faded, without a gap.
 Turning a device off in a scene takes it away from apps while that scene is on.
 
-Scenes don't change a device's name, channels, sample rate or direction. A virtual device made after a scene stays as
-it is when you switch to that scene; deleting a device removes it from every scene.
+A virtual device made after a scene stays as it is when you switch to that scene; deleting a device removes it from
+every scene.
 
 ## 13. MIDI controllers
 

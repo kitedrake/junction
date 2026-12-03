@@ -1,8 +1,12 @@
 import Foundation
 
 /// A named setup to switch to: which virtual devices are on, their volumes and mutes, and each one's canvas (its
-/// nodes with their levels and mutes, and its cables). Virtual devices themselves (name, channels, rate, direction)
-/// aren't part of it, so switching never re-publishes a device in another format.
+/// nodes with their levels, mutes and effects, and its cables). Virtual devices themselves (name, channels, rate,
+/// direction) aren't part of it, so switching never re-publishes a device in another format.
+///
+/// Some of what a scene saves doesn't count as part of it: where a node sits, its own name, and an output's
+/// Calibration. Changing them doesn't take the setup out of its scene, and switching keeps them as they are now (see
+/// `Scenes.apply`). Calibration belongs to the speakers or headphones, not to one setup.
 ///
 /// Switching leaves virtual devices the scene doesn't know (made after it) as they are; parts of the scene for
 /// devices deleted since are dropped (`Graph.removeVirtualDevice`, `Graph.upgrade`).
@@ -76,16 +80,19 @@ public enum Scenes {
         return candidate
     }
 
-    /// Switches to a scene. Canvases that already look the way the scene has them aren't touched, so the sinks on
-    /// them keep running; the router rebuilds (and cross-fades) only the sinks whose structure changed, and gives the
-    /// others their new levels.
+    /// Switches to a scene, which becomes the active one (`Graph.activeScene`). Canvases that already look the way the
+    /// scene has them aren't touched, so the sinks on them keep running; the router rebuilds (and cross-fades) only the
+    /// sinks whose structure changed, and gives the others their new levels. On a canvas that changes, the nodes that
+    /// are there now keep their places and names, and the outputs keep their Calibration (`keepingWhatScenesLeave`).
     public static func apply(_ scene: RoutingScene, to graph: inout Graph, inventory: Inventory) {
         for index in graph.virtualDevices.indices {
             scene.device(graph.virtualDevices[index].id)?.apply(to: &graph.virtualDevices[index])
         }
         for device in changedCanvases(scene, in: graph) {
-            let wanted = canvas(device, of: scene, in: graph)
-            let gone = Set(graph.nodes(on: device).map(\.id))
+            var wanted = canvas(device, of: scene, in: graph)
+            let current = graph.nodes(on: device)
+            wanted.nodes = keepingWhatScenesLeave(wanted.nodes, from: current)
+            let gone = Set(current.map(\.id))
             graph.nodes.removeAll { gone.contains($0.id) }
             graph.cables.removeAll { gone.contains($0.from.node) || gone.contains($0.to.node) }
             graph.nodes += wanted.nodes
@@ -94,13 +101,32 @@ public enum Scenes {
         let info = NodeInfo(graph: graph, inventory: inventory)
         graph.pruneCables { info.ports($0) }
         graph.tidyCanvases()
+        graph.activeScene = scene.id
     }
 
-    /// Whether the setup is the scene's: switching to it would change nothing.
+    /// Whether the setup is the scene's: switching to it would change nothing that counts (places, names and
+    /// Calibration don't).
     public static func isCurrent(_ scene: RoutingScene, in graph: Graph) -> Bool {
         let covered = graph.virtualDevices.filter { scene.device($0.id) != nil }
         guard !covered.isEmpty else { return false }
         return covered.allSatisfy { scene.device($0.id) == SceneDevice($0) } && changedCanvases(scene, in: graph).isEmpty
+    }
+
+    /// The scene the setup is in: the active one if it still matches, otherwise the first that does.
+    public static func current(in graph: Graph) -> UUID? {
+        if let active = graph.activeScene, let scene = graph.scenes.first(where: { $0.id == active }),
+           isCurrent(scene, in: graph) {
+            return active
+        }
+        return graph.scenes.first { isCurrent($0, in: graph) }?.id
+    }
+
+    /// The active scene when the setup has changed since it was switched to, saved or updated (and matches no scene):
+    /// shown as changed, with a way to save the changes into it.
+    public static func changed(in graph: Graph) -> UUID? {
+        guard let active = graph.activeScene, graph.scenes.contains(where: { $0.id == active }),
+              current(in: graph) == nil else { return nil }
+        return active
     }
 
     /// The virtual devices whose canvas the scene has differently.
@@ -108,7 +134,42 @@ public enum Scenes {
         graph.virtualDevices.map(\.id).filter { device in
             guard scene.device(device) != nil else { return false }
             let wanted = canvas(device, of: scene, in: graph)
-            return Set(wanted.nodes) != Set(graph.nodes(on: device)) || Set(wanted.cables) != Set(graph.cables(on: device))
+            return Set(wanted.nodes.map(comparable)) != Set(graph.nodes(on: device).map(comparable))
+                || Set(wanted.cables) != Set(graph.cables(on: device))
+        }
+    }
+
+    /// A node as scenes compare it: without its place, its own name or its Calibration.
+    static func comparable(_ node: Node) -> Node {
+        var node = node
+        node.x = 0
+        node.y = 0
+        node.name = nil
+        node.effects.removeAll { $0.kind == .calibration }
+        return node
+    }
+
+    /// The scene's nodes for a canvas, with what scenes leave as they are taken from the canvas now: a node that is
+    /// there now keeps its place and name, and an output there now (the same node, or the same device's output) keeps
+    /// its Calibration, or its lack of one. An output the scene brings back has the Calibration it had.
+    static func keepingWhatScenesLeave(_ nodes: [Node], from current: [Node]) -> [Node] {
+        nodes.map { node in
+            var node = node
+            let same = current.first { $0.id == node.id }
+            if let same {
+                node.x = same.x
+                node.y = same.y
+                node.name = same.name
+            }
+            guard let now = same ?? current.first(where: { $0.kind == node.kind && $0.role == node.role }) else { return node }
+            let calibration = now.effects.first { $0.kind == .calibration }
+            if let index = node.effects.firstIndex(where: { $0.kind == .calibration }) {
+                if let calibration { node.effects[index] = calibration } else { node.effects.remove(at: index) }
+            } else if let calibration {
+                let index = now.effects.firstIndex { $0.kind == .calibration } ?? node.effects.count
+                node.effects.insert(calibration, at: min(index, node.effects.count))
+            }
+            return node
         }
     }
 

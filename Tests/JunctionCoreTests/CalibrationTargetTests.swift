@@ -287,7 +287,7 @@ final class CalibrationTargetTests: XCTestCase {
         let store = Store(folder: folder)
         try old.write(to: store.graphURL)
         var loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.schema, 9)
+        XCTAssertEqual(loaded.schema, Graph.currentSchema)
         loaded.schema = 8
         XCTAssertEqual(loaded, graph, "nothing else changes")
         XCTAssertEqual(try encoder.encode(loaded), old)

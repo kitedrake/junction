@@ -189,12 +189,15 @@ Next to it, three more sheets build a virtual microphone (an input-only device) 
 
 ### Scenes
 
-A **scene** saves which virtual devices are on, their volumes and mutes, and every canvas with its levels and mutes.
-**New Scene from Current Setup…** (Routing menu, the sidebar's Scenes section) saves one; switch between them from
-the **Routing** menu (⌃⌘1…⌃⌘9), the **menu bar** icon or the sidebar, where a scene's context menu also updates,
-renames or deletes it. Switching changes only the canvases that differ: sinks that stay the same keep playing (with
-their new levels) and the others are rebuilt with the usual cross-fade. Devices made after a scene are left as they
-are; a deleted device leaves every scene.
+A **scene** is a saved copy of the setup to switch back to in one step: which virtual devices are on, their volumes
+and mutes, and every canvas with its cables, levels, mutes and effects. Where nodes sit, their names and Calibration
+(which belongs to the speakers or headphones) don't count: changing them keeps you in the scene, and switching leaves
+them as they are. **New Scene from Current Setup…** (Routing menu, the sidebar's Scenes section) saves one; switch
+between them from the **Routing** menu (⌃⌘1…⌃⌘9), the **menu bar** icon or the sidebar, where a scene's context menu
+also updates, renames or deletes it. Changes made after switching show the scene as changed, with **Update** to keep
+them in it. Switching changes only the canvases that differ: sinks that stay the same keep playing (with their new
+levels) and the others are rebuilt with the usual cross-fade. Devices made after a scene are left as they are; a
+deleted device leaves every scene.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/scene-menu-light.png">
@@ -445,7 +448,9 @@ MIDI mappings of its mute and those effects' bypass are derived from the origina
 nodes. Each half goes to its own side of the virtual device, below the nodes there.
 Schema 9 adds, both optional, a node's own `name` (a virtual device keeps its name on the device) and low cuts
 (`highPass`, 12 dB/octave) among a profile's filters; schema 8 files load unchanged, and a development build's names
-and low cuts are dropped. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
+and low cuts are dropped. Schema 10 adds `activeScene`, optional: the scene last switched to, saved or updated, so
+a setup changed since shows as that scene changed; schema 9 files load unchanged, and it is dropped when its scene is
+gone. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
 shelves, and filters; a file that can't be read is put aside as `targets.json.unreadable`. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;

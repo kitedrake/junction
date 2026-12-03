@@ -14,23 +14,28 @@ enum SceneNaming: Identifiable {
     }
 }
 
-/// The scenes as menu items (the Routing menu and the menu bar extra): the current one checked, ⌃⌘1…⌃⌘9 for the
-/// first nine, then saving the current setup as a new scene (not from the menu bar: its sheet needs the window).
+/// The scenes as menu items (the Routing menu and the menu bar extra): the current one checked, the active one marked
+/// "(changed)" once the setup differs from it, ⌃⌘1…⌃⌘9 for the first nine, then updating the active scene with the
+/// changes and saving the current setup as a new scene (not from the menu bar: its sheet needs the window).
 struct SceneMenuItems: View {
     @Environment(AppModel.self) private var model
     var shortcuts = false
     var offersNew = true
 
     var body: some View {
-        let current = model.currentScene
+        let current = model.currentScene, changed = model.changedScene
         Text("Scenes")
         ForEach(Array(model.graph.scenes.enumerated()), id: \.element.id) { index, scene in
-            let item = Toggle(scene.name, isOn: Binding(get: { current == scene.id }, set: { _ in model.switchToScene(scene.id) }))
+            let title = changed == scene.id ? "\(scene.name) (changed)" : scene.name
+            let item = Toggle(title, isOn: Binding(get: { current == scene.id }, set: { _ in model.switchToScene(scene.id) }))
             if shortcuts, index < 9 {
                 item.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: [.command, .control])
             } else {
                 item
             }
+        }
+        if let changed, let scene = model.graph.scenes.first(where: { $0.id == changed }) {
+            Button("Update \u{201C}\(scene.name)\u{201D} from Current Setup") { model.updateScene(changed) }
         }
         if offersNew {
             Button("New Scene from Current Setup…") { model.sceneNaming = .new }
@@ -39,55 +44,22 @@ struct SceneMenuItems: View {
     }
 }
 
-/// The sidebar's Scenes section: click a scene to switch to it; its context menu renames, updates or deletes it.
+/// The sidebar's Scenes section: click a scene to switch to it; the active one, once the setup differs from it, shows
+/// as changed with an Update button. Its context menu updates, renames or deletes a scene.
 struct ScenesSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let current = model.currentScene
+        let current = model.currentScene, changed = model.changedScene
         Section {
             ForEach(model.graph.scenes) { scene in
-                Button {
-                    model.switchToScene(scene.id)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: current == scene.id ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(current == scene.id ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                        Text(scene.name).lineLimit(1)
-                        Spacer(minLength: 4)
-                        if model.midiLearning == .scene(scene.id) {
-                            Image(systemName: "pianokeys.inverse").symbolEffect(.pulse).foregroundStyle(.tint)
-                                .help("Move a control on your MIDI controller to switch to this scene")
-                        } else if let mapping = model.midiMapping(for: .scene(scene.id)) {
-                            Image(systemName: "pianokeys").foregroundStyle(.secondary)
-                                .help("MIDI: \(mapping.trigger.title)")
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(current == scene.id ? "The current setup is this scene" : "Switch to \(scene.name)")
-                .accessibilityValue(current == scene.id ? "Current" : "")
-                .contextMenu {
-                    Button("Switch to \(scene.name)") { model.switchToScene(scene.id) }
-                    Button("Update from Current Setup") { model.updateScene(scene.id) }
-                    Button("Rename…") { model.sceneNaming = .rename(scene.id) }
-                    Divider()
-                    Button(model.midiLearning == .scene(scene.id) ? "Stop MIDI Learn" : "Learn MIDI Control") {
-                        model.learnMIDI(.scene(scene.id))
-                    }
-                    if let mapping = model.midiMapping(for: .scene(scene.id)) {
-                        Button("Forget MIDI Control (\(mapping.trigger.title))") { model.removeMIDIMapping(mapping.id) }
-                    }
-                    Divider()
-                    Button("Delete Scene", role: .destructive) { model.deleteScene(scene.id) }
-                }
+                row(scene, isCurrent: current == scene.id, isChanged: changed == scene.id)
             }
             if model.graph.scenes.isEmpty {
-                Text("Save the current setup to switch back to it later: which devices are on, their canvases and levels.")
+                Text("Save the current setup to switch back to it later: which devices are on, and each canvas with its cables, levels and effects.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .lineLimit(4)
+                    .lineLimit(5)
             }
             Button {
                 model.sceneNaming = .new
@@ -98,6 +70,60 @@ struct ScenesSection: View {
             .disabled(model.graph.virtualDevices.isEmpty)
         } header: {
             Text("Scenes")
+        }
+    }
+
+    private func row(_ scene: RoutingScene, isCurrent: Bool, isChanged: Bool) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                model.switchToScene(scene.id)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isCurrent ? "checkmark.circle.fill" : isChanged ? "pencil.circle.fill" : "circle")
+                        .foregroundStyle(isCurrent || isChanged ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(scene.name).lineLimit(1)
+                        if isChanged {
+                            Text("Changed").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if model.midiLearning == .scene(scene.id) {
+                        Image(systemName: "pianokeys.inverse").symbolEffect(.pulse).foregroundStyle(.tint)
+                            .help("Move a control on your MIDI controller to switch to this scene")
+                    } else if let mapping = model.midiMapping(for: .scene(scene.id)) {
+                        Image(systemName: "pianokeys").foregroundStyle(.secondary)
+                            .help("MIDI: \(mapping.trigger.title)")
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(isCurrent ? "The current setup is this scene"
+                  : isChanged ? "You changed the setup since \(scene.name). Click to go back to it as saved, or Update to keep the changes in it."
+                  : "Switch to \(scene.name)")
+            .accessibilityValue(isCurrent ? "Current" : isChanged ? "Changed" : "")
+            if isChanged {
+                Button("Update") { model.updateScene(scene.id) }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .help("Keep the changes in \(scene.name)")
+                    .accessibilityLabel("Update \(scene.name) from Current Setup")
+            }
+        }
+        .contextMenu {
+            Button(isChanged ? "Go Back to \(scene.name) as Saved" : "Switch to \(scene.name)") { model.switchToScene(scene.id) }
+            Button("Update from Current Setup") { model.updateScene(scene.id) }
+            Button("Rename…") { model.sceneNaming = .rename(scene.id) }
+            Divider()
+            Button(model.midiLearning == .scene(scene.id) ? "Stop MIDI Learn" : "Learn MIDI Control") {
+                model.learnMIDI(.scene(scene.id))
+            }
+            if let mapping = model.midiMapping(for: .scene(scene.id)) {
+                Button("Forget MIDI Control (\(mapping.trigger.title))") { model.removeMIDIMapping(mapping.id) }
+            }
+            Divider()
+            Button("Delete Scene", role: .destructive) { model.deleteScene(scene.id) }
         }
     }
 }
@@ -114,7 +140,7 @@ struct SceneNameSheet: View {
             switch naming {
             case .new:
                 Text("New Scene").font(.title2.weight(.semibold))
-                Text("Saves which virtual devices are on, their volumes and mutes, and every canvas with its levels. Switch back to it from the Routing menu, the menu bar or the sidebar.")
+                Text("Saves which virtual devices are on, their volumes and mutes, and every canvas with its cables, levels, mutes and effects. Switch back to it from the Routing menu, the menu bar or the sidebar. Calibration isn't part of a scene: it stays as it is when you switch.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .rename:

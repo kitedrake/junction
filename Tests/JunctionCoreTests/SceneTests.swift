@@ -113,8 +113,113 @@ final class SceneTests: XCTestCase {
         XCTAssertTrue(Scenes.isCurrent(scene, in: graph))
         var switched = graph
         Scenes.apply(scene, to: &switched, inventory: inventory)
+        XCTAssertEqual(switched.activeScene, scene.id, "switching makes the scene the active one")
+        switched.activeScene = nil
         XCTAssertEqual(switched, graph)
         XCTAssertEqual(switched.cables(on: Demo.chat.id).first?.from.node, mic.id)
+    }
+
+    // MARK: What a scene leaves as it is
+
+    func testPlacesNamesAndCalibrationDontCountAndStayWhenSwitching() throws {
+        var (graph, inventory, chatNode, mic) = setup()
+        let preset = ParametricPreset(preamp: -3, filters: [CalibrationFilter(.peaking, frequency: 3_000, gain: -3, q: 2)])
+        let saved = CalibrationProfile(name: "Old Cans", preset: preset)
+        var phones = Node(kind: .defaultOutput, x: CanvasColumn.outputs, y: 60, canvas: Demo.chat.id)
+        phones.setCalibration(saved)
+        graph.nodes.append(phones)
+        graph.cables.append(Cable(from: PortRef(node: chatNode.id, channel: 0), to: PortRef(node: phones.id, channel: 0)))
+        let talk = RoutingScene(name: "Talk", capturing: graph)
+        graph.scenes = [talk]
+        graph.activeScene = talk.id
+
+        // Moving a node, naming it and changing or switching off Calibration leave the setup in its scene.
+        let micIndex = try XCTUnwrap(graph.nodes.firstIndex { $0.id == mic.id })
+        graph.nodes[micIndex].x += 140
+        graph.nodes[micIndex].name = "Desk Mic"
+        let phonesIndex = try XCTUnwrap(graph.nodes.firstIndex { $0.id == phones.id })
+        graph.nodes[phonesIndex].setCalibration(CalibrationProfile(name: "New Cans", preset: preset))
+        graph.nodes[phonesIndex].effects[0].bypass = true
+        let now = try XCTUnwrap(graph.nodes[phonesIndex].calibrationEffect)
+        XCTAssertTrue(Scenes.isCurrent(talk, in: graph))
+        XCTAssertEqual(Scenes.current(in: graph), talk.id)
+        XCTAssertNil(Scenes.changed(in: graph))
+
+        // A level that changes takes the setup out of it: the active scene shows as changed.
+        graph.nodes[micIndex].gainDB = -6
+        XCTAssertNil(Scenes.current(in: graph))
+        XCTAssertEqual(Scenes.changed(in: graph), talk.id)
+
+        // Going back to it brings the level back; the place, the name and Calibration stay as they are now.
+        var back = graph
+        Scenes.apply(talk, to: &back, inventory: inventory)
+        let backMic = try XCTUnwrap(back.node(mic.id))
+        XCTAssertEqual(backMic.gainDB, 0)
+        XCTAssertEqual(backMic.x, graph.nodes[micIndex].x)
+        XCTAssertEqual(backMic.name, "Desk Mic")
+        XCTAssertEqual(back.node(phones.id)?.calibrationEffect, now)
+        XCTAssertEqual(Scenes.current(in: back), talk.id)
+        XCTAssertNil(Scenes.changed(in: back))
+
+        // The headphones put back as a new node without Calibration: the scene's headphones stay without it.
+        var replaced = graph
+        replaced.removeNode(phones.id)
+        let plain = Node(kind: .defaultOutput, x: CanvasColumn.outputs, y: 200, canvas: Demo.chat.id)
+        replaced.nodes.append(plain)
+        Scenes.apply(talk, to: &replaced, inventory: inventory)
+        XCTAssertNil(replaced.node(phones.id)?.calibrationEffect)
+        XCTAssertEqual(replaced.node(phones.id)?.y, 60, "a node that isn't there now takes the scene's place")
+
+        // Headphones the scene brings back, with none there now, have the Calibration they had.
+        var removed = graph
+        removed.removeNode(phones.id)
+        Scenes.apply(talk, to: &removed, inventory: inventory)
+        XCTAssertEqual(removed.node(phones.id)?.calibrationEffect?.calibration, saved)
+    }
+
+    func testTheActiveSceneWinsAmongScenesThatMatch() throws {
+        var (graph, _, _, _) = setup()
+        let first = RoutingScene(name: "First", capturing: graph), second = RoutingScene(name: "Second", capturing: graph)
+        graph.scenes = [first, second]
+        XCTAssertEqual(Scenes.current(in: graph), first.id)
+        graph.activeScene = second.id
+        XCTAssertEqual(Scenes.current(in: graph), second.id)
+        XCTAssertNil(Scenes.changed(in: graph))
+        // No active scene: a changed setup shows no scene at all.
+        graph.activeScene = nil
+        graph.virtualDevices[0].outputVolume = 0.3
+        XCTAssertNil(Scenes.current(in: graph))
+        XCTAssertNil(Scenes.changed(in: graph))
+    }
+
+    func testSchema9FilesLoadUnchangedAndTheActiveSceneIsKept() throws {
+        var (graph, _, _, _) = setup()
+        graph.scenes = [RoutingScene(name: "Talk", capturing: graph)]
+        graph.schema = 9
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let old = try encoder.encode(graph)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("junction-schema10-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = Store(folder: folder)
+        try old.write(to: store.graphURL)
+        var loaded = try XCTUnwrap(store.load())
+        XCTAssertEqual(loaded.schema, Graph.currentSchema)
+        XCTAssertNil(loaded.activeScene)
+        loaded.schema = 9
+        XCTAssertEqual(loaded, graph, "nothing else changes")
+        XCTAssertEqual(try encoder.encode(loaded), old)
+
+        var current = graph
+        current.schema = Graph.currentSchema
+        current.activeScene = current.scenes[0].id
+        try store.save(current)
+        XCTAssertEqual(store.load()?.activeScene, current.scenes[0].id)
+        // An active scene that is gone (edited by hand) is dropped on load.
+        current.activeScene = UUID()
+        try store.save(current)
+        XCTAssertNil(store.load()?.activeScene)
     }
 
     func testScenesAreSavedInSchema4AndOlderFilesHaveNone() throws {

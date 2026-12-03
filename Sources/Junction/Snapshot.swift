@@ -228,6 +228,7 @@ enum Demo {
         if let index = recordingOnly.nodes.firstIndex(where: { $0.id == recordingMic.id }) { recordingOnly.nodes[index].gainDB = 3 }
         graph.scenes = [RoutingScene(name: "Streaming", capturing: graph),
                         RoutingScene(name: "Recording Only", capturing: recordingOnly)]
+        graph.activeScene = graph.scenes[0].id
         // A made-up controller: a fader on the mic's level, a pad muting System Audio, a button bypassing the
         // gate, and program changes switching the scenes.
         let micCable = graph.cables[2]
@@ -538,6 +539,17 @@ enum Snapshot {
                 NSApp.appearance = NSAppearance(named: appearance)
                 try? await Task.sleep(for: .milliseconds(800))
                 captureMenu("Routing", folder, "scene-menu-\(suffix)")
+            }
+            // The same menu once a level changed since switching to Streaming: it shows as changed, with Update.
+            if wanted("scene-changed"), let index = model.graph.cables.indices.first {
+                let saved = model.graph
+                model.graph.cables[index].gainDB -= 6
+                for (appearance, suffix) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+                    NSApp.appearance = NSAppearance(named: appearance)
+                    try? await Task.sleep(for: .milliseconds(800))
+                    captureMenu("Routing", folder, "scene-changed-\(suffix)")
+                }
+                model.graph = saved
             }
 
             let demoInventory = model.inventory, demoStatuses = model.statuses, demoMeters = model.meters

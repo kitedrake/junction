@@ -2101,17 +2101,24 @@ final class AppModel {
 
     // MARK: Scenes
 
-    /// Saves the current setup as a new scene.
+    /// Saves the current setup as a new scene, which becomes the active one.
     func addScene(named name: String) {
         let scene = RoutingScene(name: sceneName(name), capturing: graph)
-        edit("New Scene") { $0.scenes.append(scene) }
+        edit("New Scene") { graph in
+            graph.scenes.append(scene)
+            graph.activeScene = scene.id
+        }
     }
 
-    /// Replaces a scene with the current setup.
+    /// Replaces a scene with the current setup; it becomes the active one.
     func updateScene(_ id: UUID) {
-        edit("Update Scene") { graph in
+        let name = graph.scenes.first { $0.id == id }?.name ?? "Scene"
+        if edit("Update \(name)", { graph in
             guard let index = graph.scenes.firstIndex(where: { $0.id == id }) else { return }
             graph.scenes[index] = RoutingScene(id: id, name: graph.scenes[index].name, capturing: graph)
+            graph.activeScene = id
+        }) {
+            note("Updated scene \(name) from the current setup")
         }
     }
 
@@ -2125,7 +2132,10 @@ final class AppModel {
 
     func deleteScene(_ id: UUID) {
         let name = graph.scenes.first { $0.id == id }?.name ?? "Scene"
-        edit("Delete \(name)") { $0.scenes.removeAll { $0.id == id } }
+        edit("Delete \(name)") { graph in
+            graph.scenes.removeAll { $0.id == id }
+            if graph.activeScene == id { graph.activeScene = nil }
+        }
     }
 
     /// Switches to a scene (one undo step). Only canvases that differ change, so the router rebuilds, cross-faded,
@@ -2139,7 +2149,10 @@ final class AppModel {
     }
 
     /// The scene the setup is in right now, if any.
-    var currentScene: UUID? { graph.scenes.first { Scenes.isCurrent($0, in: graph) }?.id }
+    var currentScene: UUID? { Scenes.current(in: graph) }
+
+    /// The scene last switched to, saved or updated, when the setup has changed since (see `Scenes.changed`).
+    var changedScene: UUID? { Scenes.changed(in: graph) }
 
     private func sceneName(_ name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
