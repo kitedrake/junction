@@ -79,20 +79,28 @@ extension Graph {
     }
 
     /// The Effects node holding a source's, the virtual device's or an output's effects: for a source, one its cables
-    /// go into that nothing else feeds; for the device or an output, one that plays into it and nothing else; for a node
-    /// wired to nothing, the Effects node made for it, if it is wired to nothing too. The one made for it comes first.
+    /// go into that nothing else feeds; for an output, one that plays into it and nothing else; for the device, one
+    /// that plays into it and nothing else, that the whole mix goes through (every cable into the device comes from it)
+    /// and that isn't what a single source plays through; for a node wired to nothing, the Effects node made for it,
+    /// if it is wired to nothing too. The one made for a node comes first; one made for another node is never its.
     public func attachedEffects(of id: UUID) -> Node? {
         guard let holder = node(id), !holder.isProcessing, let canvas = holder.canvas else { return nil }
         let preferred = Self.effectsNodeID(id)
-        let isSource = Self.feedsDevice(holder, device: deviceNode(canvas)?.id, cables: cables,
-                                        info: NodeInfo(graph: self, inventory: Inventory()))
+        let device = deviceNode(canvas)?.id
+        let isSource = id != device && Self.feedsDevice(holder, device: device, cables: cables,
+                                                        info: NodeInfo(graph: self, inventory: Inventory()))
         let ends = Set(cables.filter { isSource ? $0.from.node == id : $0.to.node == id }
             .map { isSource ? $0.to.node : $0.from.node })
+        let madeForOthers = Set(nodes(on: canvas).filter { $0.id != id && !$0.isProcessing }.map { Self.effectsNodeID($0.id) })
         let candidates = ends.compactMap(node).filter { effects in
-            effects.isEffects && cables.allSatisfy { cable in
+            guard effects.isEffects, !madeForOthers.contains(effects.id), cables.allSatisfy({ cable in
                 isSource ? (cable.to.node != effects.id || cable.from.node == id)
                          : (cable.from.node != effects.id || cable.to.node == id)
-            }
+            }) else { return false }
+            guard id == device, effects.id != preferred else { return true }
+            let feeders = Set(cables.filter { $0.to.node == effects.id }.map(\.from.node))
+            let singleSource = feeders.count == 1 && feeders.first.flatMap(node).map { !$0.isProcessing } == true
+            return !singleSource && cables.allSatisfy { $0.to.node != id || $0.from.node == effects.id }
         }
         if let made = candidates.first(where: { $0.id == preferred }) { return made }
         if let first = candidates.sorted(by: { ($0.y, $0.x) < ($1.y, $1.x) }).first { return first }

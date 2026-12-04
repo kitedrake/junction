@@ -129,13 +129,14 @@ private struct ChannelStrip: View {
 }
 
 /// A strip's effect chain: each effect with its bypass, and a menu to add more (the inspector edits their settings).
-/// A source's, the device's or an output's are those of the Effects node attached to it.
+/// Only an Effects node's strip lists effects; a source's, the device's or an output's names the Effects node it
+/// plays through, whose own strip lists them, and Add Effect adds to that one.
 private struct StripEffects: View {
     @Environment(AppModel.self) private var model
     let node: Node
 
-    /// The node holding the chain.
-    private var chain: Node { model.effectsNode(for: node.id) ?? node }
+    /// The Effects node a source, the device or an output plays through.
+    private var attached: Node? { node.isEffects ? nil : model.graph.attachedEffects(of: node.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -147,8 +148,18 @@ private struct StripEffects: View {
                             self.calibration(calibration, outputs: item.outputs)
                         }
                     }
-                    ForEach(chain.effects) { effect in
+                    ForEach(node.effects) { effect in
                         chip(effect)
+                    }
+                    if let attached {
+                        let title = model.info.title(attached)
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Image(systemName: "fx").font(.system(size: 8, weight: .semibold))
+                            Text("Through \(title)").lineLimit(2)
+                        }
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .help("Its effects are on the \(title) strip")
                     }
                 }
             }
@@ -161,7 +172,9 @@ private struct StripEffects: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            .help("Add an effect to \(model.info.title(node))")
+            .help(attached.map { "Add an effect to \(model.info.title($0))" }
+                  ?? (node.isEffects ? "Add an effect to \(model.info.title(node))"
+                                     : "Add an effect to \(model.info.title(node)): it puts an Effects item in"))
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -197,7 +210,7 @@ private struct StripEffects: View {
 
     private func chip(_ effect: Effect) -> some View {
                         Button {
-                            model.setEffectBypass(effect.id, in: chain.id, !effect.bypass)
+                            model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
                         } label: {
                             HStack(spacing: 4) {
                                 Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)

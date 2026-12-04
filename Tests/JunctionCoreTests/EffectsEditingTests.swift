@@ -61,6 +61,49 @@ final class EffectsEditingTests: XCTestCase {
         return Setup(graph: graph, inventory: inventory, device: device, mic: mic, system: system, discord: discord, desk: desk)
     }
 
+    /// A source's Effects node isn't the device's, even when the whole mix goes through it, so the device's strip and
+    /// inspector don't show its effects; Add Effect on the device puts one in for the whole mix. An output's isn't the
+    /// device's either.
+    func testEachEffectsNodeBelongsToOneNode() throws {
+        var setup = setup()
+        let mic = setup.mic.id
+        setup.graph.cables.removeAll { $0.from.node == mic }  // system audio alone into the device
+        let limiter = Effect(.limiter)
+        let fx = try XCTUnwrap(Editing.addEffect(limiter, to: setup.system.id, graph: &setup.graph, inventory: setup.inventory))
+        XCTAssertEqual(setup.graph.attachedEffects(of: setup.system.id)?.id, fx)
+        XCTAssertNil(setup.graph.attachedEffects(of: setup.device.id), "system audio's, though the whole mix goes through it")
+
+        // The same with one dragged in from the sidebar (an ID of its own).
+        var dragged = setup.graph
+        let other = UUID()
+        for index in dragged.nodes.indices where dragged.nodes[index].id == fx { dragged.nodes[index].id = other }
+        for index in dragged.cables.indices {
+            if dragged.cables[index].from.node == fx { dragged.cables[index].from.node = other }
+            if dragged.cables[index].to.node == fx { dragged.cables[index].to.node = other }
+        }
+        XCTAssertEqual(dragged.attachedEffects(of: setup.system.id)?.id, other)
+        XCTAssertNil(dragged.attachedEffects(of: setup.device.id))
+
+        let gain = Effect(.gain)
+        let mix = try XCTUnwrap(Editing.addEffect(gain, to: setup.device.id, graph: &setup.graph, inventory: setup.inventory))
+        XCTAssertEqual(mix, Graph.effectsNodeID(setup.device.id))
+        XCTAssertEqual(setup.graph.node(fx)?.effects, [limiter], "system audio's chain is untouched")
+        XCTAssertEqual(setup.graph.node(mix)?.effects, [gain])
+        XCTAssertEqual(setup.graph.attachedEffects(of: setup.device.id)?.id, mix)
+        XCTAssertEqual(setup.graph.attachedEffects(of: setup.system.id)?.id, fx, "the device's isn't system audio's")
+        XCTAssertTrue(setup.graph.cables.contains { $0.from.node == fx && $0.to.node == mix })
+        setup.assertTidy()
+
+        // A device with nothing wired in, playing to an output through an Effects node.
+        var silent = self.setup()
+        let out = try XCTUnwrap(Editing.addEffect(Effect(.gain), to: silent.desk.id, graph: &silent.graph,
+                                                  inventory: silent.inventory))
+        let device = silent.device.id
+        silent.graph.cables.removeAll { $0.to.node == device }
+        XCTAssertEqual(silent.graph.attachedEffects(of: silent.desk.id)?.id, out)
+        XCTAssertNil(silent.graph.attachedEffects(of: silent.device.id), "the desk's, not the device's")
+    }
+
     func testAddEffectPutsAnEffectsNodeAfterASourceAndReusesIt() throws {
         var setup = setup()
         let before = setup.heard()

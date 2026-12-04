@@ -446,9 +446,10 @@ device, each Effects item after it, then each output:
   1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
   the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
-- The **effects** box lists the chain (a source's, the device's or an output's is that of its Effects item): click an
-  effect to bypass it or turn it back on, and **Add Effect** to add one. Click
-  the strip's name to edit the effects' settings in the inspector. An output's strip has a chip for each
+- The **effects** box of an Effects item's strip lists its chain: click an effect to bypass it or turn it back on, and
+  **Add Effect** to add one. A source's, the device's or an output's strip only names the Effects item it plays
+  through (each effect is listed once, on that item's strip); its **Add Effect** adds to that item, or puts one in.
+  Click the strip's name to edit the effects' settings in the inspector. An output's strip has a chip for each
   calibration playing into it: click it to open the Calibration view, right-click it to
   turn the calibration off or on. Calibrations have no strip of their own; their level is the cables' and **Amount**.
 
