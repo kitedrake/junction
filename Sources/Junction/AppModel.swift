@@ -2483,6 +2483,9 @@ final class AppModel {
     /// The shown canvas's strips (see `Mixer.strips`).
     var mixerStrips: [MixerStrip] { canvas.map { Mixer.strips(on: $0, graph: graph, inventory: inventory) } ?? [] }
 
+    /// The Effects nodes each mixer strip shows as insert boxes (see `Mixer.inserts`).
+    var mixerInserts: [UUID: [UUID]] { canvas.map { Mixer.inserts(on: $0, graph: graph) } ?? [:] }
+
     /// The shown canvas's monitor, if it has one.
     var monitor: MonitorMix? { canvas.flatMap(graph.monitor(for:)) }
 

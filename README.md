@@ -101,9 +101,9 @@ without your voice chat, step by step.
   holding up the audio thread is offered for bypass; each destination counts its overloads. A plugin that isn't
   installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
   plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
-- **Mixer** (⌘2): the shown canvas as channel strips, one per source, Effects node, the device and each output, with faders, pan,
-  mute, solo, meters and effects (an output's calibration chips open the Calibration view), editing the same graph as
-  the canvas; plus a **headphone monitor** per device with
+- **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
+  mute, solo, meters and inserts (each Effects node once, on the strip it belongs to; an output's calibration chips
+  open the Calibration view), editing the same graph as the canvas; plus a **headphone monitor** per device with
   its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
 - **Navigation**: zoom about the pointer with a pinch or ⌘-scroll, or with ⌘+, ⌘−, ⌘0 (actual size) and ⌥⌘0 (fit);
   scroll or drag empty canvas to move around. A minimap shows the whole canvas and where you are; click it to go
@@ -241,10 +241,10 @@ routing in the background it keeps working after Junction quits.
 
 **View › Show Mixer** (⌘2, or the Canvas/Mixer switch in the toolbar) shows a device's canvas as a mixing desk: a
 strip per source, the device and each output, with a fader, pan where the cables have a left and a right, mute, solo,
-meters and the effect chain. It edits the same levels, mutes, cables and effects as the canvas (⌘1 goes back). The
-**Monitor** strip plays the device's sources on headphones or speakers at levels of its own, before their faders, so
-you can hear yourself differently from the stream. **S** on a strip, or **Listen on Monitor** in a port's context
-menu on the canvas, sends just that to the monitor, without changing the device's mix.
+meters and the Effects nodes it plays through. It edits the same levels, mutes, cables and effects as the canvas (⌘1
+goes back). The **Monitor** strip plays the device's sources on headphones or speakers at levels of its own, before
+their faders, so you can hear yourself differently from the stream. **S** on a strip, or **Listen on Monitor** in a
+port's context menu on the canvas, sends just that to the monitor, without changing the device's mix.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mixer-light.png">
@@ -562,7 +562,7 @@ silent), check every wiring refusal and the loop guard through a calibration, br
 calibration goes, and convert schema 10 setups (renumbered profiles, MIDI, scenes still current, the same result
 twice). The Effects-node tests cover sub-mixes, chains on either side, idle cables, every shape rule, the loop
 guard through processing nodes, random wiring checked against both the editor's rules and Tidy Up, removal,
-monitors, the router's bus chains, Add Effect, dropping one on a cable, the mixer's strips, and schema 12 conversions
+monitors, the router's bus chains, Add Effect, dropping one on a cable, the mixer's inserts, and schema 12 conversions
 (every kind of node, scenes, the same result twice, paste). The kernel tests mix into buses in order, glide their
 routes, refuse a route back to a bus that already ran and keep buses silent for oversized cycles; the stress test
 swaps bus chains while rendering. The engine tests drive chains with a

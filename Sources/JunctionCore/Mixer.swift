@@ -2,8 +2,8 @@ import Foundation
 
 // The mixer: another view of one virtual device's canvas, a channel strip per source, the device and each output.
 // It has no state of its own: a strip's fader and mute are its node's level and mute, its pan the levels of the
-// node's cables into (or out of) the device's first two channels, and its effects the node's chain. So the mixer
-// and the canvas always edit the same graph.
+// node's cables into (or out of) the device's first two channels, and its insert boxes the Effects nodes that belong
+// to it (`Mixer.inserts`). So the mixer and the canvas always edit the same graph.
 //
 // Each device can also have a headphone monitor (`MonitorMix`): another output, fed from the device's sources with
 // its own levels, that the planner adds as one more sink. Solo/listen on a port sends just that port to the monitor
@@ -100,19 +100,15 @@ public struct MixerStrip: Identifiable, Equatable, Sendable {
 }
 
 public enum Mixer {
-    /// The strips of a canvas: its sources (top to bottom, as on the canvas), the Effects nodes before the device, the
-    /// device, the Effects nodes after it, then its outputs. Nodes not wired to the device yet count by their sides:
-    /// something with outputs only is a source, an Effects node wired to neither side goes with the sources.
-    /// Calibrations have none: an output shows the ones it plays through.
+    /// The strips of a canvas: its sources (top to bottom, as on the canvas), the device, then its outputs. Nodes not
+    /// wired to the device yet count by their sides: something with outputs only is a source. Effects nodes and
+    /// calibrations have none: each strip shows the Effects nodes that belong to it (`inserts`) and an output the
+    /// calibrations it plays through.
     public static func strips(on canvas: UUID, graph: Graph, inventory: Inventory) -> [MixerStrip] {
         guard let device = graph.deviceNode(canvas) else { return [] }
         let info = NodeInfo(graph: graph, inventory: inventory)
-        var sources: [Node] = [], outputs: [Node] = [], before: [Node] = [], after: [Node] = []
-        for node in graph.nodes(on: canvas) where node.id != device.id && !node.isCalibration {
-            if node.isEffects {
-                if graph.side(of: node.id).contains(.output) { after.append(node) } else { before.append(node) }
-                continue
-            }
+        var sources: [Node] = [], outputs: [Node] = []
+        for node in graph.nodes(on: canvas) where node.id != device.id && !node.isProcessing {
             switch role(of: node, device: device, graph: graph, info: info) {
             case .source: sources.append(node)
             case .output: outputs.append(node)
@@ -127,8 +123,50 @@ public enum Mixer {
                               ports: (0..<channels).map { PortRef(node: node.id, channel: $0) },
                               hasPan: role != .device && panCables(node.id, graph: graph) != nil)
         }
-        return (sources.sorted(by: byPlace) + before.sorted(by: byPlace)).map { strip($0, .source) }
-            + [strip(device, .device)] + (after.sorted(by: byPlace) + outputs.sorted(by: byPlace)).map { strip($0, .output) }
+        return sources.sorted(by: byPlace).map { strip($0, .source) } + [strip(device, .device)]
+            + outputs.sorted(by: byPlace).map { strip($0, .output) }
+    }
+
+    /// The Effects nodes each strip shows as insert boxes, by strip node, in the order sound goes through them; each
+    /// one is on one strip.
+    /// After the device: on the output it plays into (the device's while it plays into none yet). Before it: on the
+    /// one source it processes (through other Effects nodes too), else on the device's (a sub-mix of several sources,
+    /// or of none yet). One wired to neither side is only on the canvas.
+    public static func inserts(on canvas: UUID, graph: Graph) -> [UUID: [UUID]] {
+        guard let device = graph.deviceNode(canvas) else { return [:] }
+        var depths: [UUID: Int] = [:]
+        /// How many processing nodes are upstream of a node, on its longest way in.
+        func depth(_ id: UUID, _ seen: Set<UUID>) -> Int {
+            if let known = depths[id] { return known }
+            let feeders = Set(graph.cables.filter { $0.to.node == id }.map(\.from.node))
+                .filter { !seen.contains($0) && graph.node($0)?.isProcessing == true }
+            let value = feeders.map { depth($0, seen.union([id])) + 1 }.max() ?? 0
+            depths[id] = value
+            return value
+        }
+        var result: [UUID: [Node]] = [:], after: Set<UUID> = []
+        for node in graph.nodes(on: canvas) where node.isEffects {
+            let sides = graph.side(of: node.id)
+            let strip: UUID
+            if sides.contains(.output) {
+                after.insert(node.id)
+                let outs = Set(graph.cables.filter { $0.from.node == node.id }.map(\.from))
+                let reached = Set(outs.flatMap { graph.destinations(of: $0) }.map(\.node))
+                strip = reached.count == 1 ? reached.first! : device.id
+            } else if sides.contains(.source) {
+                let ins = Set(graph.cables.filter { $0.to.node == node.id }.map(\.to))
+                let sources = Set(ins.flatMap { graph.origins(of: $0) }.map(\.port.node))
+                strip = sources.count == 1 ? sources.first! : device.id
+            } else {
+                continue
+            }
+            result[strip, default: []].append(node)
+        }
+        // Before the device, then after it; upstream first, then as on the canvas.
+        func key(_ node: Node) -> (Int, Int, Double, Double) {
+            (after.contains(node.id) ? 1 : 0, depth(node.id, []), node.y, node.x)
+        }
+        return result.mapValues { nodes in nodes.sorted { key($0) < key($1) }.map(\.id) }
     }
 
     static func role(of node: Node, device: Node, graph: Graph, info: NodeInfo) -> StripRole {

@@ -30,7 +30,7 @@ struct MixerView: View {
 
 enum StripMetrics {
     static let width: CGFloat = 112
-    static let effectsHeight: CGFloat = 66
+    static let effectsHeight: CGFloat = 80
 }
 
 private struct ChannelStrip: View {
@@ -128,38 +128,25 @@ private struct ChannelStrip: View {
     }
 }
 
-/// A strip's effect chain: each effect with its bypass, and a menu to add more (the inspector edits their settings).
-/// Only an Effects node's strip lists effects; a source's, the device's or an output's names the Effects node it
-/// plays through, whose own strip lists them, and Add Effect adds to that one.
+/// A strip's inserts: the calibrations an output plays through, then a box per Effects node that belongs to the strip
+/// (see `Mixer.inserts`) with its effects, and a menu to add more (the inspector edits their settings).
 private struct StripEffects: View {
     @Environment(AppModel.self) private var model
     let node: Node
 
-    /// The Effects node a source, the device or an output plays through.
-    private var attached: Node? { node.isEffects ? nil : model.graph.attachedEffects(of: node.id) }
-
     var body: some View {
+        let inserts = (model.mixerInserts[node.id] ?? []).compactMap(model.node)
+        let attached = model.graph.attachedEffects(of: node.id)
         VStack(alignment: .leading, spacing: 2) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    // The calibrations an output plays through come first: they run before its own effects.
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(model.graph.calibrationNodes(feeding: node.id), id: \.node.id) { item in
                         if let calibration = item.node.calibrationID.flatMap(model.graph.calibration) {
                             self.calibration(calibration, outputs: item.outputs)
                         }
                     }
-                    ForEach(node.effects) { effect in
-                        chip(effect)
-                    }
-                    if let attached {
-                        let title = model.info.title(attached)
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Image(systemName: "fx").font(.system(size: 8, weight: .semibold))
-                            Text("Through \(title)").lineLimit(2)
-                        }
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .help("Its effects are on the \(title) strip")
+                    ForEach(inserts) { effects in
+                        InsertBox(effects: effects)
                     }
                 }
             }
@@ -173,8 +160,7 @@ private struct StripEffects: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             .help(attached.map { "Add an effect to \(model.info.title($0))" }
-                  ?? (node.isEffects ? "Add an effect to \(model.info.title(node))"
-                                     : "Add an effect to \(model.info.title(node)): it puts an Effects item in"))
+                  ?? "Add an effect to \(model.info.title(node)): it puts an Effects item in")
         }
         .padding(5)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,23 +193,65 @@ private struct StripEffects: View {
         .accessibilityValue(off ? "Off" : "On")
         .accessibilityHint("Opens the Calibration view")
     }
+}
+
+/// One Effects node in a strip: its name (click to edit it in the inspector; muted shows a crossed speaker), then its
+/// effects (click one to bypass it or turn it back on).
+private struct InsertBox: View {
+    @Environment(AppModel.self) private var model
+    let effects: Node
+
+    var body: some View {
+        let title = model.info.title(effects)
+        VStack(alignment: .leading, spacing: 1) {
+            Button {
+                model.selection = .node(effects.id)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "fx").font(.system(size: 8, weight: .semibold))
+                    Text(title).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if effects.isMuted {
+                        Image(systemName: "speaker.slash.fill").font(.system(size: 8)).foregroundStyle(.red)
+                    }
+                }
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("\(title)\(effects.isMuted ? " (muted)" : ""): edit it in the inspector")
+            .contextMenu {
+                Menu("Add Effect") { AddEffectItems(node: effects.id) }
+            }
+            .accessibilityLabel("Effects item: \(title)")
+            .accessibilityValue(effects.isMuted ? "Muted" : "")
+            ForEach(effects.effects) { effect in
+                chip(effect)
+            }
+        }
+        .padding(3)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 4).strokeBorder(NodeStyle.tint(effects.kind).opacity(0.5)))
+        .opacity(effects.isMuted ? 0.7 : 1)
+    }
 
     private func chip(_ effect: Effect) -> some View {
-                        Button {
-                            model.setEffectBypass(effect.id, in: node.id, !effect.bypass)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
-                                Text(effect.title).lineLimit(1).strikethrough(effect.bypass)
-                                Spacer(minLength: 0)
-                            }
-                            .font(.system(size: 10))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(effect.bypass ? "\(effect.title) is bypassed: click to turn it on" : "Click to bypass \(effect.title)")
-                        .accessibilityLabel(effect.title)
-                        .accessibilityValue(effect.bypass ? "Bypassed" : "On")
+        Button {
+            model.setEffectBypass(effect.id, in: effects.id, !effect.bypass)
+        } label: {
+            HStack(spacing: 4) {
+                Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
+                Text(effect.title).lineLimit(1).strikethrough(effect.bypass)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 10))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(effect.bypass ? "\(effect.title) is bypassed: click to turn it on" : "Click to bypass \(effect.title)")
+        .accessibilityLabel(effect.title)
+        .accessibilityValue(effect.bypass ? "Bypassed" : "On")
     }
 }
 

@@ -432,8 +432,8 @@ existed: the node then shows a yellow triangle, and you should set both to the s
 ### The mixer
 
 Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see the device's canvas as a mixing desk.
-**Canvas** (⌘1) goes back. Each source has a strip on the left, then each Effects item before the device, the virtual
-device, each Effects item after it, then each output:
+**Canvas** (⌘1) goes back. Each source has a strip on the left, then the virtual device, then each output. Effects
+items and calibrations have no strips: they show inside the strips they belong to.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/mixer-light.png">
@@ -446,12 +446,14 @@ device, each Effects item after it, then each output:
   1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
   the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
-- The **effects** box of an Effects item's strip lists its chain: click an effect to bypass it or turn it back on, and
-  **Add Effect** to add one. A source's, the device's or an output's strip only names the Effects item it plays
-  through (each effect is listed once, on that item's strip); its **Add Effect** adds to that item, or puts one in.
-  Click the strip's name to edit the effects' settings in the inspector. An output's strip has a chip for each
-  calibration playing into it: click it to open the Calibration view, right-click it to
-  turn the calibration off or on. Calibrations have no strip of their own; their level is the cables' and **Amount**.
+- The **inserts** box shows each Effects item once, on the strip it belongs to, in the order the sound goes through
+  them: an item after the device on the output it plays into (a speakers item and a headphones item on one interface
+  both show on its strip), an item before the device on the source it processes, and one that mixes several sources
+  on the device's strip. Click an effect to bypass it or turn it back on; click the item's name to edit it in the
+  inspector (its level, mute and MIDI button are there and on the canvas; a crossed speaker means it's muted).
+  **Add Effect** adds to the strip's own Effects item, or puts one in. An output's strip also has a chip for each
+  calibration playing into it: click it to open the Calibration view, right-click it to turn the calibration off or
+  on.
 
 Everything you change in the mixer changes the canvas, and the other way round, with the same undo.
 
@@ -465,8 +467,8 @@ and still hear it, or leave the music out of your headphones while the stream ke
 fader, mute and meters. It hears sources before their effects, and before the levels and mutes of Effects items and
 calibrations.
 
-**S** (solo) on any strip sends just that item to the monitor instead of its mix: a source, what goes into an Effects
-item (before its effects), the device's own sound (what apps recording it hear), or what an output receives. You can also right-click any channel on the canvas and
+**S** (solo) on any strip sends just that item to the monitor instead of its mix: a source, the device's own sound
+(what apps recording it hear), or what an output receives. You can also right-click any channel on the canvas and
 choose **Listen on Monitor** to hear that one channel alone. Solo and listen never change the device's mix or what
 your outputs play. Click **S** again, or **Stop Listening** in the Monitor strip, to go back to the monitor's mix.
 Solo isn't kept when Junction restarts, and scenes don't change the monitor.
