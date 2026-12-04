@@ -237,8 +237,9 @@ public enum Planner {
             var pending: [(cable: Cable, origin: Origin, gain: Float, feed: UUID?)] = []
 
             // A calibration node isn't a sink: what goes into it from the device plays here, through it. Each cable out
-            // of it becomes one per device channel going into its channel, at both cables' levels (with the cable out's
-            // ID), and its correction runs after the mix on the output channels it plays.
+            // of it becomes one per device channel going into its channel, at both cables' levels and the node's own
+            // (its mute silences it; a dry monitor hears it anyway, as with any source), with the cable out's ID; its
+            // correction runs after the mix on the output channels it plays.
             var items: [(cable: Cable, extra: Float, feed: UUID?)] = []
             var stages: [UUID: [Int]] = [:]
             for cable in cables {
@@ -251,9 +252,10 @@ public enum Planner {
                     plan.idleCables.insert(cable.id)
                     continue
                 }
+                let through = dry ? 1 : from.isMuted ? 0 : Gain.linear(from.gainDB)
                 for feed in feeds {
                     items.append((Cable(id: cable.id, from: feed.from, to: cable.to, gainDB: feed.gainDB),
-                                  Gain.linear(cable.gainDB), feed.id))
+                                  through * Gain.linear(cable.gainDB), feed.id))
                 }
                 if !dry {
                     stages[calibration, default: Array(repeating: -1, count: sinkDevice.outputChannels)][cable.to.channel]

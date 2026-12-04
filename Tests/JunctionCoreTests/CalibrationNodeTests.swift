@@ -151,6 +151,16 @@ final class CalibrationNodeTests: XCTestCase {
         muted.nodes[deviceIndex].isMuted = true
         XCTAssertEqual(gain(muted, output: 0), 0)
 
+        // So does muting the calibration node (its speaker button), on every channel it plays, and only there.
+        muted = setup.graph
+        let nodeIndex = try XCTUnwrap(muted.nodes.firstIndex { $0.id == node.id })
+        muted.nodes[nodeIndex].isMuted = true
+        XCTAssertEqual(gain(muted, output: 0), 0)
+        XCTAssertEqual(gain(muted, output: 1), 0)
+        XCTAssertEqual(gain(muted, output: 2), 1, "outputs it doesn't play keep their sound")
+        muted.nodes[nodeIndex].isMuted = false
+        XCTAssertEqual(try XCTUnwrap(gain(muted, output: 0)), Gain.linear(-9), accuracy: 1e-5)
+
         // Taking the calibration away wires the device straight to the outputs at both cables' levels together:
         // the same sound, uncorrected.
         let with = routes(setup.graph, setup.inventory, into: setup.output.id)
