@@ -77,11 +77,14 @@ extension Graph {
     /// Where a calibration is placed: its nodes on the canvases (not in scenes).
     public func placements(of id: UUID) -> [Node] { nodes.filter { $0.calibrationID == id } }
 
-    /// An output's channels that play a calibration: output channel → the calibration node's channel feeding it.
+    /// An output's channels that play a calibration (through Effects nodes after it, if any): output channel → the
+    /// channel of the calibration node nearest the output that plays into it.
     public func calibratedChannels(of output: UUID) -> [Int: PortRef] {
         var result: [Int: PortRef] = [:]
-        for cable in cables where cable.to.node == output && node(cable.from.node)?.isCalibration == true {
-            result[cable.to.channel] = cable.from
+        for cable in cables where node(cable.from.node)?.isCalibration == true {
+            for reached in destinations(of: cable.from, throughCalibrations: false) where reached.node == output {
+                result[reached.channel] = cable.from
+            }
         }
         return result
     }
@@ -97,18 +100,20 @@ extension Graph {
         return order.compactMap { id in node(id).map { ($0, outputs[id] ?? []) } }
     }
 
-    /// Where a calibration plays: the first of its nodes that plays into an output (one on `canvas` first, when given),
-    /// that output, and the output channel each of its channels plays (nil for a channel wired nowhere). Nil when no
+    /// Where a calibration plays: the first of its nodes that plays into an output (one on `canvas` first, when given;
+    /// through Effects nodes after it, if any), that output, and the output channel each of its channels plays (nil for
+    /// a channel wired nowhere). Nil when no
     /// node of it plays anywhere.
     public func calibrationWiring(_ id: UUID, preferring canvas: UUID? = nil) -> (node: Node, output: Node, channels: [Int?])? {
         guard let calibration = calibration(id) else { return nil }
         let placed = placements(of: id)
         for placement in placed.filter({ $0.canvas == canvas }) + placed.filter({ $0.canvas != canvas }) {
-            let outs = cables.filter { $0.from.node == placement.id }.sorted { ($0.from.channel, $0.to.channel) < ($1.from.channel, $1.to.channel) }
-            guard let first = outs.first, let output = node(first.to.node) else { continue }
-            let channels = (0..<calibration.channels).map { k in
-                outs.first { $0.from.channel == k && $0.to.node == output.id }?.to.channel
+            let reached = (0..<calibration.channels).map { k in
+                destinations(of: PortRef(node: placement.id, channel: k), throughCalibrations: false)
+                    .sorted { $0.channel < $1.channel }
             }
+            guard let first = reached.lazy.compactMap(\.first).first, let output = node(first.node) else { continue }
+            let channels = reached.map { ports in ports.first { $0.node == output.id }?.channel }
             return (placement, output, channels)
         }
         return nil

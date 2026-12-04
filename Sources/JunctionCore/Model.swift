@@ -348,7 +348,9 @@ public struct Graph: Codable, Equatable, Sendable {
     /// node between the virtual device and an output (`NodeKind.calibration`) standing for one of the graph's
     /// calibrations (`calibrations`: each one's correction, On, Amount, name and channels; absent in older files, which
     /// means none), no longer an effect; `upgrade` turns older files' Calibration effects into calibrations and nodes.
-    public static let currentSchema = 11
+    /// 12: Effects nodes (`NodeKind.effects`) hold effects, between sources and the virtual device or between the device
+    /// and outputs, and other nodes hold none; `upgrade` turns older files' node effects into Effects nodes.
+    public static let currentSchema = 12
     public var schema = Graph.currentSchema
     public var virtualDevices: [VirtualDevice] = []
     public var nodes: [Node] = []
@@ -466,7 +468,8 @@ public struct Graph: Codable, Equatable, Sendable {
     /// ranged preset is put back as it came, over the whole range. Schema 8 splits hardware devices' nodes into their
     /// two sides (see `splitDevices`). Schema 9 adds node names and high-passes, which a schema 8 file can't have: any
     /// there (from a development build) are dropped. Schema 10 adds the active scene; it goes if its scene is gone.
-    /// Schema 11 makes Calibration effects calibrations and nodes (see `convertCalibrationNodes`).
+    /// Schema 11 makes Calibration effects calibrations and nodes (see `convertCalibrationNodes`), and schema 12 makes
+    /// the other effects Effects nodes (see `convertEffectsNodes`).
     public mutating func upgrade() {
         if schema < 2 { moveToCanvases() }
         if schema < 4 {
@@ -483,6 +486,7 @@ public struct Graph: Codable, Equatable, Sendable {
         if schema < 8 { splitDevices() }
         if schema < 9 { convertNamesAndCuts() }
         if schema < 11 { convertCalibrationNodes() }
+        if schema < 12 { convertEffectsNodes() }
         schema = Graph.currentSchema
         tidyCalibrations()
         tidyCanvases()

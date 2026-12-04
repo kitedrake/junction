@@ -471,7 +471,10 @@ final class CalibrationNodeTests: XCTestCase {
         XCTAssertEqual(graph.schema, Graph.currentSchema)
         XCTAssertEqual(Set(graph.calibrations.map(\.id)), Set([first.id] + others.map(\.id)), "nothing is lost")
         XCTAssertFalse(graph.nodes.contains { $0.effects.contains { $0.kind == .calibration } })
-        XCTAssertEqual(graph.node(output.id)?.effects.map(\.kind), [.limiter])
+        // The output's limiter is in an Effects node of its own (schema 12), after the calibration.
+        XCTAssertEqual(graph.node(output.id)?.effects, [])
+        let effects = try XCTUnwrap(graph.node(Graph.effectsNodeID(output.id)))
+        XCTAssertEqual(effects.effects.map(\.kind), [.limiter])
 
         // The output's first Calibration plays outputs 3–4 through a node, the per-channel correction renumbered.
         let calibration = try XCTUnwrap(graph.calibration(first.id))
@@ -484,16 +487,16 @@ final class CalibrationNodeTests: XCTestCase {
         XCTAssertEqual(feeding.map(\.node.calibrationID), [first.id])
         XCTAssertEqual(feeding.map(\.outputs), [[2, 3]])
         let node = feeding[0].node
-        XCTAssertEqual(node.x, output.x)
-        XCTAssertEqual(graph.node(output.id)?.x, output.x + 290)
+        let device = try XCTUnwrap(graph.deviceNode(output.canvas!))
+        XCTAssertEqual([device.x, node.x, effects.x, graph.node(output.id)?.x], [330, 620, 910, 1200], "in flow order")
         XCTAssertEqual(graph.cables.first { $0.to == PortRef(node: node.id, channel: 0) }?.gainDB, -4, "levels kept")
 
         // The same routes, and the correction on the same outputs (now before the limiter).
         XCTAssertEqual(routes(graph, inventory, into: output.id), before)
         let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == output.id })
-        XCTAssertEqual(sink.buses.map { $0.effects.map(\.kind) }, [[.calibration]])
-        XCTAssertEqual(sink.buses.first?.channels, 2)
-        XCTAssertEqual(sink.effects.map(\.kind), [.limiter])
+        XCTAssertEqual(sink.buses.map { $0.effects.map(\.kind) }, [[.calibration], [.limiter]])
+        XCTAssertEqual(sink.buses.map(\.channels), [2, 2], "the outputs it plays")
+        XCTAssertEqual(sink.effects.map(\.kind), [])
 
         // The others are calibration nodes beside where they were, wired to nothing.
         for effect in others {
@@ -545,6 +548,6 @@ final class CalibrationNodeTests: XCTestCase {
         setup.graph.updateCalibration(speakers) { $0.isOn = false }
         let decoded = try JSONDecoder().decode(Graph.self, from: encoder.encode(setup.graph))
         XCTAssertEqual(decoded, setup.graph)
-        XCTAssertEqual(Graph.currentSchema, 11)
+        XCTAssertEqual(Graph.currentSchema, 12)
     }
 }

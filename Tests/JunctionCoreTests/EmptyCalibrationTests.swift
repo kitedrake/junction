@@ -119,11 +119,12 @@ final class EmptyCalibrationTests: XCTestCase {
 }
 
 extension Graph {
-    /// What schema 11 makes of an older graph's Calibration effects, and nothing else (see `convertCalibrationNodes`):
-    /// what an older file loads as, apart from the conversions for older schemas.
+    /// What schemas 11 and 12 make of an older graph's effects, and nothing else (see `convertCalibrationNodes` and
+    /// `convertEffectsNodes`): what an older file loads as, apart from the conversions for older schemas.
     func convertingCalibrations() -> Graph {
         var graph = self
         graph.convertCalibrationNodes()
+        graph.convertEffectsNodes()
         graph.tidyCalibrations()
         graph.tidyCanvases()
         return graph

@@ -58,6 +58,26 @@ extension Graph {
         return result
     }
 
+    /// The ports of real nodes that `port` (a node's output channel) plays into, looking through Effects nodes, and
+    /// calibration nodes too unless `throughCalibrations` is false (then the path stops at them), each channel to the
+    /// same channel.
+    public func destinations(of port: PortRef, throughCalibrations: Bool = true) -> [PortRef] {
+        var result: [PortRef] = []
+        func walk(_ port: PortRef, _ seen: Set<UUID>) {
+            for cable in cables where cable.from == port {
+                guard let to = node(cable.to.node) else { continue }
+                if to.isEffects || (throughCalibrations && to.isCalibration) {
+                    guard !seen.contains(to.id) else { continue }
+                    walk(PortRef(node: to.id, channel: cable.to.channel), seen.union([to.id]))
+                } else if !to.isCalibration {
+                    result.append(cable.to)
+                }
+            }
+        }
+        walk(port, [port.node])
+        return result
+    }
+
     /// Which side of its device a processing node is on (empty while it's wired to neither; both is not allowed).
     public func side(of node: UUID) -> Set<ProcessingSide> {
         guard let found = self.node(node), let canvas = found.canvas, let device = deviceNode(canvas) else { return [] }
@@ -215,5 +235,109 @@ extension Rules {
             }
         }
         return nil
+    }
+}
+
+// MARK: Effects on nodes become Effects nodes (schema 12)
+
+extension Graph {
+    /// The Effects node made for a node's own effects: the same every time, so the graph and its scenes agree.
+    static func effectsNodeID(_ holder: UUID) -> UUID {
+        combinedID(holder, UUID(uuidString: "EFFEC750-12E0-4E77-8C12-000000000012")!)
+    }
+
+    /// Before schema 12 a node held its own effects: a source's ran on its channels before the device's mix, the
+    /// virtual device's on the mix, an output's on what it played (after its calibrations). Each becomes an Effects
+    /// node with those effects, in the graph and every scene (see `movingEffectsToNodes`). Canvases that got one are
+    /// tidied up, and their nodes in scenes moved to the same places.
+    mutating func convertEffectsNodes() {
+        let info = NodeInfo(graph: self, inventory: Inventory())
+        let changed = Self.movingEffectsToNodes(&nodes, &cables, info: info)
+        for index in scenes.indices {
+            var scene = scenes[index]
+            _ = Self.movingEffectsToNodes(&scene.nodes, &scene.cables, info: info)
+            scenes[index] = scene
+        }
+        for canvas in changed { Editing.tidyUp(&self, canvas: canvas, inventory: Inventory()) }
+        // Scenes don't count where nodes sit; theirs follow the tidied canvases, so they look the same.
+        let placed = Dictionary(nodes.filter { $0.canvas.map(changed.contains) ?? false }.map { ($0.id, ($0.x, $0.y)) },
+                                uniquingKeysWith: { first, _ in first })
+        for index in scenes.indices {
+            for n in scenes[index].nodes.indices {
+                guard let (x, y) = placed[scenes[index].nodes[n].id] else { continue }
+                scenes[index].nodes[n].x = x
+                scenes[index].nodes[n].y = y
+            }
+        }
+    }
+
+    /// Moves the effects of nodes other than Effects and calibration nodes (or only of `only`) into Effects nodes of
+    /// their own, with the same effect IDs (so MIDI mappings, settings and plugin channels carry over): sources first,
+    /// then virtual devices, then outputs, so the order stays: source effects, the mix, the device's effects,
+    /// calibrations, the output's effects.
+    ///
+    /// - A source's goes after it, on the channels its cables use (in order): those cables now leave the Effects node.
+    /// - The virtual device's goes in front of it, an output's in front of it after any calibration, on the channels
+    ///   cables play: those cables now go into the Effects node, which plays the same channels.
+    /// - One on a node wired to nothing goes beside it, unwired, on all its channels.
+    ///
+    /// Levels stay on their nodes: a source's level now comes before its effects, and a device's or output's after
+    /// them. The Effects node goes under the node it came from; node and cable IDs are made from the ones they come
+    /// from. Returns the canvases that changed.
+    static func movingEffectsToNodes(_ nodes: inout [Node], _ cables: inout [Cable], info: NodeInfo,
+                                     only: Set<UUID>? = nil) -> Set<UUID> {
+        var changed = Set<UUID>()
+        func device(_ canvas: UUID) -> UUID? { nodes.first { $0.kind == .virtualDevice(canvas) && $0.canvas == canvas }?.id }
+        func isSource(_ node: Node) -> Bool {
+            guard let canvas = node.canvas, let device = device(canvas), node.id != device else { return false }
+            if cables.contains(where: { $0.from.node == node.id && $0.to.node == device }) { return true }
+            let ports = info.ports(node)
+            return !cables.contains { $0.to.node == node.id } && ports.inputs == 0 && ports.outputs > 0
+        }
+        let holders = nodes.filter { !$0.effects.isEmpty && !$0.isProcessing && $0.canvas != nil
+            && (only?.contains($0.id) ?? true) }
+        let sources = holders.filter(isSource)
+        let ordered = sources + holders.filter { $0.isVirtualDevice && !isSource($0) }
+            + holders.filter { !$0.isVirtualDevice && !isSource($0) }
+        for holder in ordered {
+            guard let canvas = holder.canvas, let index = nodes.firstIndex(where: { $0.id == holder.id }) else { continue }
+            let id = effectsNodeID(holder.id)
+            let ports = info.ports(holder)
+            let fromSource = sources.contains { $0.id == holder.id }
+            // The holder's channels the Effects node carries, in order: Effects channel k is the holder's used[k].
+            let wired = fromSource ? cables.filter { $0.from.node == holder.id }.map(\.from.channel)
+                                   : cables.filter { $0.to.node == holder.id }.map(\.to.channel)
+            let used = Array(Set(wired).sorted().prefix(64))
+            let all = Array(0..<min(max(fromSource ? ports.outputs : ports.inputs, 1), 64))
+            let channels = used.isEmpty ? all : used
+            var effects = nodes[index].effects
+            for e in effects.indices {
+                effects[e].channels = effects[e].channels.flatMap { picked in
+                    let mapped = picked.compactMap { channels.firstIndex(of: $0) }
+                    return mapped.isEmpty ? nil : mapped
+                }
+            }
+            nodes[index].effects = []
+            var made = Node(id: id, kind: .effects(channels: channels.count), canvas: canvas, effects: effects,
+                            name: "\(info.title(holder)) Effects")
+            made.x = holder.x
+            made.y = holder.y + CanvasMetrics.height(holder, ports) + CanvasMetrics.gap
+            nodes.append(made)
+            changed.insert(canvas)
+            guard !used.isEmpty else { continue }
+            for c in cables.indices {
+                if fromSource, cables[c].from.node == holder.id, let k = used.firstIndex(of: cables[c].from.channel) {
+                    cables[c].from = PortRef(node: id, channel: k)
+                } else if !fromSource, cables[c].to.node == holder.id, let k = used.firstIndex(of: cables[c].to.channel) {
+                    cables[c].to = PortRef(node: id, channel: k)
+                }
+            }
+            for (k, channel) in used.enumerated() {
+                let holderPort = PortRef(node: holder.id, channel: channel), port = PortRef(node: id, channel: k)
+                cables.append(Cable(id: Mixer.derivedID(id, k), from: fromSource ? holderPort : port,
+                                    to: fromSource ? port : holderPort))
+            }
+        }
+        return changed
     }
 }

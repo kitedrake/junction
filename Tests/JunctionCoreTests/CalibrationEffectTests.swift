@@ -370,7 +370,7 @@ final class CalibrationEffectTests: XCTestCase {
     func testSchema4FilesLoadUnchanged() throws {
         var graph = Graph()
         let device = Templates.streamWithoutChat(&graph, excluding: [])
-        let output = Node(kind: .defaultOutput, canvas: device.id, effects: [Effect(.limiter), Effect(.gain)])
+        let output = Node(kind: .defaultOutput, canvas: device.id)
         graph.nodes.append(output)
         graph.scenes = [RoutingScene(name: "Streaming", capturing: graph)]
         graph.schema = 4
@@ -393,13 +393,14 @@ final class CalibrationEffectTests: XCTestCase {
         // its profile.
         var development = graph
         let effect = calibration(headphones(), amount: 40)
-        development.nodes[development.nodes.count - 1].effects.append(effect)
+        development.nodes[development.nodes.count - 1].effects = [Effect(.limiter), Effect(.gain), effect]
         development.scenes = [RoutingScene(name: "Streaming", capturing: development)]
         development.upgrade()
         let kept = try XCTUnwrap(development.calibration(effect.id))
         XCTAssertEqual(kept.profile.kind, .manual, "no correction")
         XCTAssertEqual(kept.amount, 40)
-        XCTAssertEqual(development.node(output.id)?.effects.map(\.kind), [.limiter, .gain])
+        XCTAssertEqual(development.node(output.id)?.effects, [])
+        XCTAssertEqual(development.node(Graph.effectsNodeID(output.id))?.effects.map(\.kind), [.limiter, .gain])
         XCTAssertEqual(development.placements(of: effect.id).count, 1)
         XCTAssertEqual(development.schema, Graph.currentSchema)
     }

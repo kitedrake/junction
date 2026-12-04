@@ -154,7 +154,15 @@ public enum Editing {
             guard Rules.check(from: pasted.from, to: pasted.to, graph: graph, inventory: inventory) == nil else { continue }
             graph.cables.append(pasted)
         }
-        return Set(clipboard.nodes.compactMap { ids[$0.id] })
+        // Copied by a Junction before schema 12: a node's own effects go into an Effects node of their own.
+        let held = Set(clipboard.nodes.filter { !$0.effects.isEmpty && !$0.isProcessing }.compactMap { ids[$0.id] })
+        var made = Set<UUID>()
+        if !held.isEmpty {
+            _ = Graph.movingEffectsToNodes(&graph.nodes, &graph.cables, info: NodeInfo(graph: graph, inventory: inventory),
+                                           only: held)
+            made = Set(held.map(Graph.effectsNodeID).filter { graph.node($0) != nil })
+        }
+        return Set(clipboard.nodes.compactMap { ids[$0.id] }).union(made)
     }
 
     /// Removes the selected nodes and their cables, with their MIDI mappings; a canvas's virtual device stays (deleting
@@ -252,21 +260,45 @@ public enum Editing {
         return Set(graph.nodes(on: canvas).filter { CanvasMetrics.frame($0, info.ports($0)).intersects(rect) }.map(\.id))
     }
 
-    /// Tidy Up: sources (what feeds the device, or unwired nodes that only provide audio) in a column on the left, the
-    /// virtual device in the middle, outputs on the right, and calibrations between the device and the outputs when
-    /// the canvas has any. Each column keeps its top-to-bottom order and its nodes sit one under the other, so nothing
-    /// overlaps.
+    /// Tidy Up, in columns as the sound flows: sources (what feeds the device, or unwired nodes that only provide
+    /// audio) on the left, then the Effects nodes between them and the virtual device (the ones nearest the device
+    /// last), the device, the Effects and calibration nodes after it (nearest first), and the outputs on the right.
+    /// Unwired Effects nodes go just before the device, unwired calibrations just after it. Each column keeps its
+    /// top-to-bottom order and its nodes sit one under the other, so nothing overlaps.
     public static func tidyUp(_ graph: inout Graph, canvas: UUID, inventory: Inventory) {
         guard let device = graph.deviceNode(canvas) else { return }
         let info = NodeInfo(graph: graph, inventory: inventory)
-        var sources: [Node] = [], calibrations: [Node] = [], outputs: [Node] = []
-        for node in graph.nodes(on: canvas) where node.id != device.id {
-            if node.isCalibration {
-                calibrations.append(node)
+        let nodes = graph.nodes(on: canvas), cables = graph.cables(on: canvas)
+        let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var into: [UUID: Set<UUID>] = [:], out: [UUID: Set<UUID>] = [:]
+        for cable in cables {
+            into[cable.to.node, default: []].insert(cable.from.node)
+            out[cable.from.node, default: []].insert(cable.to.node)
+        }
+        /// How many processing nodes from here to the device (toward it) or from the device to here, the longest way.
+        func depth(_ id: UUID, towardDevice: Bool, _ seen: Set<UUID>) -> Int {
+            var best = 1
+            for other in (towardDevice ? out[id] : into[id]) ?? [] where byID[other]?.isProcessing == true
+                && !seen.contains(other) {
+                best = max(best, 1 + depth(other, towardDevice: towardDevice, seen.union([other])))
+            }
+            return best
+        }
+        var sources: [Node] = [], outputs: [Node] = []
+        var before: [Int: [Node]] = [:], after: [Int: [Node]] = [:]
+        for node in nodes where node.id != device.id {
+            if node.isProcessing {
+                let sides = Rules.sides(of: node.id, cables: cables, nodes: byID, device: device.id).sides
+                if sides.contains(.source) || (sides.isEmpty && node.isEffects) {
+                    before[depth(node.id, towardDevice: true, [node.id]), default: []].append(node)
+                } else {
+                    after[depth(node.id, towardDevice: false, [node.id]), default: []].append(node)
+                }
                 continue
             }
-            let feeds = graph.cables.contains { $0.from.node == node.id && $0.to.node == device.id }
-            let plays = graph.cables.contains { $0.to.node == node.id }
+            let feeds = cables.contains { $0.from.node == node.id && $0.to.node == device.id }
+                || (out[node.id] ?? []).contains { byID[$0]?.isProcessing == true && into[node.id] == nil }
+            let plays = into[node.id] != nil
             let ports = info.ports(node)
             if feeds || (!plays && ports.inputs == 0 && ports.outputs > 0) { sources.append(node) } else { outputs.append(node) }
         }
@@ -279,11 +311,16 @@ public enum Editing {
             }
             return y - CanvasMetrics.gap - CanvasMetrics.top
         }
-        let outputColumn = calibrations.isEmpty ? CanvasColumn.outputs : CanvasColumn.outputsAfterCalibrations
-        let tallest = max(stack(sources, x: CanvasColumn.sources), stack(calibrations, x: CanvasColumn.calibrations),
-                          stack(outputs, x: outputColumn))
+        let step = CanvasColumn.device - CanvasColumn.sources
+        func x(_ column: Int) -> Double { CanvasColumn.sources + Double(column) * step }
+        let deepestBefore = before.keys.max() ?? 0, deepestAfter = after.keys.max() ?? 0
+        var tallest = stack(sources, x: x(0))
+        for (depth, column) in before { tallest = max(tallest, stack(column, x: x(1 + deepestBefore - depth))) }
+        let deviceColumn = deepestBefore + 1
+        for (depth, column) in after { tallest = max(tallest, stack(column, x: x(deviceColumn + depth))) }
+        tallest = max(tallest, stack(outputs, x: x(deviceColumn + deepestAfter + 1)))
         let deviceHeight = CanvasMetrics.height(device, info.ports(device))
-        positions[device.id] = (CanvasColumn.device, CanvasMetrics.top + max(0, (tallest - deviceHeight) / 2).rounded())
+        positions[device.id] = (x(deviceColumn), CanvasMetrics.top + max(0, (tallest - deviceHeight) / 2).rounded())
         for index in graph.nodes.indices {
             guard let (x, y) = positions[graph.nodes[index].id] else { continue }
             graph.nodes[index].x = x
