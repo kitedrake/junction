@@ -446,9 +446,12 @@ items and calibrations aren't in the mixer: edit them on the canvas (calibration
 
 - The **fader** is the item's level, and **M** its mute: the same ones as in the inspector. Double-click,
   Option-click or Command-click a fader for 0 dB.
-- **Pan** appears where the item's cables reach both a left and a right channel (a source into the device's channels
-  1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
-  the canvas too. Double-click, Option-click or Command-click it to center.
+- **Pan** is the knob above the fader, with the pan inside it (C, L 30, R 100). Drag up or right to pan right, down
+  or left to pan left; double-click, Option-click or Command-click it to center. It appears where the item's cables
+  reach both a left and a right channel: a source into the device's channels 1 and 2, straight or through Effects
+  nodes, and an output's channels 1 and 2. It turns down the cables on one side, so you'll see their levels change
+  on the canvas too. A source going into an Effects node it shares with others pans with its own cables into that
+  node; a mono source through its own mono Effects node pans with that node's cables to the device.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
 
 Everything you change in the mixer changes the canvas, and the other way round, with the same undo.

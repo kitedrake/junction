@@ -32,6 +32,8 @@ enum StripMetrics {
     static let width: CGFloat = 112
     /// Under the buttons: a source's monitor send, the Monitor's output and what it is listening to.
     static let footerHeight: CGFloat = 50
+    /// The pan knob's row, the same on every strip so the faders line up.
+    static let panHeight: CGFloat = 44
 }
 
 private struct ChannelStrip: View {
@@ -71,7 +73,7 @@ private struct ChannelStrip: View {
             .help("Show \(title) in the inspector")
             .accessibilityLabel("\(title), \(roleName)")
 
-            PanKnob(strip: strip, title: title)
+            PanKnob(strip: strip, title: title, tint: tint)
 
             HStack(alignment: .bottom, spacing: 6) {
                 VerticalFader(dB: node.gainDB, fader: AppModel.levelKey(node: node.id), tint: tint, label: "\(title) level") { value in
@@ -127,38 +129,95 @@ private struct ChannelStrip: View {
     }
 }
 
-/// Balance between the cables to the left and right channels, where the routing has both.
+/// Balance between the cables to the left and right channels, where the routing has both: a knob with the pan inside.
+/// Drag up or right to pan right, down or left to pan left; double-click (or ⌘- or ⌥-click) to center.
 private struct PanKnob: View {
     @Environment(AppModel.self) private var model
     let strip: MixerStrip
     let title: String
+    let tint: Color
+    @State private var start: Double?
+
+    /// How far the knob turns each way from the top, in degrees.
+    private static let sweep = 135.0
+    /// Points of drag for a full turn from the center to one side.
+    private static let travel = 60.0
+    private static let size: CGFloat = 42
+    private static let ring: CGFloat = 36
 
     var body: some View {
-        VStack(spacing: 1) {
+        Group {
             if strip.hasPan, let saved = Mixer.pan(strip.node, graph: model.graph) {
-                let pan = model.fader(AppModel.panKey(node: strip.node)).value ?? saved
-                // ⌘- or ⌥-click (or drag) centres it.
-                Slider(value: Binding(get: { pan }, set: { value in
-                    let centres = !NSEvent.modifierFlags.intersection([.command, .option]).isEmpty
-                    model.setPan(centres ? 0 : (value * 20).rounded() / 20, of: strip.node)
-                }), in: -1...1, onEditingChanged: { if !$0 { model.endEditing() } })
-                    .controlSize(.mini)
-                    .onTapGesture(count: 2) { model.setPan(0, of: strip.node); model.endEditing() }
-                    .accessibilityLabel("\(title) pan")
-                    .accessibilityValue(Mixer.panText(pan))
-                    .help("Pan: sets the levels of the cables to the left and right channels. Double-click, ⌘-click or ⌥-click to center.")
-                Text(Mixer.panText(pan))
-                    .font(.system(size: 10).monospacedDigit())
-                    .foregroundStyle(.secondary)
+                knob(model.fader(AppModel.panKey(node: strip.node)).value ?? saved)
             } else {
-                Text("No pan")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .frame(height: 30)
+                Text("No pan").font(.system(size: 10)).foregroundStyle(.tertiary)
                     .help("Pan needs cables to both the left and the right channel")
             }
         }
-        .frame(height: 32)
+        .frame(height: StripMetrics.panHeight)
+    }
+
+    private func knob(_ pan: Double) -> some View {
+        let turn = Self.sweep / 360
+        return ZStack {
+            // The track, 135° each way from the top, and the pan drawn from the top to where the knob points.
+            Circle().trim(from: 0, to: turn * 2)
+                .stroke(.quaternary, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90 - Self.sweep))
+                .frame(width: Self.ring, height: Self.ring)
+            Circle().trim(from: pan < 0 ? 1 + pan * turn : 0, to: pan < 0 ? 1 : pan * turn)
+                .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .frame(width: Self.ring, height: Self.ring)
+                .opacity(pan == 0 ? 0 : 1)
+            Circle()
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(Circle().strokeBorder(.separator))
+                .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
+                .frame(width: 28, height: 28)
+            Text(Mixer.panText(pan))
+                .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 23)
+            Circle()
+                .fill(.white)
+                .overlay(Circle().strokeBorder(tint, lineWidth: 1.5))
+                .frame(width: 8, height: 8)
+                .shadow(color: .black.opacity(0.25), radius: 0.5, y: 0.5)
+                .offset(y: -Self.ring / 2)
+                .rotationEffect(.degrees(pan * Self.sweep))
+        }
+        .frame(width: Self.size, height: Self.size)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if !NSEvent.modifierFlags.intersection([.command, .option]).isEmpty { setPan(0); return }
+                    let base = start ?? pan
+                    if start == nil { start = pan }
+                    let moved = Double(value.translation.width - value.translation.height) / Self.travel
+                    setPan(((base + moved) * 100).rounded() / 100)
+                }
+                .onEnded { _ in
+                    start = nil
+                    model.endEditing()
+                }
+        )
+        .simultaneousGesture(TapGesture(count: 2).onEnded { setPan(0); model.endEditing() })
+        .help("Pan: sets the levels of the cables to the left and right channels. Drag up or right to pan right, down "
+              + "or left to pan left. Double-click, ⌘-click or ⌥-click to center.")
+        .accessibilityElement()
+        .accessibilityLabel("\(title) pan")
+        .accessibilityValue(Mixer.panText(pan))
+        .accessibilityAdjustableAction { direction in
+            setPan(((pan + (direction == .increment ? 0.05 : -0.05)) * 20).rounded() / 20)
+            model.endEditing()
+        }
+    }
+
+    private func setPan(_ pan: Double) {
+        model.setPan(min(1, max(-1, pan)), of: strip.node)
     }
 }
 
@@ -357,7 +416,7 @@ private struct MonitorStrip: View {
                 }
             }
 
-            Text(" ").font(.system(size: 10)).frame(height: 32)
+            Color.clear.frame(height: StripMetrics.panHeight)
 
             HStack(alignment: .bottom, spacing: 6) {
                 VerticalFader(dB: monitor?.gainDB ?? 0, fader: model.canvas.map { AppModel.monitorKey(canvas: $0) } ?? "",

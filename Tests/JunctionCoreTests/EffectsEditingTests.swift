@@ -260,4 +260,61 @@ final class EffectsEditingTests: XCTestCase {
         XCTAssertEqual(Mixer.strips(on: split.canvas, graph: split.graph, inventory: split.inventory).map(\.node),
                        [split.mic.id, split.system.id, split.discord.id, split.device.id, split.desk.id])
     }
+
+    /// Pan through Effects nodes: a mono mic through its own mono Effects node pans with that node's cables to the
+    /// device; stereo sources sharing one Effects node each pan with their own cables into it; an output pans with
+    /// the cables arriving at it from its Effects node.
+    func testPanThroughEffectsNodes() throws {
+        var setup = setup()
+        let voice = try XCTUnwrap(Editing.addEffect(Effect(.gate), to: setup.mic.id, graph: &setup.graph, inventory: setup.inventory))
+        let into = setup.graph.cables.filter { $0.to.node == voice }
+        XCTAssertEqual(into.count, 1, "the mono mic plays into a mono Effects node")
+        let strips = Mixer.strips(on: setup.canvas, graph: setup.graph, inventory: setup.inventory)
+        XCTAssertEqual(strips.first { $0.node == setup.mic.id }?.hasPan, true)
+        XCTAssertEqual(try XCTUnwrap(Mixer.pan(setup.mic.id, graph: setup.graph)), 0, accuracy: 1e-9)
+        Mixer.setPan(-0.5, of: setup.mic.id, in: &setup.graph)
+        let (left, right) = try XCTUnwrap(Mixer.panCables(setup.mic.id, graph: setup.graph))
+        XCTAssertEqual(Set((left + right).map(\.from.node)), [voice], "the Effects node's cables to the device")
+        XCTAssertEqual(left.map(\.to), [PortRef(node: setup.device.id, channel: 0)])
+        XCTAssertEqual(right[0].gainDB - left[0].gainDB, 20 * log10(0.5), accuracy: 1e-9)
+        XCTAssertEqual(setup.graph.cables.filter { $0.to.node == voice }, into, "what goes into it stays")
+        XCTAssertEqual(try XCTUnwrap(Mixer.pan(setup.mic.id, graph: setup.graph)), -0.5, accuracy: 1e-9)
+
+        // System audio and Discord share one stereo Effects node.
+        let shared = Node(kind: .effects(channels: 2), canvas: setup.canvas)
+        setup.graph.nodes.append(shared)
+        for index in setup.graph.cables.indices where setup.graph.cables[index].from.node == setup.system.id {
+            setup.graph.cables[index].to = PortRef(node: shared.id, channel: setup.graph.cables[index].to.channel)
+        }
+        for channel in 0..<2 {
+            setup.graph.cables.append(Cable(from: PortRef(node: shared.id, channel: channel),
+                                            to: PortRef(node: setup.device.id, channel: channel)))
+            setup.graph.cables.append(Cable(from: PortRef(node: setup.discord.id, channel: channel),
+                                            to: PortRef(node: shared.id, channel: channel)))
+        }
+        setup.assertTidy(placed: false)
+        Mixer.setPan(0.5, of: setup.system.id, in: &setup.graph)
+        XCTAssertEqual(try XCTUnwrap(Mixer.pan(setup.system.id, graph: setup.graph)), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(Mixer.panCables(setup.system.id, graph: setup.graph)?.left.map(\.to.node), [shared.id])
+        XCTAssertEqual(Mixer.pan(setup.discord.id, graph: setup.graph), 0, "Discord's cables are its own")
+        XCTAssertEqual(setup.graph.cables.filter { $0.from.node == shared.id }.map(\.gainDB), [0, 0],
+                       "the shared node's cables stay")
+        XCTAssertEqual(Mixer.strips(on: setup.canvas, graph: setup.graph, inventory: setup.inventory).map(\.hasPan),
+                       [true, true, true, false, true])
+
+        // The device and Effects nodes have none, nor does a source whose channel the Effects node spreads over both
+        // sides when another source plays into it too.
+        XCTAssertNil(Mixer.panCables(setup.device.id, graph: setup.graph))
+        XCTAssertNil(Mixer.panCables(shared.id, graph: setup.graph))
+        XCTAssertNil(Mixer.panCables(voice, graph: setup.graph))
+        setup.graph.cables.append(Cable(from: PortRef(node: setup.discord.id, channel: 0), to: PortRef(node: voice, channel: 0)))
+        XCTAssertNil(Mixer.panCables(setup.mic.id, graph: setup.graph))
+
+        // The desk's outputs 1–2 through its Effects node.
+        var output = self.setup()
+        let deskFX = try XCTUnwrap(Editing.addEffect(Effect(.limiter), to: output.desk.id, graph: &output.graph,
+                                                     inventory: output.inventory))
+        let (deskLeft, deskRight) = try XCTUnwrap(Mixer.panCables(output.desk.id, graph: output.graph))
+        XCTAssertEqual(Set((deskLeft + deskRight).map(\.from.node)), [deskFX])
+    }
 }

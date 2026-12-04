@@ -2,8 +2,8 @@ import Foundation
 
 // The mixer: another view of one virtual device's canvas, a channel strip per source, the device and each output.
 // It has no state of its own: a strip's fader and mute are its node's level and mute, and its pan the levels of the
-// node's cables into (or out of) the device's first two channels. So the mixer and the canvas always edit the same
-// graph. Effects and calibration nodes have no strips: they are edited on the canvas.
+// cables that take a source to the device's first two channels (straight or through Effects nodes) or that arrive at
+// an output's first two channels. So the mixer and the canvas always edit the same graph. Effects and calibration nodes have no strips: they are edited on the canvas.
 //
 // Each device can also have a headphone monitor (`MonitorMix`): another output, fed from the device's sources with
 // its own levels, that the planner adds as one more sink. Solo/listen on a port sends just that port to the monitor
@@ -133,19 +133,48 @@ public enum Mixer {
         return Graph.feedsDevice(node, device: device.id, cables: graph.cables, info: info) ? .source : .output
     }
 
-    /// The cables a strip's pan balances: a source's cables into the device's channels 1 and 2, or an output's cables
-    /// arriving at its own channels 1 and 2 (from the device or a calibration). Nil unless there are some on both sides.
+    /// The cables a strip's pan balances: a source's cables that play into the device's channel 1 or 2 (straight or
+    /// through Effects nodes, see `sourcePanCables`), or an output's cables arriving at its own channels 1 and 2 (from
+    /// the device, an Effects node or a calibration). Nil unless there are some on both sides.
     public static func panCables(_ node: UUID, graph: Graph) -> (left: [Cable], right: [Cable])? {
         guard let target = graph.node(node), !target.isProcessing, let canvas = target.canvas,
               let device = graph.deviceNode(canvas), device.id != node else { return nil }
-        let cables: [Cable]
-        if graph.cables.contains(where: { $0.from.node == node && $0.to.node == device.id }) {
-            cables = graph.cables.filter { $0.from.node == node && $0.to.node == device.id }
-        } else {
-            cables = graph.cables.filter { $0.to.node == node }
+        let outgoing = graph.cables.filter { $0.from.node == node }
+        if outgoing.contains(where: { !deviceChannels(of: $0, device: device.id, graph: graph).isEmpty }) {
+            return sourcePanCables(outgoing, device: device.id, graph: graph, owners: [node])
         }
+        let cables = graph.cables.filter { $0.to.node == node }
         let left = cables.filter { $0.to.channel == 0 }, right = cables.filter { $0.to.channel == 1 }
         return left.isEmpty || right.isEmpty ? nil : (left, right)
+    }
+
+    /// A source's pan cables: its own cables, when each plays into only the device's channel 1 or only its channel 2,
+    /// so a source's pan sets what it sends into a shared Effects node. When one of them plays into both (a mono source
+    /// through its own mono Effects node to both sides), the cables out of the Effects nodes it plays into instead, if
+    /// nothing else plays into those.
+    static func sourcePanCables(_ cables: [Cable], device: UUID, graph: Graph,
+                                owners: Set<UUID>) -> (left: [Cable], right: [Cable])? {
+        var left: [Cable] = [], right: [Cable] = [], spread = false
+        for cable in cables {
+            let channels = deviceChannels(of: cable, device: device, graph: graph)
+            if channels == [0] { left.append(cable) }
+            else if channels == [1] { right.append(cable) }
+            else if channels.contains(0) || channels.contains(1) { spread = true }
+        }
+        if !spread { return left.isEmpty || right.isEmpty ? nil : (left, right) }
+        let next = Set(cables.map(\.to.node))
+        guard next.allSatisfy({ graph.node($0)?.isProcessing == true }), next.isDisjoint(with: owners),
+              graph.cables.allSatisfy({ !next.contains($0.to.node) || owners.contains($0.from.node) })
+        else { return nil }
+        return sourcePanCables(graph.cables.filter { next.contains($0.from.node) }, device: device, graph: graph,
+                               owners: owners.union(next))
+    }
+
+    /// The device's channels a cable plays into, straight or through Effects nodes.
+    static func deviceChannels(of cable: Cable, device: UUID, graph: Graph) -> Set<Int> {
+        if cable.to.node == device { return [cable.to.channel] }
+        guard graph.node(cable.to.node)?.isProcessing == true else { return [] }
+        return Set(graph.destinations(of: cable.to).filter { $0.node == device }.map(\.channel))
     }
 
     /// A strip's pan, from −1 (left) to 1 (right): how much quieter one side's cables are than the other's (nil

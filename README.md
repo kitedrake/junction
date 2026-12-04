@@ -240,11 +240,12 @@ routing in the background it keeps working after Junction quits.
 ### Mixer and headphone monitor
 
 **View › Show Mixer** (⌘2, or the Canvas/Mixer switch in the toolbar) shows a device's canvas as a mixing desk: a
-strip per source, the device and each output, with a fader, pan where the cables have a left and a right, mute, solo
-and meters. It edits the same levels, mutes and cables as the canvas (⌘1 goes back); Effects and calibration nodes are
-edited on the canvas. The **Monitor** strip plays the device's sources on headphones or speakers at levels of its own,
-before their faders, so you can hear yourself differently from the stream. **S** on a strip, or **Listen on Monitor**
-in a port's context menu on the canvas, sends just that to the monitor, without changing the device's mix.
+strip per source, the device and each output, with a fader, a pan knob where the cables have a left and a right,
+mute, solo and meters. It edits the same levels, mutes and cables as the canvas (⌘1 goes back); Effects and
+calibration nodes are edited on the canvas. The **Monitor** strip plays the device's sources on headphones or
+speakers at levels of its own, before their faders, so you can hear yourself differently from the stream. **S** on a
+strip, or **Listen on Monitor** in a port's context menu on the canvas, sends just that to the monitor, without
+changing the device's mix.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mixer-light.png">
@@ -514,9 +515,11 @@ UID, or `defaultOutput`; absent when it plays nowhere), `gainDB`, `isMuted`, a `
 monitor level was changed (`node`, `gainDB`, `isOn`; others are heard at 0 dB) and `listening`, the ports solo/listen
 sends to it (saved, since the helper gets the graph this way, but cleared on load). Older files and schema 4 files
 without `monitors` have none; a deleted device's monitor is dropped. The mixer has no state of its own: a strip's pan
-is the level of its cables to the left and right channels. The planner adds a monitor as one more sink after the
-canvas's own (using the ID of the monitor), fed by copies of the cables into the device at the monitor's levels,
-without the sources' levels, mutes or effects (through Effects and calibration nodes, without theirs either); it never plays into one of Junction's devices (`Rules.monitorProblem`,
+is the level of its cables to the left and right channels (`Mixer.panCables`: a source's own cables when each reaches
+only the device's channel 1 or 2, through Effects nodes; else, if it alone feeds them, its Effects nodes' cables).
+The planner adds a monitor as one more sink after the canvas's own (using the ID of the monitor), fed by copies of
+the cables into the device at the monitor's levels, without the sources' levels, mutes or effects (through Effects
+and calibration nodes, without theirs either); it never plays into one of Junction's devices (`Rules.monitorProblem`,
 also checked by the planner while Default Output points at one), so it can't close a loop.
 
 A hardware device is saved by its Core Audio UID, with its name and channels. A device can come back under another
