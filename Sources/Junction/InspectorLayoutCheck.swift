@@ -3,8 +3,8 @@ import JunctionCore
 import SwiftUI
 
 /// `--self-test`'s layout check: lays out the inspector off screen (no window, nothing captured) for every node of the
-/// made-up setup, and for audio interfaces with many channels and a full chain of effects, at the inspector's narrowest
-/// width. Returns those whose content is wider than that: the inspector would cut them off at both sides.
+/// made-up setup, and for audio interfaces with many channels and Effects nodes on all of them with full chains, at the
+/// inspector's narrowest width. Returns those whose content is wider than that: the inspector would cut them off at both sides.
 @MainActor
 enum InspectorLayoutCheck {
     /// Interfaces added to the made-up setup, by channel count.
@@ -33,22 +33,32 @@ enum InspectorLayoutCheck {
                                   outputChannels: channels)
             inventory.devices.append(info)
             let effects = [Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
-            let node = Node(kind: .device(info.ref), role: .output, x: 900, y: Double(channels) * 20, canvas: canvas,
-                            effects: effects)
+            let node = Node(kind: .device(info.ref), role: .output, x: 1200, y: Double(channels) * 20, canvas: canvas)
             graph.nodes.append(node)
-            // A calibration between the virtual device and the interface's last two outputs.
+            // An Effects node on every channel of the interface but the last two, which play a calibration.
+            let chain = Node(kind: .effects(channels: channels), x: 900, y: Double(channels) * 20, canvas: canvas,
+                             effects: effects, name: "Effects for the Studio Interface \(channels)")
+            graph.nodes.append(chain)
+            for channel in 0..<channels - 2 {
+                graph.cables.append(Cable(from: PortRef(node: device.id, channel: channel % 2), to: PortRef(node: chain.id, channel: channel)))
+                graph.cables.append(Cable(from: PortRef(node: chain.id, channel: channel), to: PortRef(node: node.id, channel: channel)))
+            }
             for channel in [channels - 2, channels - 1] {
                 graph.cables.append(Cable(from: PortRef(node: device.id, channel: channel % 2), to: PortRef(node: node.id, channel: channel)))
             }
             Demo.place(Demo.calibration("Headphones on the Studio Interface \(channels)", profile, amount: 80), into: node,
                        channels: [channels - 2, channels - 1], graph: &graph, inventory: inventory)
-            graph.nodes.append(Node(kind: .device(info.ref), role: .source, x: 0, y: Double(channels) * 20, canvas: canvas,
-                                    effects: [Effect(.equalizer), Effect(plugin: delay)]))
+            // Its inputs, with an Effects node on all of them.
+            let inputs = Node(kind: .device(info.ref), role: .source, x: 0, y: Double(channels) * 20, canvas: canvas)
+            graph.nodes.append(inputs)
+            for effect in [Effect(.equalizer), Effect(plugin: delay)] {
+                Editing.addEffect(effect, to: inputs.id, graph: &graph, inventory: inventory)
+            }
             let costs = Dictionary(uniqueKeysWithValues: effects.map {
                 ($0.id, EffectCost(load: 0.012, peak: 0.3, stalls: 0, latency: 0.002, outOfProcess: $0.isPlugin))
             })
             statuses[node.id] = SinkStatus(state: .running, latency: 0.0123, bufferFrames: 512,
-                                           effectLatencies: [node.id: 0.002], overloads: 3, load: 0.2, effectCosts: costs)
+                                           effectLatencies: [chain.id: 0.002], overloads: 3, load: 0.2, effectCosts: costs)
         }
         model.graph = graph
         model.setDemoState(inventory: inventory, statuses: statuses, meters: [:])

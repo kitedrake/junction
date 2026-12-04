@@ -70,6 +70,12 @@ struct Sidebar: View {
                 }
             }
 
+            Section("Effects") {
+                PaletteRow(kind: .effects(channels: 2), role: nil, title: "Effects",
+                           detail: "A chain for part of the sound")
+                    .help("Drop it on a cable to put a chain of effects there: between sources and a virtual device for a sub-mix, or between the device and some of an output's channels")
+            }
+
             Section("Calibrations") {
                 ForEach(model.graph.calibrations) { calibration in
                     CalibrationRow(calibration: calibration)
@@ -180,7 +186,7 @@ extension VirtualDeviceRow {
 struct PaletteRow: View {
     @Environment(AppModel.self) private var model
     let kind: NodeKind
-    let role: NodeRole
+    let role: NodeRole?
     let title: String
     let detail: String?
 

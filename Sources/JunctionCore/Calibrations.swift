@@ -189,12 +189,20 @@ extension Graph {
 // MARK: Placing calibrations
 
 extension Editing {
-    /// An output's channels the virtual device plays straight into (not through a calibration), in groups a calibration
-    /// can take: pairs 1–2, 3–4… by output channel, or a channel on its own where its pair isn't wired.
+    /// An output's channels the virtual device plays straight into (not through a calibration), or through the Effects
+    /// node in front of it, in groups a calibration can take: pairs 1–2, 3–4… by output channel, or a channel on its
+    /// own where its pair isn't wired.
     public static func calibrationGroups(_ output: UUID, graph: Graph) -> [[Int]] {
         guard let node = graph.node(output), let canvas = node.canvas, let device = graph.deviceNode(canvas),
               node.id != device.id else { return [] }
-        let wired = Set(graph.cables.filter { $0.from.node == device.id && $0.to.node == output }.map(\.to.channel))
+        var wired = Set(graph.cables.filter { $0.from.node == device.id && $0.to.node == output }.map(\.to.channel))
+        if !node.isProcessing, let effects = graph.attachedEffects(of: output), graph.side(of: effects.id) == [.output] {
+            let fed = Set(graph.cables.filter { $0.from.node == device.id && $0.to.node == effects.id }.map(\.to.channel))
+            for cable in graph.cables where cable.from.node == effects.id && cable.to.node == output
+                && fed.contains(cable.from.channel) {
+                wired.insert(cable.to.channel)
+            }
+        }
         var groups: [Int: [Int]] = [:]
         for channel in wired.sorted() { groups[channel / 2, default: []].append(channel) }
         return groups.keys.sorted().map { groups[$0]! }
@@ -212,8 +220,9 @@ extension Editing {
     /// Puts an unwired calibration node between the virtual device and some of an output's channels: calibration
     /// channel k takes what the device plays into `channels[k]` (those cables, levels and all, now go into the
     /// calibration) and plays out to it. The output channels must have cables from the device and none from a
-    /// calibration. The node goes where the output was, and the output moves right when there's no room. Returns the
-    /// problem, leaving the graph unchanged, when it can't.
+    /// calibration; when the device plays into them through the Effects node in front of the output, the calibration
+    /// goes in front of that node instead, on its channels. The node goes where the output was, and the output moves
+    /// right when there's no room. Returns the problem, leaving the graph unchanged, when it can't.
     @discardableResult
     public static func spliceCalibration(_ node: UUID, into output: UUID, channels: [Int], graph: inout Graph,
                                          inventory: Inventory) -> Rules.Problem? {
@@ -224,6 +233,24 @@ extension Editing {
         else { return .noSuchPort }
         guard !graph.cables.contains(where: { $0.from.node == node || $0.to.node == node }) else { return .alreadyConnected }
         guard channels.count <= calibration.channels else { return .calibrationTooNarrow }
+        if !target.isProcessing,
+           !channels.contains(where: { channel in graph.cables.contains { $0.from.node == device.id && $0.to == PortRef(node: output, channel: channel) } }),
+           let effects = graph.attachedEffects(of: output), graph.side(of: effects.id) == [.output] {
+            let through = channels.compactMap { channel in
+                graph.cables.first { $0.from.node == effects.id && $0.to == PortRef(node: output, channel: channel) }?.from.channel
+            }
+            guard through.count == channels.count else { return .noSuchPort }
+            var working = graph
+            if let problem = spliceCalibration(node, into: effects.id, channels: through, graph: &working, inventory: inventory) {
+                return problem
+            }
+            if let moved = working.node(effects.id), let index = working.nodes.firstIndex(where: { $0.id == output }) {
+                let step = CanvasColumn.outputs - CanvasColumn.device
+                working.nodes[index].x = max(working.nodes[index].x, moved.x + step)
+            }
+            graph = working
+            return nil
+        }
         var working = graph
         for (k, channel) in channels.enumerated() {
             let feeds = working.cables.indices.filter {

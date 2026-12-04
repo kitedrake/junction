@@ -925,6 +925,12 @@ struct NodeCard: View {
                 Button("Disconnect") { model.disconnectAll(node.id) }
                     .disabled(linked.isEmpty)
             }
+            if !node.isCalibration {
+                Menu("Add Effect") { AddEffectItems(node: node.id) }
+                if !node.isEffects, model.graph.attachedEffects(of: node.id) != nil {
+                    Button("Show Effects Node") { model.showEffectsNode(of: node.id) }
+                }
+            }
             if model.isOutputNode(node) {
                 OutputCalibrationItems(node: node)
             }
@@ -1138,7 +1144,7 @@ struct OutputCalibrationItems: View {
         } else {
             Button("Calibrate\u{2026}") { if let group = groups.first { model.calibrate(node.id, channels: group) } }
                 .disabled(groups.isEmpty)
-                .help(groups.isEmpty ? "The virtual device plays into none of this output's channels directly" : "")
+                .help(groups.isEmpty ? "The virtual device plays into none of this output's channels, directly or through an Effects node" : "")
         }
         ForEach(feeding, id: \.node.id) { item in
             if let calibration = item.node.calibrationID.flatMap(model.graph.calibration) {

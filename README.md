@@ -15,7 +15,7 @@ without your voice chat, step by step.
   streaming, call or recording app can record what Junction (or another app) plays into it.
 - **A canvas per device**: pick a virtual device in the sidebar to see its canvas. Sources on the left feed it;
   outputs on the right (headphones, speakers) let you hear it. An audio interface with inputs and outputs is two
-  nodes, its inputs on the left and its outputs on the right, each with its own level, mute and effects, so no cable
+  nodes, its inputs on the left and its outputs on the right, each with its own level and mute, so no cable
   loops back across the device. Add them from the sidebar (click ⊕, or drag them onto
   the canvas: they land where you drop them, and dropped on a cable they join its channels), **+** in the toolbar, or
   by right-clicking the canvas (the node lands where you clicked); a new node is wired to the device straight away. Drag
@@ -66,21 +66,27 @@ without your voice chat, step by step.
   **Calibrations on the canvas**: right-click an output and choose **Calibrate…** (by channel pair when the device
   plays into several): a new calibration goes into those cables, levels kept, and the view opens on it. The sidebar's
   **Calibrations** section lists them with where they play; drag one onto a device-to-output cable, or click **+**,
-  to place it. A calibration takes cables only from the virtual device and plays only into outputs; an output
-  channel it plays into plays only it. Its node shows a line under its channels (the dot turns it on or off, the name
-  opens the view); its inspector renames it and sets On, Amount and its channel count, with a small graph; the mixer
+  to place it. A calibration sits only between the virtual device and outputs, alone or chained with Effects nodes
+  in any order. Its node shows a line under its channels (the dot turns it on or off, the name opens the view); its
+  inspector renames it and sets On, Amount, the node's level and mute (MIDI too) and its channel count, with a small
+  graph; the mixer
   shows a chip per calibration on the output strip it plays into. The same calibration can be placed on several
   canvases: it is one EQ, and On and Amount apply everywhere. Removing its node, or deleting it, wires the device
-  straight to those outputs again at the same levels. It plays before the output's own effects; the correction is a
+  straight to those outputs again at the same levels. It plays where it sits in the chain; the correction is a
   cascade of minimum-phase filters, so it adds no delay. Where calibrations are wired is part of a scene; their EQ is
   not. Everything runs inside Junction: the only download is the headphone library's, when you ask for it.
-- **Effects**: every node has an effect chain in its inspector. On a source it processes that source before the mix;
-  on the virtual device, the mix before it goes into the device (what apps recording it hear); on an output, what it
-  receives. Gain, pan, mono and a noise gate are built in; a high-pass filter, a three-band equalizer, a compressor
-  and a limiter are Apple's Audio Units. Each effect can be bypassed and moved up or down; the inspector shows the
-  levels after the chain and the delay it adds (also counted in the destination's delay), and each effect's CPU share
-  and delay while it runs. On the canvas, a node with effects lists them in a row under its channels; clicking one
-  bypasses it or turns it back on.
+- **Effects nodes**: effects live in Effects nodes, each a chain on 1 to 64 channels with its own level, mute and
+  MIDI. Between sources and the virtual device one processes what is wired into it before the mix: one source (a gate
+  on a microphone) or a sub-mix of several sharing one chain and one fader. Between the device and an output it
+  processes part of what that output plays: the speakers on an interface's outputs 1–2 can be muted from a MIDI pad
+  while the headphones on 3–4 play on, or get a compressor of their own. Effects and calibration nodes chain in any
+  order on one side of the device. **Add Effect** on a source, the device or an output (inspector, context menu or
+  mixer strip) puts an Effects node beside it on the channels its cables use and adds to it from then on; the
+  sidebar's **Effects** item dropped on a cable goes into that cable's path. Gain, pan, mono and a noise gate are
+  built in; a high-pass filter, a three-band equalizer, a compressor and a limiter are Apple's Audio Units. Each
+  effect can be bypassed and moved up or down; the inspector shows the levels after the chain and the delay it adds
+  (also counted in the destination's delay), and each effect's CPU share and delay while it runs. On the canvas an
+  Effects node lists its effects in a row under its channels; clicking one bypasses it or turns it back on.
 - **Headphone presets**: **Choose Headphones…** (in the Calibration view, or a calibration node's context menu)
   opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
   an open headphone EQ database, credited in the app. Search by brand or model and filter by type; each result shows
@@ -95,7 +101,7 @@ without your voice chat, step by step.
   holding up the audio thread is offered for bypass; each destination counts its overloads. A plugin that isn't
   installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
   plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
-- **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
+- **Mixer** (⌘2): the shown canvas as channel strips, one per source, Effects node, the device and each output, with faders, pan,
   mute, solo, meters and effects (an output's calibration chips open the Calibration view), editing the same graph as
   the canvas; plus a **headphone monitor** per device with
   its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
@@ -203,7 +209,7 @@ Next to it, three more sheets build a virtual microphone (an input-only device) 
 ### Scenes
 
 A **scene** is a saved copy of the setup to switch back to in one step: which virtual devices are on, their volumes
-and mutes, and every canvas with its cables, levels, mutes and effects, calibration nodes and their wiring included.
+and mutes, and every canvas with its cables, levels, mutes and Effects nodes, calibration nodes and their wiring included.
 Where nodes sit, their names and what a calibration does (its EQ, On and Amount, which belong to the speakers or
 headphones) don't count: changing them keeps you in the scene, and switching leaves them as they are. **New Scene from Current Setup…** (Routing menu, the sidebar's Scenes section) saves one; switch
 between them from the **Routing** menu (⌃⌘1…⌃⌘9), the **menu bar** icon or the sidebar, where a scene's context menu
@@ -342,12 +348,14 @@ Three parts (five with the helpers):
    converted devices is part of the sink's structure, so a change rebuilds it. It drops cables that would feed a
    virtual device back into itself (for example via Default Output set to that device), and notes missing devices
    and, with conversion off, sample-rate mismatches. Each source gets a slot of lanes in its sink, one per channel its
-   cables use, after all the input channels; routes read the lanes. A source's effects run on its lanes, the sink
-   node's effects (the virtual device's, or an output's) after the mix. Effects aren't part of a sink's structure.
-   Calibration nodes aren't sinks: in each output's plan, device → calibration → output collapses into a route from
-   the device's channel to the output's, the two cables' gains multiplied, and the calibration becomes a stage at the
-   front of the output's chain with a map from the output's channels to the calibration's (`CalibrationStage`;
-   unmapped channels pass through untouched). Cables into a calibration nothing plays out of are idle.
+   cables use, after all the input channels; routes read the lanes. Effects and calibration nodes aren't sinks: each
+   one a sink plays becomes a bus of that sink (`BusPlan`, upstream first), a sub-mix with lanes of its own after the
+   slots'. Routes into a bus come from sources (at the source's level and mute times the cable's) or from earlier
+   buses (at that node's level and mute times the cable's); the bus runs its chain (an Effects node's effects, or the
+   calibration's correction, channel k on calibration channel k), and later buses or the sink's own routes read it.
+   Only the sink's own routes get its master gain. A bus nothing live feeds is dropped and its cables are idle, and so
+   is a calibration channel nothing feeds; an Effects node after the device reaches one output, so its plugins run in
+   one sink. The bus layout and which lanes routes read and write are part of a sink's structure; effects aren't.
 3. **Router** (`Router.swift` + the C kernel in `Sources/JunctionKernel`): builds the taps and aggregate devices and
    runs one IOProc per sink. The IOProc is plain C (no Swift reference counting, locks or allocation on the audio
    thread): it copies aggregate input channels to sink output channels with gains that glide over one buffer, and
@@ -357,7 +365,10 @@ Three parts (five with the helpers):
    follows both clocks' rates, measured from their IO time stamps, and is nudged by at most 0.25 % to hold the ring
    at its target fill; underruns and overruns fade out and back in over 64 frames instead of clicking. The
    converter's buffering and filter delay (32 input frames) count in the sink's delay estimate. Gain and mute changes
-   don't rebuild anything; adding or removing cables rebuilds only the sinks they touch. A rebuilt sink is built next to the running one, then the two cross-fade over 25 ms, so edits don't
+   don't rebuild anything; adding or removing cables rebuilds only the sinks they touch. Each IO cycle runs the
+   source slots, then each bus in order (its lanes cleared, its routes mixed with their glide, its chain, peaks before
+   and after it), then the sink's routes with the master gain; a route can only read buses that already ran
+   (`jk_renderer_create_buses` refuses anything else). A rebuilt sink is built next to the running one, then the two cross-fade over 25 ms, so edits don't
    leave a gap or click. When apps start or quit, taps are updated in place.
    **Effects** (`Effects.swift`, `JunctionEffects.c`): a chain is an ordered list of stages for a fixed number of
    non-interleaved channels. Gain, pan (a balance), mono, a noise gate and Calibration's correction (see below) are
@@ -390,8 +401,9 @@ Three parts (five with the helpers):
    through with no filters, delay or level change); a profile with one channel corrects every mapped channel, one
    with several (speakers) channel by channel; a map change swaps the block like any other change. The stage reports
    no delay of its own.
-   Each chain's `kAudioUnitProperty_Latency` is added to the sink's delay estimate and shown on its node. Meters on
-   sources and sinks are taken after their effects. Effects run wherever routing runs (Junction Helper or the app).
+   Each chain's `kAudioUnitProperty_Latency` is added to the sink's delay estimate (along the longest path through
+   buses) and shown on its node. Meters on sources and sinks are taken after their effects, and on Effects and
+   calibration nodes before (inputs) and after (outputs) their chain. Effects run wherever routing runs (Junction Helper or the app).
    **Plugins** (`Plugins.swift`, `PluginWindows.swift`): the picker lists `kAudioUnitType_Effect` components from
    `AVAudioUnitComponentManager`. A plugin is an effect with its component codes, name and maker; its unit is made
    with `AudioComponentInstantiate(…, kAudioComponentInstantiation_LoadOutOfProcess)` (waited for on the router's
@@ -478,7 +490,14 @@ output's Calibration effect in an older file becomes a calibration named after t
 output's device cables, in the setup and in every scene (which keep the Calibration the setup has, as switching did),
 calibration channel k being the output's k-th wired channel, with per-channel profiles renumbered to match; a second
 Calibration on an output, one on another node, or one on an output nothing plays into becomes an unwired calibration
-node. IDs are derived from the originals, so the setup and its scenes make the same ones. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
+node. IDs are derived from the originals, so the setup and its scenes make the same ones.
+Schema 12 adds Effects nodes (`effects`, with its `channels`): from then on only they hold `effects`. Each node's own
+effects in an older file move into an Effects node of their own, in the setup and in every scene: a source's after
+it, on the channels its cables use (those cables now leave the Effects node), the virtual device's and an output's in
+front of it (after any calibration), on the channels cables play, and one on an unwired node beside it, unwired.
+Sources go first, then devices, then outputs, so the chains run in the same order; effects keep their IDs (MIDI, fader
+keys, plugin state and chosen channels carry over), and node and cable IDs are derived from the originals. A source's
+level now comes before its effects, a device's or output's after them. Changed canvases are tidied up. Saved targets are kept apart, in `targets.json` beside it: each one's name, tilt and
 shelves, and filters; a file that can't be read is put aside as `targets.json.unreadable`. A schema 1 file from the
 shared-canvas versions is converted on load: each node moves to the canvas of the device it was wired to (unwired
 ones to the first device), and cables between devices are dropped. Schema 2 files load with automatic buffer sizes;
@@ -495,7 +514,7 @@ sends to it (saved, since the helper gets the graph this way, but cleared on loa
 without `monitors` have none; a deleted device's monitor is dropped. The mixer has no state of its own: a strip's pan
 is the level of its cables to the left and right channels. The planner adds a monitor as one more sink after the
 canvas's own (using the ID of the monitor), fed by copies of the cables into the device at the monitor's levels,
-without the sources' levels, mutes or effects; it never plays into one of Junction's devices (`Rules.monitorProblem`,
+without the sources' levels, mutes or effects (through Effects and calibration nodes, without theirs either); it never plays into one of Junction's devices (`Rules.monitorProblem`,
 also checked by the planner while Default Output points at one), so it can't close a loop.
 
 A hardware device is saved by its Core Audio UID, with its name and channels. A device can come back under another
@@ -536,10 +555,15 @@ setup's interface wired both ways (cables, effects, level, MIDI, monitor send, s
 check the plan routes the same cables, with Calibration no longer on the inputs. The returning-device tests bring an
 interface back under a new UID (nodes, scene, monitor, Calibration, the plan) and check that names shared by two
 devices, devices already plugged in or in use, and Junction's own devices are left alone. The calibration-node tests
-put two calibrations on one four-output interface (routes, stage maps, placement), multiply levels (the floor stays
+put two calibrations on one four-output interface (routes, buses, placement), multiply levels (the floor stays
 silent), check every wiring refusal and the loop guard through a calibration, bridge the outputs when a node or a
 calibration goes, and convert schema 10 setups (renumbered profiles, MIDI, scenes still current, the same result
-twice). The engine tests drive chains with a
+twice). The Effects-node tests cover sub-mixes, chains on either side, idle cables, every shape rule, the loop
+guard through processing nodes, random wiring checked against both the editor's rules and Tidy Up, removal,
+monitors, the router's bus chains, Add Effect, dropping one on a cable, the mixer's strips, and schema 12 conversions
+(every kind of node, scenes, the same result twice, paste). The kernel tests mix into buses in order, glide their
+routes, refuse a route back to a bus that already ran and keep buses silent for oversized cycles; the stress test
+swaps bus chains while rendering. The engine tests drive chains with a
 fake effect (order, bypass, swapping while rendering, no allocation on the rendering thread, counted through
 libmalloc's logging hook) and render Apple's four units, which needs no permission. Calibration's tests compare the
 correction stage's response (an impulse through the kernel, read at the grid's frequencies) with the profile's

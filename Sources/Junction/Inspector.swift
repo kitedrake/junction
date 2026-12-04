@@ -117,6 +117,16 @@ private struct CalibrationInspector: View {
                                  fader: AppModel.effectKey(calibration.id, parameter)) { value in
                         model.setCalibrationAmount(calibration.id, value)
                     }
+                    Divider()
+                    GainSlider(title: "Level", dB: node.gainDB, fader: AppModel.levelKey(node: node.id)) { value in
+                        model.moveLevel(node: node.id, to: value)
+                    }
+                    HStack {
+                        Toggle("Mute", isOn: Binding(get: { node.isMuted }, set: { value in model.updateNode(node.id, value ? "Mute" : "Unmute") { $0.isMuted = value } }))
+                        Spacer()
+                        MIDILearnButton(target: .nodeMute(node.id))
+                    }
+                    Divider()
                     Stepper(value: Binding(get: { calibration.channels }, set: { model.setCalibrationChannels(calibration.id, $0) }),
                             in: model.minimumCalibrationChannels(calibration.id)...Calibration.channelRange.upperBound) {
                         LabeledContent("Channels", value: "\(calibration.channels)")
@@ -222,15 +232,26 @@ private struct NodeInspector: View {
 
         EffectsSection(node: node)
 
+        if case .effects(let channels) = node.kind {
+            GroupBox {
+                Stepper(value: Binding(get: { channels }, set: { model.setEffectsChannels(node.id, $0) }),
+                        in: model.minimumEffectsChannels(node.id)...Node.effectsChannelRange.upperBound) {
+                    LabeledContent("Channels", value: "\(channels)")
+                }
+                .help("The channels going through it, each one out where it came in. It can't have fewer than its cables use.")
+                .padding(6)
+            }
+        }
+
         if case .systemAudio(let excluded) = node.kind {
             ExcludedApps(node: node, excluded: excluded)
         }
 
-        if ports.inputs > 0 || info.sampleRate(node) != nil {
+        if !node.isProcessing, ports.inputs > 0 || info.sampleRate(node) != nil {
             SampleRateSettings(node: node, receives: ports.inputs > 0)
         }
 
-        if ports.inputs > 0 {
+        if !node.isProcessing, ports.inputs > 0 {
             SinkTiming(node: node)
         }
 
@@ -523,52 +544,54 @@ private struct SinkTiming: View {
 }
 
 /// A node's effect chain: add, reorder, bypass and adjust effects, with the levels after the chain and the delay it
-/// adds.
+/// adds. An Effects node shows its own; a source, the device or an output shows the one of the Effects node attached
+/// to it, and Add Effect puts one in when there is none.
 private struct EffectsSection: View {
     @Environment(AppModel.self) private var model
     let node: Node
 
     var body: some View {
-        let ports = model.info.ports(node)
-        // Sources are metered on their way out (after their effects); the device and outputs on their way in.
-        let metersOutput = !model.isDeviceNode(node) && ports.inputs == 0
+        // The node holding the chain (a node from before Effects nodes may still hold its own).
+        let chain = model.effectsNode(for: node.id) ?? node
+        let ports = model.info.ports(chain)
+        // Effects nodes and sources are metered on their way out (after the effects); the device and outputs on their
+        // way in.
+        let metersOutput = chain.isEffects || (!model.isDeviceNode(chain) && ports.inputs == 0)
         let channels = metersOutput ? ports.outputs : ports.inputs
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(node.effects.enumerated()), id: \.element.id) { index, effect in
+                if chain.id != node.id {
+                    HStack {
+                        Text("In \(model.info.title(chain))")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                        Spacer()
+                        Button("Show") { model.showEffectsNode(of: node.id) }
+                            .controlSize(.small)
+                            .help("Selects the Effects node that holds these effects")
+                    }
+                }
+                ForEach(Array(chain.effects.enumerated()), id: \.element.id) { index, effect in
                     if index > 0 { Divider() }
-                    EffectRow(node: node, effect: effect, isFirst: index == 0, isLast: index == node.effects.count - 1)
+                    EffectRow(node: chain, effect: effect, isFirst: index == 0, isLast: index == chain.effects.count - 1)
                 }
                 HStack {
-                    Menu("Add Effect") {
-                        Section("Built in") {
-                            ForEach([EffectKind.gain, .pan, .mono, .gate], id: \.self) { kind in
-                                Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node.id) }
-                            }
-                        }
-                        Section("Audio Units") {
-                            ForEach([EffectKind.highPass, .equalizer, .dynamics, .limiter], id: \.self) { kind in
-                                Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node.id) }
-                            }
-                        }
-                        Section("Plugins") {
-                            Button("Audio Unit…", systemImage: "puzzlepiece.extension") { model.showPluginPicker(for: node.id) }
-                        }
-                    }
-                    .fixedSize()
+                    Menu("Add Effect") { AddEffectItems(node: node.id) }
+                        .fixedSize()
                     Spacer()
-                    if !node.effects.isEmpty, let latency = model.effectLatency(node.id) {
+                    if !chain.effects.isEmpty, let latency = model.effectLatency(chain.id) {
                         Text(latency > 0.0005 ? "Adds \(formatDelay(latency))" : "No added delay")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .help("Included in the delay shown for the destination")
                     }
                 }
-                if !node.effects.isEmpty, channels > 0 {
+                if !chain.effects.isEmpty, channels > 0 {
                     HStack(alignment: .top, spacing: 8) {
                         Text("After effects").font(.caption).foregroundStyle(.secondary)
                             .fixedSize()
-                        AfterEffectsMeters(node: node.id, output: metersOutput, channels: channels)
+                        AfterEffectsMeters(node: chain.id, output: metersOutput, channels: channels)
                     }
                 }
             }
@@ -580,14 +603,38 @@ private struct EffectsSection: View {
     }
 
     private var explanation: String {
-        let place = if model.isDeviceNode(node) {
-            "Effects here process the mix before it goes into the device, so apps recording it hear them."
+        let place = if node.isEffects {
+            "Effects here process everything wired into this node, channel by channel: before the virtual device, a sub-mix of its sources; after it, part of what an output plays."
+        } else if model.isDeviceNode(node) {
+            "Effects here process the mix before it goes into the device, so apps recording it hear them. They live in an Effects node in front of the device."
         } else if model.info.ports(node).inputs > 0 {
-            "Effects here process what this output receives."
+            "Effects here process what this output receives. They live in an Effects node in front of it."
         } else {
-            "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone."
+            "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone. They live in an Effects node after it."
         }
         return place + " They run in order, top to bottom: the arrows move one, the switch bypasses it."
+    }
+}
+
+/// The effects a menu offers to add to a node (into its Effects node; see `AppModel.addEffect`).
+struct AddEffectItems: View {
+    @Environment(AppModel.self) private var model
+    let node: UUID
+
+    var body: some View {
+        Section("Built in") {
+            ForEach([EffectKind.gain, .pan, .mono, .gate], id: \.self) { kind in
+                Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node) }
+            }
+        }
+        Section("Audio Units") {
+            ForEach([EffectKind.highPass, .equalizer, .dynamics, .limiter], id: \.self) { kind in
+                Button(kind.title, systemImage: kind.symbol) { model.addEffect(kind, to: node) }
+            }
+        }
+        Section("Plugins") {
+            Button("Audio Unit…", systemImage: "puzzlepiece.extension") { model.showPluginPicker(for: node) }
+        }
     }
 }
 

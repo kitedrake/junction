@@ -174,8 +174,8 @@ go; other virtual devices can't be dropped there, because devices never feed eac
 An audio interface or sound card with both inputs and outputs is listed twice in the sidebar: under **Sources** for
 its inputs and under **Outputs** for its outputs. On the canvas each is an item of its own, the inputs on the left and
 the outputs on the right, so your microphones can feed the device and the device can play on the same interface
-without cables crossing it. Each side has its own level, mute and effects; calibrations (section 8) go before the
-outputs.
+without cables crossing it. Each side has its own level and mute, and its own effects (in an Effects item, see
+section 7); calibrations (section 8) go before the outputs.
 
 Setups from earlier versions of Junction had one item for both sides; they are converted when Junction opens them.
 An interface wired only one way becomes that side. One wired both ways becomes two items: its inputs where it was,
@@ -247,8 +247,9 @@ bottom of the canvas.
   the device doesn't have, or one that would feed a device back into itself) are left out. **Duplicate** (⌘D) copies
   and pastes in one step. The device itself is never copied; each canvas has just its own.
 - **Delete** removes every selected item and its cables. The device stays: delete it from the sidebar.
-- **Tidy Up** (Edit menu, ⌃⌘T, or right-click the canvas) lines the canvas up: sources on the left, the device in the
-  middle, outputs on the right, none on top of another.
+- **Tidy Up** (Edit menu, ⌃⌘T, or right-click the canvas) lines the canvas up in the order the sound flows: sources
+  on the left, then the Effects items before the device, the device, the calibrations and Effects items after it, and
+  the outputs on the right, none on top of another.
 - **Undo and redo** (⌘Z, ⇧⌘Z) take back any change to canvases and virtual devices: adding, moving, wiring, levels,
   device settings, even deleting a device. The Edit menu names the step. Turning routing on or off isn't undone.
 
@@ -311,26 +312,44 @@ What the canvas shows:
 
 ### Effects
 
-Every item has an **Effects** box in its inspector. Click **Add Effect** and pick one:
+Effects live in **Effects** items on the canvas. Each one holds a chain of effects, with its own level and mute (MIDI
+can work both), on as many channels as you give it, 1 to 64: each channel comes out where it went in. Put one where
+the sound should be processed:
+
+- **Between sources and the virtual device**, it processes what is wired into it before the mix. Wire one source into
+  it for that source alone (a high-pass filter and a noise gate on a microphone), or several for a sub-mix that shares
+  one chain, one fader and one mute (a limiter on system audio and music together).
+- **Between the virtual device and an output**, it processes part of what that output plays. On an interface with
+  speakers on outputs 1–2 and headphones on 3–4, an Effects item on outputs 1–2 alone can mute the speakers from a
+  MIDI pad while the headphones keep playing, and another can run a compressor on the headphones only.
+
+Effects items and calibrations (section 8) chain in any order, as long as they stay on one side of the device; one
+after the device plays into one output.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/effects-light.png">
-  <img src="screenshots/effects-dark.png" alt="A microphone with a high-pass filter and a noise gate in the inspector">
+  <img src="screenshots/effects-dark.png" alt="The Mic Effects item selected, with a high-pass filter and a noise gate in the inspector">
 </picture>
+
+To add effects:
+
+- Click **Add Effect** in a source's, the device's or an output's inspector (or right-click it on the canvas, or use
+  its mixer strip). The first effect puts an Effects item beside it, on the channels its cables use: after a source,
+  in front of the device or an output. The next ones go into the same item, and the inspector shows that item's chain
+  (**Show** selects it; right-click › **Show Effects Node** does too).
+- Or drag **Effects** from the sidebar onto a cable: it goes into that cable's path, on as many channels as there are
+  cables between those two items. Dropped on empty canvas, it waits to be wired. With an item selected, the sidebar's
+  **+** puts one on that item.
+
+Removing an Effects item wires what went into it straight to where it played, at the same levels.
+
+The effects to choose from:
 
 - **Built in**: **Gain** (a level), **Pan** (moves a stereo source left or right), **Mono** (both sides get the same
   sound) and **Noise Gate** (silences everything below its threshold, such as a quiet hum or keyboard noise between
   words).
 - **Audio Units** from macOS: **High-Pass Filter** (removes rumble below its cutoff), **Equalizer** (low, mid and high
   bands), **Compressor** (evens out loud and quiet parts) and **Limiter** (stops peaks going over the top).
-
-Where the effects work depends on the item:
-
-- On a **source**, they process it before it is mixed into the device: a high-pass filter and a noise gate on a
-  microphone, for example.
-- On the **virtual device**, they process the mix before it goes into the device, so the apps recording it hear them:
-  a limiter on a stream mix, for example. They don't change what apps play into the device directly.
-- On an **output**, they process what it receives.
 
 Effects run from top to bottom. Each one has a switch to turn it off for a moment (bypass), arrows to move it up or
 down, and a remove button; double-click a slider to put it back to its default. The meters under the list show the
@@ -340,10 +359,17 @@ with scenes, and they keep working when Junction routes in the background.
 
 Calibration isn't an effect: it is an item of its own on the canvas, with its own view (section 8).
 
-On the canvas, an item with effects lists them under its channels, in order: a green dot when an effect is on, struck
+On the canvas, an Effects item lists its effects under its channels, in order: a green dot when an effect is on, struck
 through when it's bypassed. Click one to bypass it or turn it back on. When they don't all fit, the names get shorter,
 then the last ones show as **+2** (or the item says **4 effects**): click that to select the item and see them all in
 the inspector.
+
+Setups from Junction 0.1.4 and earlier kept effects on the items themselves. Junction moves them into Effects items
+when it opens such a setup, in the setup and in every scene, with the same settings, MIDI mappings and plugin
+channels, in the same order: a source's after it, the device's in front of it, an output's in front of it after any
+calibration. One thing changes: a source's own level now comes before its effects, and the device's or an output's
+after them, which only matters for effects that react to how loud the sound is (gate, compressor, limiter, some
+plugins). Older versions of Junction can't open the setup once it is converted.
 
 Under each effect the box shows what it costs while it runs: how much of the Mac's processor it uses ("CPU 1.2 %"),
 the delay it adds, and "own process" for a plugin macOS runs on its own.
@@ -406,7 +432,8 @@ existed: the node then shows a yellow triangle, and you should set both to the s
 ### The mixer
 
 Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see the device's canvas as a mixing desk.
-**Canvas** (⌘1) goes back. Each source has a strip on the left, then the virtual device, then each output:
+**Canvas** (⌘1) goes back. Each source has a strip on the left, then each Effects item before the device, the virtual
+device, each Effects item after it, then each output:
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/mixer-light.png">
@@ -419,7 +446,8 @@ Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see 
   1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
   the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
-- The **effects** box lists the chain: click an effect to bypass it or turn it back on, and **Add Effect** to add one. Click
+- The **effects** box lists the chain (a source's, the device's or an output's is that of its Effects item): click an
+  effect to bypass it or turn it back on, and **Add Effect** to add one. Click
   the strip's name to edit the effects' settings in the inspector. An output's strip has a chip for each
   calibration playing into it: click it to open the Calibration view, right-click it to
   turn the calibration off or on. Calibrations have no strip of their own; their level is the cables' and **Amount**.
@@ -433,10 +461,11 @@ The **Monitor** strip on the right is a separate mix for your headphones. Choose
 they are wired into it, at **levels of its own**: the headphone button and slider at the bottom of each source strip.
 Those levels apply before the source's fader and mute, so you can turn your microphone down or mute it in the stream
 and still hear it, or leave the music out of your headphones while the stream keeps it. The monitor has its own
-fader, mute and meters. It hears sources before their effects.
+fader, mute and meters. It hears sources before their effects, and before the levels and mutes of Effects items and
+calibrations.
 
-**S** (solo) on any strip sends just that item to the monitor instead of its mix: a source, the device's own sound
-(what apps recording it hear), or what an output receives. You can also right-click any channel on the canvas and
+**S** (solo) on any strip sends just that item to the monitor instead of its mix: a source, what goes into an Effects
+item (before its effects), the device's own sound (what apps recording it hear), or what an output receives. You can also right-click any channel on the canvas and
 choose **Listen on Monitor** to hear that one channel alone. Solo and listen never change the device's mix or what
 your outputs play. Click **S** again, or **Stop Listening** in the Monitor strip, to go back to the monitor's mix.
 Solo isn't kept when Junction restarts, and scenes don't change the monitor.
@@ -483,7 +512,9 @@ on outputs 3–4 with another, on the same output item.
   pasted): it is one EQ, so a change shows everywhere it is placed, and so do On and Amount.
 - Removing a calibration's item, or deleting the calibration, wires the virtual device straight to the outputs it
   played, at the same levels: you keep hearing them, uncorrected.
-- Calibration is controlled by MIDI like an effect: map its **On** switch in the inspector.
+- Calibration is controlled by MIDI like an effect: map its **On** switch in the inspector. Its inspector also has
+  the item's **Level** and **Mute**, which MIDI can work too: mute the speakers' calibration from a pad, and the
+  headphones on the same interface keep playing.
 
 Setups from earlier versions of Junction had Calibration as an effect on an output. They are converted when Junction
 opens them: each output's Calibration becomes a calibration named after the output, placed between the virtual device
@@ -669,7 +700,7 @@ calibration, the menu says **Custom** until you save it again.
 as a text file in the same format, to use elsewhere or keep. A speaker correction with different filters per channel
 asks which channel to export.
 
-Calibration adds no delay and plays before the output's own effects. A headphone preset corrects every channel of
+Calibration adds no delay. It plays where it sits: an Effects item after it processes the corrected sound. A headphone preset corrects every channel of
 the calibration alike; a speaker correction made per channel corrects each speaker on its own channel.
 
 ### Headphone presets
@@ -837,7 +868,7 @@ and program changes. Plug it in (USB, Bluetooth or a network session) and map it
 
 1. Click the **keyboard button** (a small piano keyboard) beside what you want to control:
    - a **cable's level** (in the cable's inspector, or beside each connection in a node's inspector),
-   - a node's **Mute**,
+   - a node's **Mute** (sources, devices, outputs, Effects items and calibrations),
    - an effect's switch, to **bypass** it,
    - a virtual device's **On** switch,
    - or, for a **scene**, right-click it in the sidebar and choose **Learn MIDI Control**.
@@ -947,7 +978,8 @@ Sending a device's sound back into itself would make it ring louder and louder. 
   **Default Input** while that's the same device;
 - an app *through* a device counts as that device's sound: "Music through DJ Deck" can't go into DJ Deck, nor into a
   device that already feeds DJ Deck;
-- a calibration plays its virtual device's sound, so what comes out of it counts as that device's sound too;
+- a calibration or an Effects item plays what goes into it, so what comes out of one after a device counts as that
+  device's sound too;
 - a headphone monitor never plays into one of Junction's devices: if Sound settings point Default Output at one, the
   monitor stops and says why in its strip.
 

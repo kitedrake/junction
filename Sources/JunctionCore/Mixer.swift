@@ -100,14 +100,19 @@ public struct MixerStrip: Identifiable, Equatable, Sendable {
 }
 
 public enum Mixer {
-    /// The strips of a canvas: its sources (top to bottom, as on the canvas), the device, then its outputs. Nodes not
-    /// wired to the device yet count by their sides: something with outputs only is a source. Calibrations have none:
-    /// an output shows the ones it plays through.
+    /// The strips of a canvas: its sources (top to bottom, as on the canvas), the Effects nodes before the device, the
+    /// device, the Effects nodes after it, then its outputs. Nodes not wired to the device yet count by their sides:
+    /// something with outputs only is a source, an Effects node wired to neither side goes with the sources.
+    /// Calibrations have none: an output shows the ones it plays through.
     public static func strips(on canvas: UUID, graph: Graph, inventory: Inventory) -> [MixerStrip] {
         guard let device = graph.deviceNode(canvas) else { return [] }
         let info = NodeInfo(graph: graph, inventory: inventory)
-        var sources: [Node] = [], outputs: [Node] = []
+        var sources: [Node] = [], outputs: [Node] = [], before: [Node] = [], after: [Node] = []
         for node in graph.nodes(on: canvas) where node.id != device.id && !node.isCalibration {
+            if node.isEffects {
+                if graph.side(of: node.id).contains(.output) { after.append(node) } else { before.append(node) }
+                continue
+            }
             switch role(of: node, device: device, graph: graph, info: info) {
             case .source: sources.append(node)
             case .output: outputs.append(node)
@@ -122,16 +127,14 @@ public enum Mixer {
                               ports: (0..<channels).map { PortRef(node: node.id, channel: $0) },
                               hasPan: role != .device && panCables(node.id, graph: graph) != nil)
         }
-        return sources.sorted(by: byPlace).map { strip($0, .source) } + [strip(device, .device)]
-            + outputs.sorted(by: byPlace).map { strip($0, .output) }
+        return (sources.sorted(by: byPlace) + before.sorted(by: byPlace)).map { strip($0, .source) }
+            + [strip(device, .device)] + (after.sorted(by: byPlace) + outputs.sorted(by: byPlace)).map { strip($0, .output) }
     }
 
     static func role(of node: Node, device: Node, graph: Graph, info: NodeInfo) -> StripRole {
         if node.id == device.id { return .device }
-        if graph.cables.contains(where: { $0.from.node == node.id && $0.to.node == device.id }) { return .source }
-        if graph.cables.contains(where: { $0.to.node == node.id }) { return .output }
-        let ports = info.ports(node)
-        return ports.outputs > 0 && ports.inputs == 0 ? .source : .output
+        if node.isProcessing { return graph.side(of: node.id).contains(.output) ? .output : .source }
+        return Graph.feedsDevice(node, device: device.id, cables: graph.cables, info: info) ? .source : .output
     }
 
     /// The cables a strip's pan balances: a source's cables into the device's channels 1 and 2, or an output's cables

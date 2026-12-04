@@ -78,6 +78,29 @@ extension Graph {
         return result
     }
 
+    /// The Effects node holding a source's, the virtual device's or an output's effects: for a source, one its cables
+    /// go into that nothing else feeds; for the device or an output, one that plays into it and nothing else; for a node
+    /// wired to nothing, the Effects node made for it, if it is wired to nothing too. The one made for it comes first.
+    public func attachedEffects(of id: UUID) -> Node? {
+        guard let holder = node(id), !holder.isProcessing, let canvas = holder.canvas else { return nil }
+        let preferred = Self.effectsNodeID(id)
+        let isSource = Self.feedsDevice(holder, device: deviceNode(canvas)?.id, cables: cables,
+                                        info: NodeInfo(graph: self, inventory: Inventory()))
+        let ends = Set(cables.filter { isSource ? $0.from.node == id : $0.to.node == id }
+            .map { isSource ? $0.to.node : $0.from.node })
+        let candidates = ends.compactMap(node).filter { effects in
+            effects.isEffects && cables.allSatisfy { cable in
+                isSource ? (cable.to.node != effects.id || cable.from.node == id)
+                         : (cable.from.node != effects.id || cable.to.node == id)
+            }
+        }
+        if let made = candidates.first(where: { $0.id == preferred }) { return made }
+        if let first = candidates.sorted(by: { ($0.y, $0.x) < ($1.y, $1.x) }).first { return first }
+        guard ends.isEmpty, let made = node(preferred), made.isEffects, made.canvas == canvas,
+              !cables.contains(where: { $0.from.node == preferred || $0.to.node == preferred }) else { return nil }
+        return made
+    }
+
     /// Which side of its device a processing node is on (empty while it's wired to neither; both is not allowed).
     public func side(of node: UUID) -> Set<ProcessingSide> {
         guard let found = self.node(node), let canvas = found.canvas, let device = deviceNode(canvas) else { return [] }
@@ -287,12 +310,11 @@ extension Graph {
     static func movingEffectsToNodes(_ nodes: inout [Node], _ cables: inout [Cable], info: NodeInfo,
                                      only: Set<UUID>? = nil) -> Set<UUID> {
         var changed = Set<UUID>()
-        func device(_ canvas: UUID) -> UUID? { nodes.first { $0.kind == .virtualDevice(canvas) && $0.canvas == canvas }?.id }
         func isSource(_ node: Node) -> Bool {
-            guard let canvas = node.canvas, let device = device(canvas), node.id != device else { return false }
-            if cables.contains(where: { $0.from.node == node.id && $0.to.node == device }) { return true }
-            let ports = info.ports(node)
-            return !cables.contains { $0.to.node == node.id } && ports.inputs == 0 && ports.outputs > 0
+            let device = node.canvas.flatMap { canvas in
+                nodes.first { $0.kind == .virtualDevice(canvas) && $0.canvas == canvas }?.id
+            }
+            return feedsDevice(node, device: device, cables: cables, info: info)
         }
         let holders = nodes.filter { !$0.effects.isEmpty && !$0.isProcessing && $0.canvas != nil
             && (only?.contains($0.id) ?? true) }
@@ -301,43 +323,67 @@ extension Graph {
             + holders.filter { !$0.isVirtualDevice && !isSource($0) }
         for holder in ordered {
             guard let canvas = holder.canvas, let index = nodes.firstIndex(where: { $0.id == holder.id }) else { continue }
-            let id = effectsNodeID(holder.id)
-            let ports = info.ports(holder)
-            let fromSource = sources.contains { $0.id == holder.id }
-            // The holder's channels the Effects node carries, in order: Effects channel k is the holder's used[k].
-            let wired = fromSource ? cables.filter { $0.from.node == holder.id }.map(\.from.channel)
-                                   : cables.filter { $0.to.node == holder.id }.map(\.to.channel)
-            let used = Array(Set(wired).sorted().prefix(64))
-            let all = Array(0..<min(max(fromSource ? ports.outputs : ports.inputs, 1), 64))
-            let channels = used.isEmpty ? all : used
-            var effects = nodes[index].effects
-            for e in effects.indices {
-                effects[e].channels = effects[e].channels.flatMap { picked in
-                    let mapped = picked.compactMap { channels.firstIndex(of: $0) }
-                    return mapped.isEmpty ? nil : mapped
-                }
-            }
+            let effects = nodes[index].effects
             nodes[index].effects = []
-            var made = Node(id: id, kind: .effects(channels: channels.count), canvas: canvas, effects: effects,
-                            name: "\(info.title(holder)) Effects")
-            made.x = holder.x
-            made.y = holder.y + CanvasMetrics.height(holder, ports) + CanvasMetrics.gap
-            nodes.append(made)
+            insertEffectsNode(for: holder, source: sources.contains { $0.id == holder.id }, effects: effects,
+                              wireUnwired: false, nodes: &nodes, cables: &cables, info: info)
             changed.insert(canvas)
-            guard !used.isEmpty else { continue }
-            for c in cables.indices {
-                if fromSource, cables[c].from.node == holder.id, let k = used.firstIndex(of: cables[c].from.channel) {
-                    cables[c].from = PortRef(node: id, channel: k)
-                } else if !fromSource, cables[c].to.node == holder.id, let k = used.firstIndex(of: cables[c].to.channel) {
-                    cables[c].to = PortRef(node: id, channel: k)
-                }
-            }
-            for (k, channel) in used.enumerated() {
-                let holderPort = PortRef(node: holder.id, channel: channel), port = PortRef(node: id, channel: k)
-                cables.append(Cable(id: Mixer.derivedID(id, k), from: fromSource ? holderPort : port,
-                                    to: fromSource ? port : holderPort))
-            }
         }
         return changed
+    }
+
+    /// Whether a node is on the sources' side of its canvas's device (`device`): it plays into the device, or plays
+    /// into something and receives nothing, or (wired to nothing) only provides audio.
+    static func feedsDevice(_ node: Node, device: UUID?, cables: [Cable], info: NodeInfo) -> Bool {
+        guard let device, node.id != device else { return false }
+        if cables.contains(where: { $0.from.node == node.id && $0.to.node == device }) { return true }
+        if cables.contains(where: { $0.to.node == node.id }) { return false }
+        if cables.contains(where: { $0.from.node == node.id }) { return true }
+        let ports = info.ports(node)
+        return ports.inputs == 0 && ports.outputs > 0
+    }
+
+    /// Puts an Effects node holding `effects` after a source (`source`: on the channels its cables use, in order;
+    /// those cables then leave the Effects node) or in front of the virtual device or an output (on the channels its
+    /// cables play; those cables then go into it, and it plays the same channels). Plugins picked onto some channels
+    /// keep them. A node wired to nothing gets one on all its channels, unwired or (`wireUnwired`) wired to it. The new
+    /// node goes under the holder, named after it; its ID is `effectsNodeID(holder)` unless a node has that one already,
+    /// and its cables' IDs are made from it. Returns its ID.
+    @discardableResult
+    static func insertEffectsNode(for holder: Node, source: Bool, effects: [Effect], wireUnwired: Bool,
+                                  nodes: inout [Node], cables: inout [Cable], info: NodeInfo) -> UUID {
+        let preferred = effectsNodeID(holder.id)
+        let id = nodes.contains { $0.id == preferred } ? UUID() : preferred
+        let ports = info.ports(holder)
+        // The holder's channels the Effects node carries, in order: Effects channel k is the holder's used[k].
+        let wired = source ? cables.filter { $0.from.node == holder.id }.map(\.from.channel)
+                           : cables.filter { $0.to.node == holder.id }.map(\.to.channel)
+        let all = Array(0..<min(max(source ? ports.outputs : ports.inputs, 1), 64))
+        let used = wired.isEmpty ? (wireUnwired ? all : []) : Array(Set(wired).sorted().prefix(64))
+        let channels = used.isEmpty ? all : used
+        var effects = effects
+        for e in effects.indices {
+            effects[e].channels = effects[e].channels.flatMap { picked in
+                let mapped = picked.compactMap { channels.firstIndex(of: $0) }
+                return mapped.isEmpty ? nil : mapped
+            }
+        }
+        var made = Node(id: id, kind: .effects(channels: channels.count), canvas: holder.canvas, effects: effects,
+                        name: "\(info.title(holder)) Effects")
+        made.x = holder.x
+        made.y = holder.y + CanvasMetrics.height(holder, ports) + CanvasMetrics.gap
+        nodes.append(made)
+        for c in cables.indices {
+            if source, cables[c].from.node == holder.id, let k = used.firstIndex(of: cables[c].from.channel) {
+                cables[c].from = PortRef(node: id, channel: k)
+            } else if !source, cables[c].to.node == holder.id, let k = used.firstIndex(of: cables[c].to.channel) {
+                cables[c].to = PortRef(node: id, channel: k)
+            }
+        }
+        for (k, channel) in used.enumerated() {
+            let holderPort = PortRef(node: holder.id, channel: channel), port = PortRef(node: id, channel: k)
+            cables.append(Cable(id: Mixer.derivedID(id, k), from: source ? holderPort : port, to: source ? port : holderPort))
+        }
+        return id
     }
 }

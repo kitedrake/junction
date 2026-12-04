@@ -1149,6 +1149,17 @@ final class AppModel {
             selection = .node(device.id)
             return device.id
         }
+        // An Effects node added while a source, the device or an output is selected goes onto it.
+        if case .effects = kind, point == nil, case .node(let id) = selection, let selected = graph.node(id),
+           !selected.isProcessing, selected.canvas == canvas {
+            let inventory = inventory
+            var made: UUID?
+            edit("Add Effects") { graph in made = Editing.attachEffects(to: id, graph: &graph, inventory: inventory) }
+            if let made {
+                selection = .node(made)
+                return made
+            }
+        }
         let ports = info.ports(Node(kind: kind))
         let role = role ?? (ports.outputs > 0 && ports.inputs == 0 ? .source : .output)
         let spot = point ?? freeSpot(role: role, canvas: canvas)
@@ -1156,7 +1167,7 @@ final class AppModel {
         let inventory = inventory
         edit("Add \(info.title(node))") { graph in
             graph.nodes.append(node)
-            guard !node.isCalibration else { return }
+            guard !node.isProcessing else { return }
             graph.cables += role == .source
                 ? Rules.busCables(from: node.id, to: device.id, graph: graph, inventory: inventory)
                 : Rules.busCables(from: device.id, to: node.id, graph: graph, inventory: inventory)
@@ -1196,7 +1207,7 @@ final class AppModel {
                 problem = Editing.insert(node.id, onto: hit, graph: &graph, inventory: inventory)
                 if problem == nil { return }
             }
-            guard !node.isCalibration else { return }  // off a cable, it waits to be wired
+            guard !node.isProcessing else { return }  // off a cable, it waits to be wired
             graph.cables += role == .source
                 ? Rules.busCables(from: node.id, to: device.id, graph: graph, inventory: inventory)
                 : Rules.busCables(from: device.id, to: node.id, graph: graph, inventory: inventory)
@@ -1418,8 +1429,44 @@ final class AppModel {
     // MARK: Effects
 
     func addEffect(_ kind: EffectKind, to node: UUID) {
-        updateNode(node, "Add \(kind.title)") { $0.effects.append(Effect(kind)) }
+        add(Effect(kind), titled: kind.title, to: node)
+    }
+
+    /// Adds an effect, as one undo step: to an Effects node's own chain, or to the Effects node attached to a source,
+    /// the virtual device or an output, put in first when there is none (see `Editing.addEffect`).
+    private func add(_ effect: Effect, titled title: String, to node: UUID) {
+        let inventory = inventory
+        edit("Add \(title)") { graph in Editing.addEffect(effect, to: node, graph: &graph, inventory: inventory) }
         endEditing()
+    }
+
+    /// The Effects node holding a source's, the device's or an output's effects (an Effects node is its own).
+    func effectsNode(for id: UUID) -> Node? {
+        guard let node = node(id) else { return nil }
+        return node.isEffects ? node : graph.attachedEffects(of: id)
+    }
+
+    /// Selects the Effects node holding a node's effects and brings it into view.
+    func showEffectsNode(of id: UUID) {
+        guard let effects = graph.attachedEffects(of: id) else { return }
+        selection = .node(effects.id)
+        let frame = CanvasMetrics.frame(effects, info.ports(effects))
+        let corner = viewport.contentPoint(.zero), far = viewport.contentPoint(CGPoint(x: canvasViewSize.width, y: canvasViewSize.height))
+        if !CGRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y).contains(frame) {
+            viewport = viewport.centered(on: CGPoint(x: frame.midX, y: frame.midY), viewSize: canvasViewSize)
+        }
+    }
+
+    /// Changes how many channels go through an Effects node.
+    func setEffectsChannels(_ id: UUID, _ channels: Int) {
+        updateNode(id, "Change Channels") { $0.kind = .effects(channels: channels) }
+        endEditing()
+    }
+
+    /// The fewest channels an Effects node can have: as many as its cables use.
+    func minimumEffectsChannels(_ id: UUID) -> Int {
+        let used = graph.cables.filter { $0.from.node == id }.map(\.from.channel) + graph.cables.filter { $0.to.node == id }.map(\.to.channel)
+        return max(used.max().map { $0 + 1 } ?? 1, Node.effectsChannelRange.lowerBound)
     }
 
     func removeEffect(_ effect: UUID, from node: UUID) {
@@ -1460,7 +1507,7 @@ final class AppModel {
 
     /// Whether a node is an output (headphones, speakers, an interface's playback, Default Output): where calibrations
     /// play into.
-    func isOutputNode(_ node: Node) -> Bool { !isDeviceNode(node) && !node.isCalibration && info.ports(node).inputs > 0 }
+    func isOutputNode(_ node: Node) -> Bool { !isDeviceNode(node) && !node.isProcessing && info.ports(node).inputs > 0 }
 
     /// The device an output plays on right now: its own, or the one Sound settings picked for Default Output.
     func currentDevice(_ node: Node) -> (uid: String, name: String)? {
@@ -1986,8 +2033,7 @@ final class AppModel {
     }
 
     func addPlugin(_ plugin: PluginInfo, to node: UUID) {
-        updateNode(node, "Add \(plugin.name)") { $0.effects.append(Effect(plugin: plugin)) }
-        endEditing()
+        add(Effect(plugin: plugin), titled: plugin.name, to: node)
     }
 
     /// Whether an effect's Audio Unit is on this Mac (looked up again after a few seconds, so installing or removing

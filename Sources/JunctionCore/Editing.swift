@@ -186,7 +186,8 @@ public enum Editing {
     /// the same device channels, one dropped on cables out of it plays the same channels. Cables that are already
     /// there are skipped; any other refusal (a missing side, a feedback loop) leaves the graph unchanged and is
     /// returned. A calibration goes onto a cable from the virtual device to an output only, taking the output channel
-    /// the cable plays and the other one of its pair (see `spliceCalibration`).
+    /// the cable plays and the other one of its pair (see `spliceCalibration`); an Effects node goes into the run's
+    /// path on as many channels as the run has (see `spliceEffects`).
     @discardableResult
     public static func insert(_ node: UUID, onto cable: UUID, graph: inout Graph, inventory: Inventory) -> Rules.Problem? {
         guard let hit = graph.cables.first(where: { $0.id == cable }), let dropped = graph.node(node),
@@ -194,6 +195,10 @@ public enum Editing {
         else { return .noSuchPort }
         let a = hit.from.node, b = hit.to.node
         if node == a || node == b { return .alreadyConnected }
+        if dropped.isEffects {
+            return spliceEffects(node, onto: graph.cables.filter { $0.from.node == a && $0.to.node == b }, graph: &graph,
+                                 inventory: inventory)
+        }
         if dropped.isCalibration {
             guard a == graph.deviceNode(canvas)?.id,
                   let group = calibrationGroups(b, graph: graph).first(where: { $0.contains(hit.to.channel) })
@@ -251,6 +256,115 @@ public enum Editing {
         let (joined, problem) = adding(pairs, to: graph)
         guard let joined else { return problem }
         graph = joined
+        return nil
+    }
+
+    // MARK: Effects nodes
+
+    /// Adds an effect: to an Effects node's own chain, or for a source, the virtual device or an output, to the
+    /// Effects node attached to it (`Graph.attachedEffects`), put in first when there is none (see `attachEffects`).
+    /// Returns the Effects node it went into (nil for a calibration node, or a node that isn't there).
+    @discardableResult
+    public static func addEffect(_ effect: Effect, to id: UUID, graph: inout Graph, inventory: Inventory) -> UUID? {
+        guard let node = graph.node(id), !node.isCalibration else { return nil }
+        guard let target = node.isEffects ? id : graph.attachedEffects(of: id)?.id
+                ?? attachEffects(to: id, graph: &graph, inventory: inventory),
+              let index = graph.nodes.firstIndex(where: { $0.id == target }) else { return nil }
+        // One wired to nothing gets the node it was made for (see `Graph.attachedEffects`).
+        if !graph.cables.contains(where: { $0.from.node == target || $0.to.node == target }),
+           !graph.cables.contains(where: { $0.from.node == id || $0.to.node == id }) {
+            wireUnwired(target, to: id, graph: &graph, inventory: inventory)
+        }
+        graph.nodes[index].effects.append(effect)
+        return target
+    }
+
+    /// Puts an empty Effects node after a source, on the channels its cables use (they then leave the Effects node),
+    /// or in front of the virtual device or an output, on the channels its cables play (they then go into it); a node
+    /// wired to nothing gets one wired to all its channels. It goes beside the node, toward the device, where there is
+    /// room. Returns its ID.
+    @discardableResult
+    public static func attachEffects(to id: UUID, graph: inout Graph, inventory: Inventory) -> UUID? {
+        guard let holder = graph.node(id), !holder.isProcessing, let canvas = holder.canvas,
+              let device = graph.deviceNode(canvas) else { return nil }
+        let info = NodeInfo(graph: graph, inventory: inventory)
+        let source = Graph.feedsDevice(holder, device: device.id, cables: graph.cables, info: info)
+        let made = Graph.insertEffectsNode(for: holder, source: source, effects: [], wireUnwired: true,
+                                           nodes: &graph.nodes, cables: &graph.cables, info: info)
+        place(made, beside: holder, source: source, graph: &graph, inventory: inventory)
+        return made
+    }
+
+    /// Wires an unwired Effects node to a node wired to nothing: after it on all its channels for a source, in front of
+    /// it otherwise (as many channels as both have).
+    private static func wireUnwired(_ effects: UUID, to id: UUID, graph: inout Graph, inventory: Inventory) {
+        guard let holder = graph.node(id), let node = graph.node(effects), let canvas = holder.canvas else { return }
+        let info = NodeInfo(graph: graph, inventory: inventory)
+        let source = Graph.feedsDevice(holder, device: graph.deviceNode(canvas)?.id, cables: graph.cables, info: info)
+        let count = min(source ? info.ports(holder).outputs : info.ports(holder).inputs, info.ports(node).inputs)
+        for k in 0..<max(count, 0) {
+            let holderPort = PortRef(node: id, channel: k), port = PortRef(node: effects, channel: k)
+            graph.cables.append(Cable(id: Mixer.derivedID(effects, k), from: source ? holderPort : port,
+                                      to: source ? port : holderPort))
+        }
+    }
+
+    /// Moves a new node next to another, one column toward the device (right of a source, left of an output) when the
+    /// gap there is wide enough, else just under it (under the device, for the device's own); then down until it
+    /// overlaps nothing.
+    static func place(_ id: UUID, beside other: Node, source: Bool, graph: inout Graph, inventory: Inventory) {
+        guard let index = graph.nodes.firstIndex(where: { $0.id == id }), let canvas = other.canvas,
+              let device = graph.deviceNode(canvas) else { return }
+        let info = NodeInfo(graph: graph, inventory: inventory)
+        let step = CanvasColumn.device - CanvasColumn.sources
+        var x = other.x, y = other.y + CanvasMetrics.height(other, info.ports(other)) + CanvasMetrics.gap
+        if other.id != device.id {
+            if source, device.x - other.x >= 2 * step { (x, y) = (other.x + step, other.y) }
+            if !source, other.x - device.x >= 2 * step { (x, y) = (other.x - step, other.y) }
+        }
+        let node = graph.nodes[index]
+        let others = graph.nodes(on: canvas).filter { $0.id != id }.map { CanvasMetrics.frame($0, info.ports($0)) }
+        func frame(_ y: Double) -> CGRect {
+            var moved = node
+            moved.x = x
+            moved.y = y
+            return CanvasMetrics.frame(moved, info.ports(moved))
+        }
+        while let hit = others.first(where: { $0.intersects(frame(y)) }) { y = hit.maxY + CanvasMetrics.gap }
+        graph.nodes[index].x = x
+        graph.nodes[index].y = y
+    }
+
+    /// Puts an unwired Effects node onto the run of cables between two nodes (`run`, all from one node to another).
+    /// On the sources' side its channels are the run's channels where it starts, in order: what they carried now goes
+    /// through it, and the run's cables leave it with their levels. On the outputs' side its channels are those the
+    /// run plays: the run's cables go into it, and it plays them out. Its channel count becomes the run's.
+    static func spliceEffects(_ id: UUID, onto run: [Cable], graph: inout Graph, inventory: Inventory) -> Rules.Problem? {
+        guard let first = run.first, let index = graph.nodes.firstIndex(where: { $0.id == id }),
+              let canvas = graph.nodes[index].canvas, let device = graph.deviceNode(canvas)?.id else { return .noSuchPort }
+        guard !graph.cables.contains(where: { $0.from.node == id || $0.to.node == id }) else { return .alreadyConnected }
+        let a = first.from.node
+        let outputSide = a == device || graph.side(of: a).contains(.output)
+        let channels = Array(Set(run.map { outputSide ? $0.to.channel : $0.from.channel }).sorted())
+        guard Node.effectsChannelRange.contains(channels.count) else { return .noSuchPort }
+        var working = graph
+        working.nodes[index].kind = .effects(channels: channels.count)
+        let ids = Set(run.map(\.id))
+        for c in working.cables.indices where ids.contains(working.cables[c].id) {
+            let cable = working.cables[c]
+            if outputSide {
+                working.cables[c].to = PortRef(node: id, channel: channels.firstIndex(of: cable.to.channel)!)
+            } else {
+                working.cables[c].from = PortRef(node: id, channel: channels.firstIndex(of: cable.from.channel)!)
+            }
+        }
+        for (k, channel) in channels.enumerated() {
+            let end = PortRef(node: outputSide ? first.to.node : a, channel: channel), port = PortRef(node: id, channel: k)
+            working.cables.append(Cable(from: outputSide ? port : end, to: outputSide ? end : port))
+        }
+        let byID = Dictionary(working.nodes(on: canvas).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        if let problem = Rules.shapeProblem(working.cables(on: canvas), nodes: byID, device: device) { return problem }
+        graph = working
         return nil
     }
 

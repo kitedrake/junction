@@ -196,35 +196,44 @@ enum Demo {
         // At 44.1 kHz, so the canvas shows Stream Mix's 48 kHz being converted for them.
         let headphones = DeviceInfo(uid: "demo.headphones", name: "AirPods Pro", inputChannels: 1, outputChannels: 2,
                                     sampleRate: 44100)
-        // Stream Mix: system audio without Discord, plus the mic, monitored on headphones.
+        // Stream Mix: system audio without Discord and the music from the deck, limited together as desktop audio,
+        // plus the mic cleaned up on its own (a high-pass and a gate, the gate set a little lower), monitored on
+        // headphones. Laid out by Tidy Up once the made-up devices are known.
         let system = Node(kind: .systemAudio(excluding: [discord]), x: 40, y: 50, canvas: stream.id)
-        // The mic cleaned up before the mix (a high-pass and a gate, the gate set a little lower), and a limiter on
-        // the whole stream.
+        let musicThroughDeck = Node(kind: .appThroughDevice(music, device: deck.id), x: 40, y: 220, canvas: stream.id)
+        let mic = Node(kind: .defaultInput, x: 40, y: 400, canvas: stream.id)
         var highPass = Effect(.highPass), gate = Effect(.gate)
         highPass.set(EffectKind.highPass.parameters[0], 100)
         gate.set(EffectKind.gate.parameters[0], -48)
-        let mic = Node(kind: .defaultInput, x: 40, y: 250, canvas: stream.id, effects: [highPass, gate])
-        let streamNode = Node(kind: .virtualDevice(stream.id), x: 330, y: 130, canvas: stream.id,
-                              effects: [Effect(.limiter)])
-        let phones = Node(kind: .device(headphones.ref), role: .output, x: 620, y: 130, canvas: stream.id)
-        let musicThroughDeck = Node(kind: .appThroughDevice(music, device: deck.id), x: 40, y: 420, canvas: stream.id)
+        let desktop = Node(kind: .effects(channels: 2), x: 330, y: 50, canvas: stream.id, effects: [Effect(.limiter)],
+                           name: "Desktop Audio")
+        let micEffects = Node(kind: .effects(channels: 1), x: 330, y: 400, canvas: stream.id, effects: [highPass, gate],
+                              name: "Mic Effects")
+        let streamNode = Node(kind: .virtualDevice(stream.id), x: 620, y: 130, canvas: stream.id)
+        let phones = Node(kind: .device(headphones.ref), role: .output, x: 910, y: 130, canvas: stream.id)
         let deckNode = Node(kind: .virtualDevice(deck.id), x: 330, y: 100, canvas: deck.id)
-        // Recording: the mic and Discord on separate channel pairs.
-        let recordingMic = Node(kind: .defaultInput, x: 40, y: 50, canvas: recording.id, effects: [missingPlugin])
+        // Recording: the mic (through a plugin) and Discord on separate channel pairs.
+        let recordingMic = Node(kind: .defaultInput, x: 40, y: 50, canvas: recording.id)
+        let recordingEffects = Node(kind: .effects(channels: 1), x: 330, y: 50, canvas: recording.id,
+                                    effects: [missingPlugin], name: "Voice")
         let chat = Node(kind: .application(discord), x: 40, y: 220, canvas: recording.id)
-        let recordingNode = Node(kind: .virtualDevice(recording.id), x: 330, y: 100, canvas: recording.id)
+        let recordingNode = Node(kind: .virtualDevice(recording.id), x: 620, y: 100, canvas: recording.id)
         func cable(_ a: Node, _ ac: Int, _ b: Node, _ bc: Int, _ dB: Double = 0) -> Cable {
             Cable(from: PortRef(node: a.id, channel: ac), to: PortRef(node: b.id, channel: bc), gainDB: dB)
         }
         var graph = Graph(virtualDevices: [stream, recording, deck],
-                          nodes: [system, mic, streamNode, phones, recordingMic, chat, recordingNode, musicThroughDeck, deckNode])
+                          nodes: [system, musicThroughDeck, mic, desktop, micEffects, streamNode, phones, recordingMic,
+                                  recordingEffects, chat, recordingNode, deckNode])
+        let micCable = cable(micEffects, 0, streamNode, 0, -3)
         graph.cables = [
-            cable(system, 0, streamNode, 0), cable(system, 1, streamNode, 1),
-            cable(mic, 0, streamNode, 0, -3), cable(mic, 0, streamNode, 1, -3),
+            cable(system, 0, desktop, 0), cable(system, 1, desktop, 1),
+            cable(musicThroughDeck, 0, desktop, 0, -6), cable(musicThroughDeck, 1, desktop, 1, -6),
+            cable(desktop, 0, streamNode, 0), cable(desktop, 1, streamNode, 1),
+            cable(mic, 0, micEffects, 0), micCable, cable(micEffects, 0, streamNode, 1, -3),
             cable(streamNode, 0, phones, 0, -12), cable(streamNode, 1, phones, 1, -12),
-            cable(recordingMic, 0, recordingNode, 0), cable(recordingMic, 0, recordingNode, 1),
+            cable(recordingMic, 0, recordingEffects, 0),
+            cable(recordingEffects, 0, recordingNode, 0), cable(recordingEffects, 0, recordingNode, 1),
             cable(chat, 0, recordingNode, 2), cable(chat, 1, recordingNode, 3),
-            cable(musicThroughDeck, 0, streamNode, 0, -6), cable(musicThroughDeck, 1, streamNode, 1, -6),
         ]
         // Two scenes: everything (the current setup), and only the recorder with the mic louder.
         var recordingOnly = graph
@@ -235,7 +244,6 @@ enum Demo {
         graph.activeScene = graph.scenes[0].id
         // A made-up controller: a fader on the mic's level, a pad muting System Audio, a button bypassing the
         // gate, and program changes switching the scenes.
-        let micCable = graph.cables[2]
         graph.midi = [
             MIDIMapping(target: .cableLevel(micCable.id), trigger: .controller(channel: 0, number: 7), controller: midiController),
             MIDIMapping(target: .nodeMute(system.id), trigger: .note(channel: 9, number: 36), controller: midiController),
@@ -276,9 +284,12 @@ enum Demo {
             defaultOutputUID: "demo.speakers", defaultInputUID: "demo.mic",
             driver: .installed(version: DriverClient.bundledVersion ?? "0.2.0"),
             deviceClients: [DeviceClient(pid: 4242, bundleID: music.bundleID, deviceUID: deck.uid, app: music)])
+        var tidied = model.graph
+        for device in tidied.virtualDevices { Editing.tidyUp(&tidied, canvas: device.id, inventory: inventory) }
+        model.graph = tidied
         let running = SinkStatus(state: .running, latency: 0.0117, bufferFrames: 512)
         var streaming = running
-        streaming.effectLatencies = [mic.id: 0, streamNode.id: 0]
+        streaming.effectLatencies = [micEffects.id: 0, desktop.id: 0]
         streaming.overloads = 0
         streaming.effectCosts = [highPass.id: EffectCost(load: 0.002, peak: 0.01, stalls: 0),
                                  gate.id: EffectCost(load: 0.001, peak: 0.004, stalls: 0)]
@@ -289,6 +300,12 @@ enum Demo {
         meter(system, true, [0.42, 0.37])
         meter(musicThroughDeck, true, [0.33, 0.35])
         meter(mic, true, [0.18])
+        meter(micEffects, false, [0.18])
+        meter(micEffects, true, [0.16])
+        meter(desktop, false, [0.45, 0.42])
+        meter(desktop, true, [0.4, 0.38])
+        meter(recordingEffects, false, [0.18])
+        meter(recordingEffects, true, [0.18])
         meter(chat, true, [0.3, 0.3])
         meter(recordingMic, true, [0.18])
         meter(streamNode, false, [0.5, 0.45])
@@ -366,9 +383,9 @@ enum Snapshot {
 
             if let stream = model.canvas.flatMap(model.graph.deviceNode) { model.selection = .node(stream.id) }
             await both("device")
-            // The mic's effect chain: a high-pass filter and a noise gate before the mix, meters after them.
-            if let mic = model.canvasNodes.first(where: { !$0.effects.isEmpty && $0.kind == .defaultInput }) {
-                model.selection = .node(mic.id)
+            // The mic's Effects node: a high-pass filter and a noise gate before the mix, meters after them.
+            if let effects = model.canvasNodes.first(where: { $0.effects.contains { $0.kind == .gate } }) {
+                model.selection = .node(effects.id)
             }
             await both("effects")
             // Calibrations on the made-up four-output interface: measured speakers on outputs 1–2 and a library
@@ -378,7 +395,7 @@ enum Snapshot {
             if let canvas = model.canvas, let first = model.canvasNodes.first(where: { model.isOutputNode($0) }),
                let stream = model.graph.deviceNode(canvas) {
                 let saved = model.graph
-                let output = Node(kind: .device(Demo.desk.ref), role: .output, x: CanvasColumn.outputs, y: first.y + 190,
+                let output = Node(kind: .device(Demo.desk.ref), role: .output, x: first.x, y: first.y + 190,
                                   canvas: canvas)
                 model.graph.nodes.append(output)
                 for channel in 0..<4 {
@@ -390,6 +407,7 @@ enum Snapshot {
                            inventory: model.inventory)
                 let phones = Demo.place(Demo.calibration("Headphones", Demo.targetProfile, amount: 80), into: output,
                                         channels: [2, 3], graph: &graph, inventory: model.inventory)
+                Editing.tidyUp(&graph, canvas: canvas, inventory: model.inventory)
                 // Saved into the Streaming scene (it doesn't show as changed), playing, and all of it in view.
                 if let scene = graph.scenes.first {
                     graph.scenes[0] = RoutingScene(id: scene.id, name: scene.name, capturing: graph)
@@ -521,7 +539,7 @@ enum Snapshot {
                 model.selection = nil
             }
             // MIDI learn waiting for a control for the mic's mute.
-            if let mic = model.canvasNodes.first(where: { !$0.effects.isEmpty && $0.kind == .defaultInput }) {
+            if let mic = model.canvasNodes.first(where: { $0.kind == .defaultInput }) {
                 model.setDemoMIDI(learning: .nodeMute(mic.id), sources: [Demo.midiController])
                 await both("midi-learn")
                 model.setDemoMIDI(learning: nil, sources: [Demo.midiController])
@@ -529,7 +547,7 @@ enum Snapshot {
             // Settings listing the made-up controller's mappings.
             await captureSettings(folder, "midi-settings")
             // The plugin picker, listing the made-up Mac's effect Audio Units.
-            if let mic = model.canvasNodes.first(where: { !$0.effects.isEmpty && $0.kind == .defaultInput }) {
+            if let mic = model.canvasNodes.first(where: { $0.kind == .defaultInput }) {
                 model.showPluginPicker(for: mic.id)
                 try? await Task.sleep(for: .milliseconds(600))
                 await both("plugin-picker", sheet: true)
@@ -568,8 +586,8 @@ enum Snapshot {
                 model.showCanvas(other.id)
                 await both("second-canvas")
                 // A plugin that isn't installed: passed through, its settings kept.
-                if let mic = model.canvasNodes.first(where: { $0.effects.contains(Demo.missingPlugin) }) {
-                    model.selection = .node(mic.id)
+                if let effects = model.canvasNodes.first(where: { $0.effects.contains(Demo.missingPlugin) }) {
+                    model.selection = .node(effects.id)
                     await both("missing-plugin")
                     model.selection = nil
                 }
