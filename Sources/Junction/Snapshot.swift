@@ -379,6 +379,8 @@ enum Snapshot {
             NSApp.windows.first { $0.isVisible }?.makeKeyAndOrderFront(nil)
             resize(1440, 810)
             try? await Task.sleep(for: .seconds(1))
+            // The whole Stream Mix routing in view: with its Effects nodes it is wider than the canvas area at 100 %.
+            model.zoomToFit()
             await both("canvas")  // System Audio selected: the apps it leaves out
 
             if let stream = model.canvas.flatMap(model.graph.deviceNode) { model.selection = .node(stream.id) }
@@ -449,7 +451,7 @@ enum Snapshot {
                 model.workspace = .canvas
                 model.graph = saved
                 model.setDemoState(inventory: model.inventory, statuses: savedStatuses, meters: savedMeters)
-                model.viewport = CanvasViewport()
+                model.zoomToFit()
                 model.selection = nil
             }
             // A node renamed in place on the canvas.
@@ -562,8 +564,10 @@ enum Snapshot {
             // Zoomed in on the device and the headphones, the minimap showing where that is.
             model.selection = nil
             model.showMinimap = true
-            if let stream = model.canvas.flatMap(model.graph.deviceNode) {
-                let center = CGPoint(x: stream.x + CanvasMetrics.nodeWidth + 60, y: stream.y + 80)
+            if let stream = model.canvas.flatMap(model.graph.deviceNode),
+               let phones = model.canvasNodes.first(where: { model.isOutputNode($0) }) {
+                // Midway between the two (Tidy Up puts them at different heights).
+                let center = CGPoint(x: (stream.x + phones.x + CanvasMetrics.nodeWidth) / 2, y: (stream.y + phones.y) / 2 + 70)
                 model.viewport = CanvasViewport(scale: 1.5).centered(on: center, viewSize: model.canvasViewSize)
             }
             await both("zoomed")

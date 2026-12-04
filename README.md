@@ -248,7 +248,7 @@ port's context menu on the canvas, sends just that to the monitor, without chang
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mixer-light.png">
-  <img src="docs/screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, the microphone, Music through DJ Deck, the device and the headphones, with the microphone soloed on the monitor">
+  <img src="docs/screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, the microphone's Mic Effects and the Desktop Audio limiter shown as insert boxes, the microphone soloed on the monitor">
 </picture>
 
 *Screenshots show a made-up set of devices; GitHub shows the light or dark set to match your theme.*

@@ -206,7 +206,7 @@ channels 1–2 and Discord on 3–4, so a recording app gets them as separate tr
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/second-canvas-light.png">
-  <img src="screenshots/second-canvas-dark.png" alt="The Recording canvas: the microphone on channels 1 and 2, Discord on channels 3 and 4">
+  <img src="screenshots/second-canvas-dark.png" alt="The Recording canvas: the microphone through its Voice Effects item on channels 1 and 2, Discord on channels 3 and 4">
 </picture>
 
 ## 6. Change the wiring
@@ -255,7 +255,7 @@ bottom of the canvas.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/multi-select-light.png">
-  <img src="screenshots/multi-select-dark.png" alt="Two sources selected together, and the inspector listing them">
+  <img src="screenshots/multi-select-dark.png" alt="Three sources selected together, and the inspector listing them">
 </picture>
 
 ### Zoom and move around
@@ -408,7 +408,7 @@ narrow it down by name or maker, then pick one and click **Add** (or double-clic
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/missing-plugin-light.png">
-  <img src="screenshots/missing-plugin-dark.png" alt="A microphone whose Vocal Rider plugin isn't installed: the inspector says the sound passes through and its settings are kept">
+  <img src="screenshots/missing-plugin-dark.png" alt="The microphone's Voice Effects item, whose Vocal Rider plugin isn't installed: the inspector says the sound passes through and its settings are kept">
 </picture>
 
 ### Delay and buffer size
@@ -437,7 +437,7 @@ items and calibrations have no strips: they show inside the strips they belong t
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/mixer-light.png">
-  <img src="screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, the microphone, Music through DJ Deck, the device and the headphones, with the microphone soloed on the monitor">
+  <img src="screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, the microphone's Mic Effects and the Desktop Audio limiter shown as insert boxes, the microphone soloed on the monitor">
 </picture>
 
 - The **fader** is the item's level, and **M** its mute: the same ones as in the inspector. Double-click,
