@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import JunctionCore
 
-// Editing with Effects nodes: Add Effect on any node, dropping one on a cable, the mixer's insert boxes.
+// Editing with Effects nodes: Add Effect, dropping one on a cable, and the mixer, where they have no strips.
 final class EffectsEditingTests: XCTestCase {
     static let desk = DeviceInfo(uid: "DeskInterface", name: "Desk Interface", inputChannels: 2, outputChannels: 4)
 
@@ -232,33 +232,21 @@ final class EffectsEditingTests: XCTestCase {
         setup.assertTidy(placed: false)
     }
 
-    func testTheMixerShowsEachEffectsNodeOnceAsAnInsertOnItsStrip() throws {
+    func testEffectsNodesHaveNoMixerStrips() throws {
         var setup = setup()
         let voice = try XCTUnwrap(Editing.addEffect(Effect(.gate), to: setup.mic.id, graph: &setup.graph, inventory: setup.inventory))
         let more = Node(kind: .effects(channels: 2), canvas: setup.canvas)
         setup.graph.nodes.append(more)
         let cable = try XCTUnwrap(setup.graph.cables.first { $0.from.node == voice && $0.to.node == setup.device.id })
         XCTAssertNil(Editing.insert(more.id, onto: cable.id, graph: &setup.graph, inventory: setup.inventory))
-        let desk = try XCTUnwrap(Editing.addEffect(Effect(.limiter), to: setup.desk.id, graph: &setup.graph, inventory: setup.inventory))
+        XCTAssertNotNil(Editing.addEffect(Effect(.limiter), to: setup.desk.id, graph: &setup.graph, inventory: setup.inventory))
         let strips = Mixer.strips(on: setup.canvas, graph: setup.graph, inventory: setup.inventory)
         XCTAssertEqual(strips.map(\.node), [setup.mic.id, setup.system.id, setup.discord.id, setup.device.id, setup.desk.id],
-                       "Effects nodes have no strips")
+                       "sources, the device and outputs only: Effects nodes are edited on the canvas")
         XCTAssertEqual(strips.map(\.role), [.source, .source, .source, .device, .output])
-        XCTAssertEqual(Mixer.inserts(on: setup.canvas, graph: setup.graph), [setup.mic.id: [voice, more.id], setup.desk.id: [desk]],
-                       "the mic's chain on its strip in the order it plays, the desk's on the desk's")
 
-        // System audio into the second one too: a sub-mix, on the device's strip, before one that plays into no output
-        // yet; one wired to nothing is only on the canvas.
-        setup.graph.cables.append(Cable(from: PortRef(node: setup.system.id, channel: 0), to: PortRef(node: more.id, channel: 0)))
-        let loose = Node(kind: .effects(channels: 2), canvas: setup.canvas), idle = Node(kind: .effects(channels: 2), canvas: setup.canvas)
-        setup.graph.nodes += [loose, idle]
-        setup.graph.cables.append(Cable(from: PortRef(node: setup.device.id, channel: 0), to: PortRef(node: loose.id, channel: 0)))
-        let inserts = Mixer.inserts(on: setup.canvas, graph: setup.graph)
-        XCTAssertEqual(inserts[setup.mic.id], [voice])
-        XCTAssertEqual(inserts[setup.device.id], [more.id, loose.id])
-        XCTAssertFalse(inserts.values.joined().contains(idle.id))
-
-        // Speakers on the desk's outputs 1–2 and headphones on 3–4, each through its own: both on the desk's strip.
+        // Speakers on the desk's outputs 1–2 and headphones on 3–4, each through its own Effects node: still one strip
+        // for the desk.
         var split = self.setup()
         let speakers = Node(kind: .effects(channels: 2), y: 0, canvas: split.canvas)
         let phones = Node(kind: .effects(channels: 2), y: 200, canvas: split.canvas)
@@ -269,7 +257,6 @@ final class EffectsEditingTests: XCTestCase {
             split.graph.cables[index].to = fx
             split.graph.cables.append(Cable(from: fx, to: to))
         }
-        XCTAssertEqual(Mixer.inserts(on: split.canvas, graph: split.graph), [split.desk.id: [speakers.id, phones.id]])
         XCTAssertEqual(Mixer.strips(on: split.canvas, graph: split.graph, inventory: split.inventory).map(\.node),
                        [split.mic.id, split.system.id, split.discord.id, split.device.id, split.desk.id])
     }

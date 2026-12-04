@@ -53,6 +53,33 @@ public enum CanvasGeometry {
         return best
     }
 
+    /// Whether a cable's curve (followed in 48 straight pieces) passes through a rectangle.
+    public static func cable(from a: CGPoint, to b: CGPoint, crosses rect: CGRect) -> Bool {
+        var previous = a
+        for step in 1...48 {
+            let next = point(a, b, t: Double(step) / 48)
+            if segment(previous, next, crosses: rect) { return true }
+            previous = next
+        }
+        return false
+    }
+
+    /// Whether the straight piece from `a` to `b` touches a rectangle (clipped against it, Liang–Barsky).
+    private static func segment(_ a: CGPoint, _ b: CGPoint, crosses rect: CGRect) -> Bool {
+        let dx = b.x - a.x, dy = b.y - a.y
+        var t0 = 0.0, t1 = 1.0
+        for (p, q) in [(-dx, a.x - rect.minX), (dx, rect.maxX - a.x), (-dy, a.y - rect.minY), (dy, rect.maxY - a.y)] {
+            if p == 0 {
+                if q < 0 { return false }
+            } else {
+                let r = q / p
+                if p < 0 { t0 = max(t0, r) } else { t1 = min(t1, r) }
+                if t0 > t1 { return false }
+            }
+        }
+        return true
+    }
+
     private static func distance(from p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> Double {
         let dx = b.x - a.x, dy = b.y - a.y
         let length = dx * dx + dy * dy

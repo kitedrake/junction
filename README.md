@@ -22,7 +22,8 @@ without your voice chat, step by step.
   from a channel on the right of a node to a channel on the left of another to change the wiring; the bar beside a
   node's title connects all channels at once. To move or remove a cable, drag it off the channel it plugs into: drop
   it on another channel to move it, or on empty canvas (it turns red) to remove it. Clicking a cable and pressing
-  Delete works too, and right-clicking the device offers **Disconnect** for each node wired to it. Meters show levels;
+  Delete works too (⇧- or ⌘-click, or a box across cables, selects several), and right-clicking a node offers
+  **Disconnect From** for each node wired to it. Meters show levels;
   cables glow with the audio they carry; dashed cables carry nothing right now (an end is missing or routing is off).
 - **Calibration** (⌘3): makes headphones or speakers sound flat, or the way you like them. A calibration is an EQ
   placed on the canvas between the virtual device and some of an output's channels, so one audio interface can have
@@ -80,13 +81,12 @@ without your voice chat, step by step.
   on a microphone) or a sub-mix of several sharing one chain and one fader. Between the device and an output it
   processes part of what that output plays: the speakers on an interface's outputs 1–2 can be muted from a MIDI pad
   while the headphones on 3–4 play on, or get a compressor of their own. Effects and calibration nodes chain in any
-  order on one side of the device. **Add Effect** on a source, the device or an output (inspector, context menu or
-  mixer strip) puts an Effects node beside it on the channels its cables use and adds to it from then on; the
-  sidebar's **Effects** item dropped on a cable goes into that cable's path. Gain, pan, mono and a noise gate are
-  built in; a high-pass filter, a three-band equalizer, a compressor and a limiter are Apple's Audio Units. Each
-  effect can be bypassed and moved up or down; the inspector shows the levels after the chain and the delay it adds
-  (also counted in the destination's delay), and each effect's CPU share and delay while it runs. On the canvas an
-  Effects node lists its effects in a row under its channels; clicking one bypasses it or turns it back on.
+  order on one side of the device. Effects live only in Effects nodes: the sidebar's **Effects** item dropped on a
+  cable goes into that cable's path, and **Add Effect** in its inspector or context menu fills it. Gain, pan, mono and
+  a noise gate are built in; a high-pass filter, a three-band equalizer, a compressor and a limiter are Apple's Audio
+  Units. Each effect can be bypassed and moved up or down; the inspector shows the levels after the chain and the
+  delay it adds (also counted in the destination's delay), and each effect's CPU share and delay while it runs. On the
+  canvas an Effects node lists its effects in a row under its channels; clicking one bypasses it or turns it back on.
 - **Headphone presets**: **Choose Headphones…** (in the Calibration view, or a calibration node's context menu)
   opens a library of thousands of ready-made parametric EQ presets from a bundled copy of
   an open headphone EQ database, credited in the app. Search by brand or model and filter by type; each result shows
@@ -102,9 +102,9 @@ without your voice chat, step by step.
   installed shows as missing, passes the audio through and keeps its saved settings. The Routing Log shows each
   plugin loading (where it runs, how long it took), failing or closing, and what the list read from macOS found.
 - **Mixer** (⌘2): the shown canvas as channel strips, one per source, the device and each output, with faders, pan,
-  mute, solo, meters and inserts (each Effects node once, on the strip it belongs to; an output's calibration chips
-  open the Calibration view), editing the same graph as the canvas; plus a **headphone monitor** per device with
-  its own levels, and solo/listen on any strip or port that doesn't change the device's mix.
+  mute, solo and meters (Effects and calibration nodes stay on the canvas), editing the same graph as the canvas; plus
+  a **headphone monitor** per device with its own levels, and solo/listen on any strip or port that doesn't change the
+  device's mix.
 - **Navigation**: zoom about the pointer with a pinch or ⌘-scroll, or with ⌘+, ⌘−, ⌘0 (actual size) and ⌥⌘0 (fit);
   scroll or drag empty canvas to move around. A minimap shows the whole canvas and where you are; click it to go
   there.
@@ -115,7 +115,7 @@ without your voice chat, step by step.
   title and the buttons keep their own clicks). To rename a node, click the title of the selected node (or choose
   **Rename** from its context menu, or click the inspector's title), type and press Return; Esc cancels, and an empty
   name brings back the device's or app's own. Renaming a virtual device renames the device. Select several nodes with
-  a ⌘-drag box or ⇧-click, move them together, and cut, copy, paste or duplicate
+  a ⌘-drag box or ⇧- or ⌘-click, move them together, and cut, copy, paste or duplicate
   (⌘D) them with the cables between them, onto the same canvas or another device's (cables plug into that device;
   ones it doesn't allow are left out). **Tidy Up** (⌃⌘T) lays a canvas out: sources, device, outputs. Every canvas
   and virtual-device edit can be undone and redone (⌘Z, ⇧⌘Z).
@@ -240,15 +240,15 @@ routing in the background it keeps working after Junction quits.
 ### Mixer and headphone monitor
 
 **View › Show Mixer** (⌘2, or the Canvas/Mixer switch in the toolbar) shows a device's canvas as a mixing desk: a
-strip per source, the device and each output, with a fader, pan where the cables have a left and a right, mute, solo,
-meters and the Effects nodes it plays through. It edits the same levels, mutes, cables and effects as the canvas (⌘1
-goes back). The **Monitor** strip plays the device's sources on headphones or speakers at levels of its own, before
-their faders, so you can hear yourself differently from the stream. **S** on a strip, or **Listen on Monitor** in a
-port's context menu on the canvas, sends just that to the monitor, without changing the device's mix.
+strip per source, the device and each output, with a fader, pan where the cables have a left and a right, mute, solo
+and meters. It edits the same levels, mutes and cables as the canvas (⌘1 goes back); Effects and calibration nodes are
+edited on the canvas. The **Monitor** strip plays the device's sources on headphones or speakers at levels of its own,
+before their faders, so you can hear yourself differently from the stream. **S** on a strip, or **Listen on Monitor**
+in a port's context menu on the canvas, sends just that to the monitor, without changing the device's mix.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/mixer-light.png">
-  <img src="docs/screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, the microphone's Mic Effects and the Desktop Audio limiter shown as insert boxes, the microphone soloed on the monitor">
+  <img src="docs/screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, with the microphone soloed on the monitor">
 </picture>
 
 *Screenshots show a made-up set of devices; GitHub shows the light or dark set to match your theme.*
@@ -562,7 +562,7 @@ silent), check every wiring refusal and the loop guard through a calibration, br
 calibration goes, and convert schema 10 setups (renumbered profiles, MIDI, scenes still current, the same result
 twice). The Effects-node tests cover sub-mixes, chains on either side, idle cables, every shape rule, the loop
 guard through processing nodes, random wiring checked against both the editor's rules and Tidy Up, removal,
-monitors, the router's bus chains, Add Effect, dropping one on a cable, the mixer's inserts, and schema 12 conversions
+monitors, the router's bus chains, Add Effect, dropping one on a cable, the mixer's strips, and schema 12 conversions
 (every kind of node, scenes, the same result twice, paste). The kernel tests mix into buses in order, glide their
 routes, refuse a route back to a bus that already ran and keep buses silent for oversized cycles; the stress test
 swaps bus chains while rendering. The engine tests drive chains with a

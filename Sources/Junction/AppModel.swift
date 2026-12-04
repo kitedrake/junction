@@ -1432,29 +1432,11 @@ final class AppModel {
         add(Effect(kind), titled: kind.title, to: node)
     }
 
-    /// Adds an effect, as one undo step: to an Effects node's own chain, or to the Effects node attached to a source,
-    /// the virtual device or an output, put in first when there is none (see `Editing.addEffect`).
+    /// Adds an effect to an Effects node's chain, as one undo step (see `Editing.addEffect`).
     private func add(_ effect: Effect, titled title: String, to node: UUID) {
         let inventory = inventory
         edit("Add \(title)") { graph in Editing.addEffect(effect, to: node, graph: &graph, inventory: inventory) }
         endEditing()
-    }
-
-    /// The Effects node holding a source's, the device's or an output's effects (an Effects node is its own).
-    func effectsNode(for id: UUID) -> Node? {
-        guard let node = node(id) else { return nil }
-        return node.isEffects ? node : graph.attachedEffects(of: id)
-    }
-
-    /// Selects the Effects node holding a node's effects and brings it into view.
-    func showEffectsNode(of id: UUID) {
-        guard let effects = graph.attachedEffects(of: id) else { return }
-        selection = .node(effects.id)
-        let frame = CanvasMetrics.frame(effects, info.ports(effects))
-        let corner = viewport.contentPoint(.zero), far = viewport.contentPoint(CGPoint(x: canvasViewSize.width, y: canvasViewSize.height))
-        if !CGRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y).contains(frame) {
-            viewport = viewport.centered(on: CGPoint(x: frame.midX, y: frame.midY), viewSize: canvasViewSize)
-        }
     }
 
     /// Changes how many channels go through an Effects node.
@@ -2112,24 +2094,30 @@ final class AppModel {
 
     func isSelected(_ node: UUID) -> Bool { selection?.contains(node: node) ?? false }
 
-    /// A click on a node: selects it alone, or with ⇧ adds it to (or takes it out of) the selection.
+    /// A click on a node: selects it alone, or with ⇧ or ⌘ adds it to (or takes it out of) the selection.
     func click(_ node: UUID, extending: Bool) {
         selection = extending ? Selection.toggling(node, in: selection) : .node(node)
     }
 
-    /// A drag box: selects the nodes it touches (added to the selection with ⇧).
-    func selectNodes(in rect: CGRect, extending: Bool) {
+    /// A click on a cable: selects it alone, or with ⇧ or ⌘ adds it to (or takes it out of) the selected cables.
+    func click(cable: UUID, extending: Bool) {
+        selection = extending ? Selection.toggling(cable: cable, in: selection) : .cable(cable)
+    }
+
+    /// A drag box: selects the nodes it touches or, if none, the cables it crosses (added to the selection with ⇧).
+    func select(in rect: CGRect, extending: Bool) {
         guard let canvas else { return }
-        let boxed = Editing.nodes(in: rect, canvas: canvas, graph: graph, inventory: inventory)
-        selection = extending ? Selection.boxed(boxed, extending: selection) : Selection.of(boxed)
+        let nodes = Editing.nodes(in: rect, canvas: canvas, graph: graph, inventory: inventory)
+        let cables = nodes.isEmpty ? Editing.cables(in: rect, canvas: canvas, graph: graph) : []
+        selection = Selection.boxed(nodes, cables: cables, extending: extending ? selection : nil)
     }
 
     func selectAll() {
         selection = Selection.of(Set(canvasNodes.map(\.id)))
     }
 
-    /// Delete: a cable, or the selected nodes. The virtual device alone asks first (it takes its canvas with it); in a
-    /// selection of several it stays.
+    /// Delete: the selected cables, or the selected nodes. The virtual device alone asks first (it takes its canvas with
+    /// it); in a selection of several it stays.
     func deleteSelection() {
         switch selection {
         case .node(let id):
@@ -2141,6 +2129,7 @@ final class AppModel {
         case .nodes(let ids):
             edit("Remove Nodes") { Editing.remove(ids, from: &$0) }
         case .cable(let id): removeCable(id)
+        case .cables(let ids): edit("Disconnect \(ids.count) Cables") { $0.cables.removeAll { ids.contains($0.id) } }
         case nil: break
         }
     }
@@ -2483,8 +2472,6 @@ final class AppModel {
     /// The shown canvas's strips (see `Mixer.strips`).
     var mixerStrips: [MixerStrip] { canvas.map { Mixer.strips(on: $0, graph: graph, inventory: inventory) } ?? [] }
 
-    /// The Effects nodes each mixer strip shows as insert boxes (see `Mixer.inserts`).
-    var mixerInserts: [UUID: [UUID]] { canvas.map { Mixer.inserts(on: $0, graph: graph) } ?? [:] }
 
     /// The shown canvas's monitor, if it has one.
     var monitor: MonitorMix? { canvas.flatMap(graph.monitor(for:)) }

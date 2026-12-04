@@ -30,7 +30,8 @@ struct MixerView: View {
 
 enum StripMetrics {
     static let width: CGFloat = 112
-    static let effectsHeight: CGFloat = 80
+    /// Under the buttons: a source's monitor send, the Monitor's output and what it is listening to.
+    static let footerHeight: CGFloat = 50
 }
 
 private struct ChannelStrip: View {
@@ -70,8 +71,6 @@ private struct ChannelStrip: View {
             .help("Show \(title) in the inspector")
             .accessibilityLabel("\(title), \(roleName)")
 
-            StripEffects(node: node)
-
             PanKnob(strip: strip, title: title)
 
             HStack(alignment: .bottom, spacing: 6) {
@@ -100,11 +99,11 @@ private struct ChannelStrip: View {
                 .disabled(!model.hasMonitorOutput)
             }
 
-            if strip.role == .source {
-                MonitorSendControl(node: node.id, title: title)
-            } else {
-                Text(" ").font(.caption2).frame(height: 34)  // keeps the strips' faders level
+            // The same height on every strip, so their faders line up.
+            Group {
+                if strip.role == .source { MonitorSendControl(node: node.id, title: title) } else { Color.clear }
             }
+            .frame(height: StripMetrics.footerHeight, alignment: .top)
         }
         .padding(8)
         .frame(width: StripMetrics.width)
@@ -125,133 +124,6 @@ private struct ChannelStrip: View {
         case .device: "virtual device"
         case .output: "output"
         }
-    }
-}
-
-/// A strip's inserts: the calibrations an output plays through, then a box per Effects node that belongs to the strip
-/// (see `Mixer.inserts`) with its effects, and a menu to add more (the inspector edits their settings).
-private struct StripEffects: View {
-    @Environment(AppModel.self) private var model
-    let node: Node
-
-    var body: some View {
-        let inserts = (model.mixerInserts[node.id] ?? []).compactMap(model.node)
-        let attached = model.graph.attachedEffects(of: node.id)
-        VStack(alignment: .leading, spacing: 2) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(model.graph.calibrationNodes(feeding: node.id), id: \.node.id) { item in
-                        if let calibration = item.node.calibrationID.flatMap(model.graph.calibration) {
-                            self.calibration(calibration, outputs: item.outputs)
-                        }
-                    }
-                    ForEach(inserts) { effects in
-                        InsertBox(effects: effects)
-                    }
-                }
-            }
-            .frame(height: StripMetrics.effectsHeight - 20)
-            Menu {
-                AddEffectItems(node: node.id)
-            } label: {
-                Text("Add Effect")
-                    .font(.system(size: 10))
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(attached.map { "Add an effect to \(model.info.title($0))" }
-                  ?? "Add an effect to \(model.info.title(node)): it puts an Effects item in")
-        }
-        .padding(5)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: StripMetrics.effectsHeight)
-        .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
-    }
-
-    /// A calibration the output plays through: opens the Calibration view (right-click turns it on or off).
-    private func calibration(_ calibration: Calibration, outputs: [Int]) -> some View {
-        let off = !calibration.isOn
-        return Button {
-            model.showCalibration(calibration.id)
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "tuningfork").font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(off ? Color.secondary : .green)
-                Text(calibration.name).lineLimit(1).minimumScaleFactor(0.8).strikethrough(off)
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
-            }
-            .font(.system(size: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("\(calibration.name) on \(Editing.outputsTitle(outputs)). Open in the Calibration view; right-click to turn it \(off ? "on" : "off")")
-        .contextMenu {
-            Button(off ? "Turn On" : "Turn Off") { model.setCalibrationOn(calibration.id, off) }
-        }
-        .accessibilityLabel("Calibration: \(calibration.name), \(Editing.outputsTitle(outputs))")
-        .accessibilityValue(off ? "Off" : "On")
-        .accessibilityHint("Opens the Calibration view")
-    }
-}
-
-/// One Effects node in a strip: its name (click to edit it in the inspector; muted shows a crossed speaker), then its
-/// effects (click one to bypass it or turn it back on).
-private struct InsertBox: View {
-    @Environment(AppModel.self) private var model
-    let effects: Node
-
-    var body: some View {
-        let title = model.info.title(effects)
-        VStack(alignment: .leading, spacing: 1) {
-            Button {
-                model.selection = .node(effects.id)
-            } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "fx").font(.system(size: 8, weight: .semibold))
-                    Text(title).lineLimit(1).minimumScaleFactor(0.8)
-                    Spacer(minLength: 0)
-                    if effects.isMuted {
-                        Image(systemName: "speaker.slash.fill").font(.system(size: 8)).foregroundStyle(.red)
-                    }
-                }
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("\(title)\(effects.isMuted ? " (muted)" : ""): edit it in the inspector")
-            .contextMenu {
-                Menu("Add Effect") { AddEffectItems(node: effects.id) }
-            }
-            .accessibilityLabel("Effects item: \(title)")
-            .accessibilityValue(effects.isMuted ? "Muted" : "")
-            ForEach(effects.effects) { effect in
-                chip(effect)
-            }
-        }
-        .padding(3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 4).strokeBorder(NodeStyle.tint(effects.kind).opacity(0.5)))
-        .opacity(effects.isMuted ? 0.7 : 1)
-    }
-
-    private func chip(_ effect: Effect) -> some View {
-        Button {
-            model.setEffectBypass(effect.id, in: effects.id, !effect.bypass)
-        } label: {
-            HStack(spacing: 4) {
-                Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
-                Text(effect.title).lineLimit(1).minimumScaleFactor(0.8).strikethrough(effect.bypass)
-                Spacer(minLength: 0)
-            }
-            .font(.system(size: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(effect.bypass ? "\(effect.title) is bypassed: click to turn it on" : "Click to bypass \(effect.title)")
-        .accessibilityLabel(effect.title)
-        .accessibilityValue(effect.bypass ? "Bypassed" : "On")
     }
 }
 
@@ -485,44 +357,6 @@ private struct MonitorStrip: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                Menu {
-                    Button("None") { model.setMonitorOutput(nil) }
-                    Divider()
-                    ForEach(model.monitorOutputs, id: \.self) { output in
-                        Button(model.monitorOutputTitle(output)) { model.setMonitorOutput(output) }
-                    }
-                } label: {
-                    Text(model.monitorOutputTitle(monitor?.output))
-                        .font(.system(size: 10))
-                        .lineLimit(1)
-                }
-                .menuStyle(.borderlessButton)
-                .help("Where the monitor plays: headphones or speakers, never one of Junction's devices")
-                .accessibilityLabel("Monitor output")
-                if let issue = issues.first {
-                    Text(issue)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.orange)
-                        .lineLimit(3)
-                        .help(issue)
-                } else {
-                    Text(listeningText(monitor))
-                        .font(.system(size: 10))
-                        .foregroundStyle(monitor?.listening.isEmpty ?? true ? Color.secondary : .yellow)
-                        .lineLimit(2)
-                }
-                if !(monitor?.listening.isEmpty ?? true) {
-                    Button("Stop Listening") { model.clearListening() }
-                        .controlSize(.mini)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: StripMetrics.effectsHeight)
-            .background(RoundedRectangle(cornerRadius: 6).fill(.quaternary.opacity(0.5)))
-
             Text(" ").font(.system(size: 10)).frame(height: 32)
 
             HStack(alignment: .bottom, spacing: 6) {
@@ -547,7 +381,44 @@ private struct MonitorStrip: View {
                     model.endEditing()
                 }
             }
-            Text(" ").font(.caption2).frame(height: 34)
+            // Where it plays and what it is listening to, level with the sources' monitor sends.
+            VStack(alignment: .leading, spacing: 4) {
+                Menu {
+                    Button("None") { model.setMonitorOutput(nil) }
+                    Divider()
+                    ForEach(model.monitorOutputs, id: \.self) { output in
+                        Button(model.monitorOutputTitle(output)) { model.setMonitorOutput(output) }
+                    }
+                } label: {
+                    Text(model.monitorOutputTitle(monitor?.output))
+                        .font(.system(size: 10))
+                        .lineLimit(1)
+                }
+                .menuStyle(.borderlessButton)
+                .help("Where the monitor plays: headphones or speakers, never one of Junction's devices")
+                .accessibilityLabel("Monitor output")
+                // Two lines, or one above Stop Listening.
+                let lines = monitor?.listening.isEmpty ?? true ? 2 : 1
+                if let issue = issues.first {
+                    Text(issue)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.orange)
+                        .lineLimit(lines)
+                        .help(issue)
+                } else {
+                    Text(listeningText(monitor))
+                        .font(.system(size: 10))
+                        .foregroundStyle(monitor?.listening.isEmpty ?? true ? Color.secondary : .yellow)
+                        .lineLimit(lines)
+                        .help(listeningText(monitor))
+                }
+                if !(monitor?.listening.isEmpty ?? true) {
+                    Button("Stop Listening") { model.clearListening() }
+                        .controlSize(.mini)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: StripMetrics.footerHeight, alignment: .top)
         }
         .padding(8)
         .frame(width: StripMetrics.width)

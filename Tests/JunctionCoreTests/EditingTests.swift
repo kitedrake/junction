@@ -333,4 +333,39 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(Editing.nodes(in: box, canvas: Demo.streamMix.id, graph: start.graph, inventory: Demo.inventory),
                        [start.system.id, start.mic.id])
     }
+
+    func testSelectingCables() throws {
+        let a = UUID(), b = UUID(), c = UUID()
+        XCTAssertEqual(CanvasSelection.toggling(cable: b, in: .cable(a)), .cables([a, b]))
+        XCTAssertEqual(CanvasSelection.toggling(cable: b, in: .cables([a, b])), .cable(a))
+        XCTAssertNil(CanvasSelection.toggling(cable: a, in: .cable(a)))
+        XCTAssertEqual(CanvasSelection.toggling(cable: a, in: .node(c)), .cable(a), "a ⇧- or ⌘-clicked cable replaces nodes")
+        XCTAssertEqual(CanvasSelection.toggling(c, in: .cables([a, b])), .node(c), "and a clicked node replaces cables")
+        XCTAssertEqual(CanvasSelection.cables([a, b]).cableIDs, [a, b])
+        XCTAssertTrue(CanvasSelection.cables([a, b]).nodeIDs.isEmpty)
+        XCTAssertTrue(CanvasSelection.cables([a, b]).contains(cable: b))
+
+        // A box selects the nodes it touches, else the cables it crosses; with ⇧ it adds to the same kind.
+        XCTAssertEqual(CanvasSelection.boxed([], cables: [a, b], extending: nil), .cables([a, b]))
+        XCTAssertEqual(CanvasSelection.boxed([c], cables: [a], extending: nil), .node(c))
+        XCTAssertEqual(CanvasSelection.boxed([], cables: [b], extending: .cable(a)), .cables([a, b]))
+        XCTAssertEqual(CanvasSelection.boxed([], cables: [b], extending: .node(c)), .node(c), "a box of cables keeps the nodes")
+        XCTAssertNil(CanvasSelection.boxed([], cables: [], extending: nil))
+
+        // Between the sources and the device: their four cables, and no node; between the device and the speakers: its two.
+        let start = sample(), canvas = Demo.streamMix.id
+        let intoSpeakers = Set(start.graph.cables.filter { $0.to.node == start.speakers.id }.map(\.id))
+        let intoDevice = Set(start.graph.cables.map(\.id)).subtracting(intoSpeakers)
+        let gap = CGRect(x: 285, y: 0, width: 35, height: 1000)
+        XCTAssertEqual(Editing.cables(in: gap, canvas: canvas, graph: start.graph), intoDevice)
+        XCTAssertTrue(Editing.nodes(in: gap, canvas: canvas, graph: start.graph, inventory: Demo.inventory).isEmpty)
+        XCTAssertEqual(Editing.cables(in: CGRect(x: 580, y: 0, width: 30, height: 1000), canvas: canvas, graph: start.graph),
+                       intoSpeakers)
+        XCTAssertTrue(Editing.cables(in: CGRect(x: 285, y: 1000, width: 35, height: 100), canvas: canvas, graph: start.graph).isEmpty)
+        XCTAssertTrue(Editing.cables(in: gap, canvas: Demo.chat.id, graph: start.graph).isEmpty, "only the shown canvas's")
+
+        let one = try XCTUnwrap(intoSpeakers.first)
+        XCTAssertEqual(CanvasSelection.cables([one, a]).pruned(to: start.graph), .cable(one))
+        XCTAssertEqual(CanvasSelection.cables(intoSpeakers).pruned(to: start.graph), .cables(intoSpeakers))
+    }
 }

@@ -548,9 +548,9 @@ enum Snapshot {
             }
             // Settings listing the made-up controller's mappings.
             await captureSettings(folder, "midi-settings")
-            // The plugin picker, listing the made-up Mac's effect Audio Units.
-            if let mic = model.canvasNodes.first(where: { $0.kind == .defaultInput }) {
-                model.showPluginPicker(for: mic.id)
+            // The plugin picker, listing the made-up Mac's effect Audio Units, opened for the mic's Effects node.
+            if let effects = model.canvasNodes.first(where: { $0.effects.contains { $0.kind == .gate } }) {
+                model.showPluginPicker(for: effects.id)
                 try? await Task.sleep(for: .milliseconds(600))
                 await both("plugin-picker", sheet: true)
                 model.pluginPicker = nil

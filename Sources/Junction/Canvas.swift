@@ -117,10 +117,11 @@ struct CanvasView: View {
             .onTapGesture { location in
                 let point = viewport.contentPoint(location)
                 // The same few points on screen at any zoom.
+                let extending = Self.extendsSelection
                 if let cable = CanvasGeometry.cable(at: point, among: model.canvasCables, graph: model.graph,
                                                     tolerance: CanvasGeometry.clickTolerance / viewport.scale) {
-                    model.selection = .cable(cable)
-                } else if !NSEvent.modifierFlags.contains(.shift) {
+                    model.click(cable: cable, extending: extending)
+                } else if !extending {
                     model.selection = nil
                 }
                 focused = true
@@ -151,6 +152,12 @@ struct CanvasView: View {
             }
             .background {
                 CanvasEventCatcher(
+                    onDelete: {
+                        // Delete after a click on the canvas, even if the inspector took the keyboard since.
+                        guard model.selection != nil, model.renaming == nil, focusedPort == nil else { return false }
+                        model.deleteSelection()
+                        return true
+                    },
                     onPan: { delta in model.viewport = model.viewport.panned(by: delta) },
                     onZoom: { factor, location in
                         if heldTextZoom == nil { heldTextZoom = model.viewport.scale }
@@ -260,7 +267,11 @@ struct CanvasView: View {
         }
     }
 
-    /// Dragging empty canvas pans it; with ⇧ (adding to the selection) or ⌘ it draws a selection box.
+    /// Whether the click adds to the selection (⇧ or ⌘ held) instead of replacing it.
+    static var extendsSelection: Bool { !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty }
+
+    /// Dragging empty canvas pans it; with ⇧ (adding to the selection) or ⌘ it draws a selection box, which selects the
+    /// nodes it touches or, if none, the cables it crosses.
     private var emptyDragGesture: some Gesture {
         DragGesture(minimumDistance: 4)
             .onChanged { value in
@@ -281,8 +292,8 @@ struct CanvasView: View {
             .onEnded { value in
                 if case .box? = emptyDrag {
                     let viewport = model.viewport
-                    model.selectNodes(in: rect(viewport.contentPoint(value.startLocation), viewport.contentPoint(value.location)),
-                                      extending: NSEvent.modifierFlags.contains(.shift))
+                    model.select(in: rect(viewport.contentPoint(value.startLocation), viewport.contentPoint(value.location)),
+                                 extending: NSEvent.modifierFlags.contains(.shift))
                 }
                 box = nil
                 emptyDrag = nil
@@ -386,27 +397,35 @@ struct CanvasView: View {
 }
 
 /// Scrolling and pinching over the canvas, which SwiftUI doesn't report: a plain scroll pans, ⌘-scroll and a pinch
-/// zoom about the pointer. Watches the window's events while the canvas is in it; events elsewhere pass on.
+/// zoom about the pointer. Also Delete after a click on the canvas. Watches the window's events while the canvas is in
+/// it; events elsewhere pass on.
 struct CanvasEventCatcher: NSViewRepresentable {
+    /// Delete pressed after a click on the canvas; returns whether it deleted something.
+    let onDelete: () -> Bool
     let onPan: (CGSize) -> Void
     let onZoom: (Double, CGPoint) -> Void
 
     func makeNSView(context: Context) -> CatcherView {
         let view = CatcherView()
-        view.onPan = onPan
-        view.onZoom = onZoom
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: CatcherView, context: Context) {
+        view.onDelete = onDelete
         view.onPan = onPan
         view.onZoom = onZoom
     }
 
     final class CatcherView: NSView {
+        var onDelete: () -> Bool = { false }
         var onPan: (CGSize) -> Void = { _ in }
         var onZoom: (Double, CGPoint) -> Void = { _, _ in }
         private var monitor: Any?
+        private var keyMonitor: Any?
+        /// Whether the window's last click was on the canvas: Delete then removes the canvas's selection, whatever
+        /// SwiftUI gave the keyboard to (the inspector can take it when it shows a new selection).
+        private var clickedLast = false
 
         override var isFlipped: Bool { true }  // top-left origin, as in SwiftUI
 
@@ -414,9 +433,20 @@ struct CanvasEventCatcher: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            removeMonitors()
             guard window != nil else { return }
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+                guard let self, let window = self.window, event.window === window else { return event }
+                if event.type != .keyDown {
+                    self.clickedLast = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+                    return event
+                }
+                // Delete or forward delete, no modifiers, nothing being typed, no sheet open.
+                let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+                guard event.keyCode == 51 || event.keyCode == 117, modifiers.isEmpty, self.clickedLast,
+                      window.attachedSheet == nil, !(window.firstResponder is NSText) else { return event }
+                return self.onDelete() ? nil : event
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
                 let location = self.convert(event.locationInWindow, from: nil)
@@ -435,9 +465,15 @@ struct CanvasEventCatcher: NSViewRepresentable {
         }
 
         override func removeFromSuperview() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            removeMonitors()
             super.removeFromSuperview()
+        }
+
+        private func removeMonitors() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            monitor = nil
+            keyMonitor = nil
         }
     }
 }
@@ -533,7 +569,7 @@ struct CableAccessibilityLayer: View {
         ZStack(alignment: .topLeading) {
             ForEach(model.canvasCables) { cable in
                 if let (a, b) = CanvasGeometry.ends(of: cable, in: graph) {
-                    let selected = model.selection == .cable(cable.id)
+                    let selected = model.selection?.contains(cable: cable.id) ?? false
                     Color.clear
                         .frame(width: 14, height: 14)
                         .position(CanvasGeometry.point(a, b, t: 0.5))
@@ -589,7 +625,7 @@ struct CableLayer: View {
         let nodes = model.canvasNodes
         let info = model.info
         let plan = model.plan
-        let selected: UUID? = if case .cable(let id) = model.selection { id } else { nil }
+        let selected = model.selection?.cableIDs ?? []
         let meters = model.meters
         Canvas { context, _ in
             for cable in cables {
@@ -601,7 +637,7 @@ struct CableLayer: View {
                 let tint = NodeStyle.tint(from.kind)
                 let level = idle ? 0 : CGFloat(meters[PortKey(node: from.id, isOutput: true, channel: cable.from.channel)] ?? 0)
                     * CGFloat(Gain.linear(cable.gainDB))
-                if cable.id == selected {
+                if selected.contains(cable.id) {
                     context.stroke(path, with: .color(Color.accentColor.opacity(0.35)), style: StrokeStyle(lineWidth: 9, lineCap: .round))
                 }
                 if idle {
@@ -779,7 +815,7 @@ struct NodeCard: View {
                 VStack(alignment: .leading, spacing: 1) {
                     NodeTitle(node: node, font: nil, inInspector: false) {
                         // A click on the title of the node already selected (alone) renames it, so a double-click does.
-                        let extending = NSEvent.modifierFlags.contains(.shift)
+                        let extending = CanvasView.extendsSelection
                         if !extending, model.selection == .node(node.id) {
                             model.renaming = NodeRenaming(node: node.id)
                         } else {
@@ -897,7 +933,7 @@ struct NodeCard: View {
                 .onEnded { _ in onMoveEnd() }
         )
         .onTapGesture {
-            model.click(node.id, extending: NSEvent.modifierFlags.contains(.shift))
+            model.click(node.id, extending: CanvasView.extendsSelection)
         }
         .glassEffect(.regular.tint(tint.opacity(0.06)), in: .rect(cornerRadius: 16))
         .overlay {
@@ -912,24 +948,20 @@ struct NodeCard: View {
             Button(node.isMuted ? "Unmute" : "Mute") {
                 model.updateNode(node.id, node.isMuted ? "Unmute" : "Mute") { $0.isMuted.toggle() }
             }
+            // Every node it is wired to, to take those cables away (both ways).
             let linked = model.linkedNodes(node.id)
-            if model.isDeviceNode(node), !linked.isEmpty {
-                Menu("Disconnect") {
-                    ForEach(linked) { other in
-                        Button(model.info.name(other)) { model.disconnect(node.id, other.id) }
-                    }
+            Menu("Disconnect From") {
+                ForEach(linked) { other in
+                    Button(model.info.name(other)) { model.disconnect(node.id, other.id) }
+                }
+                if linked.count > 1 {
                     Divider()
                     Button("Everything") { model.disconnectAll(node.id) }
                 }
-            } else {
-                Button("Disconnect") { model.disconnectAll(node.id) }
-                    .disabled(linked.isEmpty)
             }
-            if !node.isCalibration {
+            .disabled(linked.isEmpty)
+            if node.isEffects {
                 Menu("Add Effect") { AddEffectItems(node: node.id) }
-                if !node.isEffects, model.graph.attachedEffects(of: node.id) != nil {
-                    Button("Show Effects Node") { model.showEffectsNode(of: node.id) }
-                }
             }
             if model.isOutputNode(node) {
                 OutputCalibrationItems(node: node)

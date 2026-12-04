@@ -218,9 +218,9 @@ Each cable joins a channel on the right of one item to a channel on the left of 
 - **Move a cable**: grab it where it plugs in (the dot on the left side of the node it goes into) and drop it on
   another channel.
 - **Remove a cable**: grab it the same way and let go on empty canvas. The cable turns red while it's over empty
-  space. You can also click a cable and press Delete.
-- **Unplug one source or output**: right-click the device and choose **Disconnect** › the item. Right-clicking any
-  other item gives a plain **Disconnect** that unplugs just that item.
+  space. You can also click a cable and press Delete, or select several cables (below) and delete them together.
+- **Unplug an item from another**: right-click it and choose **Disconnect From** › the other item, or **Everything**
+  for all its cables.
 - **Remove an item** from the canvas: right-click it › **Remove from Canvas**, or select it and press Delete.
 
 Every cable goes into the canvas's device or out of it. Junction refuses anything else and tells you why at the
@@ -239,14 +239,18 @@ bottom of the canvas.
   <img src="screenshots/node-rename-dark.png" alt="The headphones' name being edited in place on the canvas">
 </picture>
 
-- **Select several items**: hold ⌘ and drag a box over empty canvas (⇧-drag adds to the selection), or hold ⇧ and click items to add or take them out of the
-  selection. ⌘A selects everything on the canvas. Drag any selected item to move them all; the inspector lists them.
+- **Select several items**: hold ⌘ and drag a box over empty canvas (⇧-drag adds to the selection), or hold ⇧ or ⌘
+  and click items to add or take them out of the selection. ⌘A selects everything on the canvas. Drag any selected
+  item to move them all; the inspector lists them.
+- **Select several cables**: ⇧- or ⌘-click cables, or drag a box that crosses cables but touches no item. Delete
+  disconnects them all.
 - **Copy, cut, paste and duplicate** (Edit menu, or right-click an item): copied items take the cables between them
   along, including their cables to and from the device. Paste onto the same canvas, or pick another device in the
   sidebar and paste there: the cables then plug into that device. Cables that wouldn't be allowed there (a channel
   the device doesn't have, or one that would feed a device back into itself) are left out. **Duplicate** (⌘D) copies
   and pastes in one step. The device itself is never copied; each canvas has just its own.
-- **Delete** removes every selected item and its cables. The device stays: delete it from the sidebar.
+- **Delete** removes every selected item and its cables, or the selected cables. It acts on the canvas you last
+  clicked, even after the inspector changed. The device stays: delete it from the sidebar.
 - **Tidy Up** (Edit menu, ⌃⌘T, or right-click the canvas) lines the canvas up in the order the sound flows: sources
   on the left, then the Effects items before the device, the device, the calibrations and Effects items after it, and
   the outputs on the right, none on top of another.
@@ -333,13 +337,13 @@ after the device plays into one output.
 
 To add effects:
 
-- Click **Add Effect** in a source's, the device's or an output's inspector (or right-click it on the canvas, or use
-  its mixer strip). The first effect puts an Effects item beside it, on the channels its cables use: after a source,
-  in front of the device or an output. The next ones go into the same item, and the inspector shows that item's chain
-  (**Show** selects it; right-click › **Show Effects Node** does too).
-- Or drag **Effects** from the sidebar onto a cable: it goes into that cable's path, on as many channels as there are
+- Drag **Effects** from the sidebar onto a cable: it goes into that cable's path, on as many channels as there are
   cables between those two items. Dropped on empty canvas, it waits to be wired. With an item selected, the sidebar's
   **+** puts one on that item.
+- Then select the Effects item and click **Add Effect** in its inspector (or right-click it on the canvas).
+
+Effects live only in Effects items: sources, the device and outputs have no effects of their own, in the inspector or
+in the mixer.
 
 Removing an Effects item wires what went into it straight to where it played, at the same levels.
 
@@ -433,11 +437,11 @@ existed: the node then shows a yellow triangle, and you should set both to the s
 
 Click **Mixer** in the toolbar (or choose **View › Show Mixer**, ⌘2) to see the device's canvas as a mixing desk.
 **Canvas** (⌘1) goes back. Each source has a strip on the left, then the virtual device, then each output. Effects
-items and calibrations have no strips: they show inside the strips they belong to.
+items and calibrations aren't in the mixer: edit them on the canvas (calibrations also in the Calibration view).
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/mixer-light.png">
-  <img src="screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, the microphone's Mic Effects and the Desktop Audio limiter shown as insert boxes, the microphone soloed on the monitor">
+  <img src="screenshots/mixer-dark.png" alt="The Stream Mix mixer: strips for System Audio, Music through DJ Deck, the microphone, the device and the headphones, with the microphone soloed on the monitor">
 </picture>
 
 - The **fader** is the item's level, and **M** its mute: the same ones as in the inspector. Double-click,
@@ -446,26 +450,18 @@ items and calibrations have no strips: they show inside the strips they belong t
   1 and 2, an output's channels 1 and 2). It turns down the cables on one side, so you'll see their levels change on
   the canvas too. Double-click, Option-click or Command-click it to center.
 - The **meters** show what the item sends (sources, the device) or receives (outputs).
-- The **inserts** box shows each Effects item once, on the strip it belongs to, in the order the sound goes through
-  them: an item after the device on the output it plays into (a speakers item and a headphones item on one interface
-  both show on its strip), an item before the device on the source it processes, and one that mixes several sources
-  on the device's strip. Click an effect to bypass it or turn it back on; click the item's name to edit it in the
-  inspector (its level, mute and MIDI button are there and on the canvas; a crossed speaker means it's muted).
-  **Add Effect** adds to the strip's own Effects item, or puts one in. An output's strip also has a chip for each
-  calibration playing into it: click it to open the Calibration view, right-click it to turn the calibration off or
-  on.
 
 Everything you change in the mixer changes the canvas, and the other way round, with the same undo.
 
 ### Headphone monitor and solo
 
-The **Monitor** strip on the right is a separate mix for your headphones. Choose where it plays from its menu
-(headphones, speakers, or Default Output; never one of Junction's own devices). It plays the device's sources as
-they are wired into it, at **levels of its own**: the headphone button and slider at the bottom of each source strip.
-Those levels apply before the source's fader and mute, so you can turn your microphone down or mute it in the stream
-and still hear it, or leave the music out of your headphones while the stream keeps it. The monitor has its own
-fader, mute and meters. It hears sources before their effects, and before the levels and mutes of Effects items and
-calibrations.
+The **Monitor** strip on the right is a separate mix for your headphones. Choose where it plays from the menu at the
+bottom of its strip (headphones, speakers, or Default Output; never one of Junction's own devices). It plays the
+device's sources as they are wired into it, at **levels of its own**: the headphone button and slider at the bottom of
+each source strip. Those levels apply before the source's fader and mute, so you can turn your microphone down or mute
+it in the stream and still hear it, or leave the music out of your headphones while the stream keeps it. The monitor
+has its own fader, mute and meters. It hears sources before their effects, and before the levels and mutes of Effects
+items and calibrations.
 
 **S** (solo) on any strip sends just that item to the monitor instead of its mix: a source, the device's own sound
 (what apps recording it hear), or what an output receives. You can also right-click any channel on the canvas and
@@ -1059,18 +1055,18 @@ report as Copy Report, followed by the crash log macOS wrote. Nothing is sent un
 | Show the canvas / the mixer / Calibration | ⌘1 / ⌘2 / ⌘3 |
 | Routing Log | ⌥⌘L |
 | Settings | ⌘, |
-| Delete the selected cable or items | Delete (on the canvas) or ⌘⌫ |
+| Delete the selected cables or items | Delete (after a click on the canvas) or ⌘⌫ |
 | Undo / Redo | ⌘Z / ⇧⌘Z |
 | Cut / Copy / Paste | ⌘X / ⌘C / ⌘V |
 | Duplicate the selected items | ⌘D |
 | Select everything on the canvas | ⌘A |
-| Add an item to the selection, or take it out | ⇧-click |
+| Add an item or a cable to the selection, or take it out | ⇧-click or ⌘-click |
 | Rename the selected item | Click its title; Return keeps the name, Escape doesn't |
 | Add a filter in the Calibration view | Double-click the graph |
 | Move the selected filter | Drag it, or ← → ↑ ↓ |
 | Make the selected filter narrower or wider | Scroll over it, or ⌥-drag it |
 | Delete the selected filter | Delete |
-| Select with a box | ⌘-drag on empty canvas (⇧-drag adds to the selection) |
+| Select with a box | ⌘-drag on empty canvas (⇧-drag adds to the selection); touching no item, it selects cables |
 | Move around the canvas | Scroll, or drag empty canvas |
 | Zoom in / out | ⌘+ / ⌘−, pinch, or ⌘-scroll |
 | Actual size / Zoom to fit | ⌘0 / ⌥⌘0 |

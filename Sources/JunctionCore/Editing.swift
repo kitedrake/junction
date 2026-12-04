@@ -4,12 +4,14 @@ import Observation
 // Canvas editing that doesn't depend on the window: what is selected, copying and pasting nodes with their cables,
 // removing a selection, tidying a canvas, and undo and redo of every edit.
 
-/// What is selected on the shown canvas: one node, several nodes, or a cable.
+/// What is selected on the shown canvas: one node, several nodes, one cable or several cables.
 public enum CanvasSelection: Hashable, Sendable {
     case node(UUID)
-    /// Two or more nodes (a drag box, or ⇧-clicks).
+    /// Two or more nodes (a drag box, or ⇧- or ⌘-clicks).
     case nodes(Set<UUID>)
     case cable(UUID)
+    /// Two or more cables (⇧- or ⌘-clicks, or a drag box over cables only).
+    case cables(Set<UUID>)
 
     /// One node as `.node`, several as `.nodes`, none as nil.
     public static func of(_ nodes: Set<UUID>) -> CanvasSelection? {
@@ -20,34 +22,68 @@ public enum CanvasSelection: Hashable, Sendable {
         }
     }
 
-    /// The selected nodes (none for a cable).
+    /// One cable as `.cable`, several as `.cables`, none as nil.
+    public static func of(cables: Set<UUID>) -> CanvasSelection? {
+        switch cables.count {
+        case 0: nil
+        case 1: .cable(cables.first!)
+        default: .cables(cables)
+        }
+    }
+
+    /// The selected nodes (none for cables).
     public var nodeIDs: Set<UUID> {
         switch self {
         case .node(let id): [id]
         case .nodes(let ids): ids
-        case .cable: []
+        case .cable, .cables: []
+        }
+    }
+
+    /// The selected cables (none for nodes).
+    public var cableIDs: Set<UUID> {
+        switch self {
+        case .cable(let id): [id]
+        case .cables(let ids): ids
+        case .node, .nodes: []
         }
     }
 
     public func contains(node id: UUID) -> Bool { nodeIDs.contains(id) }
 
-    /// ⇧-click: adds a node to the selection, or takes it out if it was in. A selected cable is replaced.
+    public func contains(cable id: UUID) -> Bool { cableIDs.contains(id) }
+
+    /// ⇧- or ⌘-click on a node: adds it to the selection, or takes it out if it was in. Selected cables are replaced.
     public static func toggling(_ node: UUID, in selection: CanvasSelection?) -> CanvasSelection? {
         var ids = selection?.nodeIDs ?? []
         if ids.remove(node) == nil { ids.insert(node) }
         return of(ids)
     }
 
-    /// A drag box: the nodes it touches, added to the nodes already selected when `extending` (⇧ held).
-    public static func boxed(_ nodes: Set<UUID>, extending selection: CanvasSelection?) -> CanvasSelection? {
-        of(nodes.union(selection?.nodeIDs ?? []))
+    /// ⇧- or ⌘-click on a cable: adds it to the selected cables, or takes it out if it was in. Selected nodes are
+    /// replaced.
+    public static func toggling(cable: UUID, in selection: CanvasSelection?) -> CanvasSelection? {
+        var ids = selection?.cableIDs ?? []
+        if ids.remove(cable) == nil { ids.insert(cable) }
+        return of(cables: ids)
+    }
+
+    /// A drag box: the nodes it touches or, when it touches none, the cables it crosses. `selection` is what they are
+    /// added to (⇧ held; nil otherwise): nodes join selected nodes, cables join selected cables, and a box of cables
+    /// leaves selected nodes as they are.
+    public static func boxed(_ nodes: Set<UUID>, cables: Set<UUID> = [], extending selection: CanvasSelection?) -> CanvasSelection? {
+        if !nodes.isEmpty { return of(nodes.union(selection?.nodeIDs ?? [])) }
+        if !cables.isEmpty, selection?.nodeIDs.isEmpty ?? true { return of(cables: cables.union(selection?.cableIDs ?? [])) }
+        return selection
     }
 
     /// The same selection without the nodes and cables that are gone from `graph`.
     public func pruned(to graph: Graph) -> CanvasSelection? {
         switch self {
-        case .cable(let id): graph.cables.contains { $0.id == id } ? self : nil
-        default: CanvasSelection.of(nodeIDs.filter { graph.node($0) != nil })
+        case .cable, .cables:
+            let cables = Set(graph.cables.map(\.id))
+            return CanvasSelection.of(cables: cableIDs.filter(cables.contains))
+        default: return CanvasSelection.of(nodeIDs.filter { graph.node($0) != nil })
         }
     }
 }
@@ -372,6 +408,13 @@ public enum Editing {
     public static func nodes(in rect: CGRect, canvas: UUID, graph: Graph, inventory: Inventory) -> Set<UUID> {
         let info = NodeInfo(graph: graph, inventory: inventory)
         return Set(graph.nodes(on: canvas).filter { CanvasMetrics.frame($0, info.ports($0)).intersects(rect) }.map(\.id))
+    }
+
+    /// The cables on a canvas that cross a drag box.
+    public static func cables(in rect: CGRect, canvas: UUID, graph: Graph) -> Set<UUID> {
+        Set(graph.cables(on: canvas).filter { cable in
+            CanvasGeometry.ends(of: cable, in: graph).map { CanvasGeometry.cable(from: $0.0, to: $0.1, crosses: rect) } ?? false
+        }.map(\.id))
     }
 
     /// Tidy Up, in columns as the sound flows: sources (what feeds the device, or unwired nodes that only provide

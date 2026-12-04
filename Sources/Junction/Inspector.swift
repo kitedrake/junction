@@ -28,6 +28,8 @@ struct InspectorContent: View {
                 SelectionInspector(nodes: model.canvasNodes.filter { ids.contains($0.id) })
             case .cable(let id):
                 if let cable = model.graph.cables.first(where: { $0.id == id }) { CableInspector(cable: cable) } else { Overview() }
+            case .cables(let ids):
+                CablesInspector(cables: model.canvasCables.filter { ids.contains($0.id) })
             case nil:
                 Overview()
             }
@@ -57,7 +59,7 @@ private struct Overview: View {
                 Help(symbol: "contextualmenu.and.cursorarrow", text: "Right-click the canvas, or drag from the sidebar, to add a source or an output; it connects to the device by itself.")
                 Help(symbol: "hand.draw", text: "Drag from a channel on the right of a node to a channel on the left of another to change the wiring.")
                 Help(symbol: "line.3.horizontal", text: "Drag the bar beside a node's title onto another node to connect all channels at once.")
-                Help(symbol: "rectangle.dashed", text: "⌘-drag a box on empty canvas, or ⇧-click nodes, to select several: move, copy, duplicate or remove them together. Paste works on any device's canvas.")
+                Help(symbol: "rectangle.dashed", text: "⌘- or ⇧-drag a box on empty canvas, or ⌘- or ⇧-click nodes, to select several: move, copy, duplicate or remove them together. Paste works on any device's canvas. Over cables only, the box (or ⌘-clicks) selects cables: ⌫ disconnects them.")
                 Help(symbol: "magnifyingglass", text: "Scroll or drag empty canvas to move around; pinch, ⌘-scroll, ⌘+ or ⌘− to zoom. The minimap shows where you are.")
                 Help(symbol: "cursorarrow.click", text: "To remove a cable, drag it off the channel it plugs into and let go on empty canvas, or click it and press Delete.")
                 Help(symbol: "mic", text: "Apps see each virtual device as a microphone (what you send into it) and as a speaker; its inspector can make it one or the other, or hide it.")
@@ -230,7 +232,8 @@ private struct NodeInspector: View {
             .padding(6)
         }
 
-        EffectsSection(node: node)
+        // Effects live only in Effects nodes: other nodes don't list or add any.
+        if node.isEffects { EffectsSection(node: node) }
 
         if case .effects(let channels) = node.kind {
             GroupBox {
@@ -543,35 +546,17 @@ private struct SinkTiming: View {
     }
 }
 
-/// A node's effect chain: add, reorder, bypass and adjust effects, with the levels after the chain and the delay it
-/// adds. An Effects node shows its own; a source, the device or an output shows the one of the Effects node attached
-/// to it, and Add Effect puts one in when there is none.
+/// An Effects node's chain: add, reorder, bypass and adjust effects, with the levels after the chain (on its way out)
+/// and the delay it adds.
 private struct EffectsSection: View {
     @Environment(AppModel.self) private var model
     let node: Node
 
     var body: some View {
-        // The node holding the chain (a node from before Effects nodes may still hold its own).
-        let chain = model.effectsNode(for: node.id) ?? node
-        let ports = model.info.ports(chain)
-        // Effects nodes and sources are metered on their way out (after the effects); the device and outputs on their
-        // way in.
-        let metersOutput = chain.isEffects || (!model.isDeviceNode(chain) && ports.inputs == 0)
-        let channels = metersOutput ? ports.outputs : ports.inputs
+        let chain = node
+        let channels = model.info.ports(chain).outputs
         GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                if chain.id != node.id {
-                    HStack {
-                        Text("In \(model.info.title(chain))")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                        Spacer()
-                        Button("Show") { model.showEffectsNode(of: node.id) }
-                            .controlSize(.small)
-                            .help("Selects the Effects node that holds these effects")
-                    }
-                }
                 ForEach(Array(chain.effects.enumerated()), id: \.element.id) { index, effect in
                     if index > 0 { Divider() }
                     EffectRow(node: chain, effect: effect, isFirst: index == 0, isLast: index == chain.effects.count - 1)
@@ -591,7 +576,7 @@ private struct EffectsSection: View {
                     HStack(alignment: .top, spacing: 8) {
                         Text("After effects").font(.caption).foregroundStyle(.secondary)
                             .fixedSize()
-                        AfterEffectsMeters(node: chain.id, output: metersOutput, channels: channels)
+                        AfterEffectsMeters(node: chain.id, output: true, channels: channels)
                     }
                 }
             }
@@ -603,20 +588,11 @@ private struct EffectsSection: View {
     }
 
     private var explanation: String {
-        let place = if node.isEffects {
-            "Effects here process everything wired into this node, channel by channel: before the virtual device, a sub-mix of its sources; after it, part of what an output plays."
-        } else if model.isDeviceNode(node) {
-            "Effects here process the mix before it goes into the device, so apps recording it hear them. They live in an Effects node in front of the device."
-        } else if model.info.ports(node).inputs > 0 {
-            "Effects here process what this output receives. They live in an Effects node in front of it."
-        } else {
-            "Effects here process this source before it is mixed into the device, for example a noise gate on a microphone. They live in an Effects node after it."
-        }
-        return place + " They run in order, top to bottom: the arrows move one, the switch bypasses it."
+        "Effects here process everything wired into this node, channel by channel: before the virtual device, a sub-mix of its sources; after it, part of what an output plays. They run in order, top to bottom: the arrows move one, the switch bypasses it."
     }
 }
 
-/// The effects a menu offers to add to a node (into its Effects node; see `AppModel.addEffect`).
+/// The effects a menu offers to add to an Effects node (see `AppModel.addEffect`).
 struct AddEffectItems: View {
     @Environment(AppModel.self) private var model
     let node: UUID
@@ -975,6 +951,29 @@ private struct CableInspector: View {
             .padding(6)
         }
         Button("Disconnect", role: .destructive) { model.removeCable(cable.id) }
+    }
+}
+
+/// Several cables, selected with ⇧- or ⌘-clicks or a drag box over cables: what they connect, and Disconnect.
+private struct CablesInspector: View {
+    @Environment(AppModel.self) private var model
+    let cables: [Cable]
+
+    var body: some View {
+        Text("\(cables.count) Cables Selected").font(.title3.weight(.semibold))
+        GroupBox {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(cables) { cable in
+                    Text(cableTitle(cable, model: model)).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Text("Delete (⌫) disconnects them all.")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+        Button("Disconnect", role: .destructive) { model.deleteSelection() }
     }
 }
 
