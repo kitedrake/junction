@@ -95,6 +95,13 @@ struct CanvasView: View {
     @State private var connecting: PortEnd?
     @FocusState private var focused: Bool
     @FocusState private var focusedPort: PortEnd?
+    @Environment(\.displayScale) private var displayScale
+    /// While pinching or ⌘-scrolling, the canvas's text stays drawn for the zoom it had when that started, until zooming
+    /// stops for a moment: drawing every label again for each small change would make zooming a big canvas stutter.
+    /// Meanwhile the zoomed layer stretches the text a little. A zoom step (⌘+, the zoom buttons, Zoom to Fit) draws it
+    /// again at once.
+    @State private var heldTextZoom: Double?
+    @State private var textZoomRelease: Task<Void, Never>?
 
     private enum EmptyDrag {
         case pan(CanvasViewport)
@@ -138,13 +145,18 @@ struct CanvasView: View {
                 content(info: info)
                     .frame(width: size.width, height: size.height, alignment: .topLeading)
                     .coordinateSpace(.named("canvas"))
-                    .scaleEffect(viewport.scale, anchor: .topLeading)
-                    .offset(x: -viewport.origin.x * viewport.scale, y: -viewport.origin.y * viewport.scale)
+                    // Text drawn sharp for the zoom (see CanvasText.swift), and the layer on whole screen pixels.
+                    .canvasZoom(viewport.scale, textZoom: heldTextZoom ?? viewport.scale, screenScale: displayScale)
+                    .offset(x: onPixels(-viewport.origin.x * viewport.scale), y: onPixels(-viewport.origin.y * viewport.scale))
             }
             .background {
                 CanvasEventCatcher(
                     onPan: { delta in model.viewport = model.viewport.panned(by: delta) },
-                    onZoom: { factor, location in model.viewport = model.viewport.zoomed(by: factor, about: location) })
+                    onZoom: { factor, location in
+                        if heldTextZoom == nil { heldTextZoom = model.viewport.scale }
+                        model.viewport = model.viewport.zoomed(by: factor, about: location)
+                        releaseTextZoomSoon()
+                    })
             }
             .dropDestination(for: PaletteItem.self) { items, location in
                 guard let item = items.first else { return false }
@@ -281,6 +293,19 @@ struct CanvasView: View {
     private func rect(_ a: CGPoint, _ b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
     }
+
+    /// Draws the canvas's text for the zoom once pinching or ⌘-scrolling has stopped for a moment.
+    private func releaseTextZoomSoon() {
+        textZoomRelease?.cancel()
+        textZoomRelease = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            heldTextZoom = nil
+        }
+    }
+
+    /// `value` (view points) rounded to the screen's pixels.
+    private func onPixels(_ value: CGFloat) -> CGFloat { (value * displayScale).rounded() / displayScale }
 
     /// Shows why something wasn't done at the bottom of the canvas for a moment.
     private func refuse(_ message: String) {
@@ -539,11 +564,14 @@ enum CableGeometry {
 /// the node itself.
 private struct NodePlacement: ViewModifier {
     @Environment(AppModel.self) private var model
+    /// The zoomed layer's: the screen's pixels in canvas points (see CanvasText.swift).
+    @Environment(\.displayScale) private var displayScale
     let node: Node
 
     func body(content: Content) -> some View {
         let placed = model.nodeDrag.placed(node)
-        content.offset(x: placed.x, y: placed.y)
+        // On whole screen pixels, so the node's text isn't drawn across two.
+        content.offset(x: (placed.x * displayScale).rounded() / displayScale, y: (placed.y * displayScale).rounded() / displayScale)
     }
 }
 
@@ -719,6 +747,9 @@ struct NodeIcon: View {
 
 struct NodeCard: View {
     @Environment(AppModel.self) private var model
+    /// The zoomed layer's (see CanvasText.swift), for the popovers it opens.
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.canvasTextZoom) private var textZoom
     let node: Node
     @Binding var wire: PendingWire?
     var focusedPort: FocusState<PortEnd?>.Binding
@@ -744,7 +775,7 @@ struct NodeCard: View {
             HStack(spacing: 10) {
                 NodeIcon(kind: node.kind, ports: ports)
                 VStack(alignment: .leading, spacing: 1) {
-                    NodeTitle(node: node, font: .system(size: 13, weight: .semibold), inInspector: false) {
+                    NodeTitle(node: node, font: nil, inInspector: false) {
                         // A click on the title of the node already selected (alone) renames it, so a double-click does.
                         let extending = NSEvent.modifierFlags.contains(.shift)
                         if !extending, model.selection == .node(node.id) {
@@ -760,7 +791,7 @@ struct NodeCard: View {
                         }
                         Text(info.subtitle(node))
                     }
-                    .font(.system(size: 11))
+                    .canvasFont(size: 11)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     if let conversion = model.plan.conversions[node.id] {
@@ -768,7 +799,7 @@ struct NodeCard: View {
                             Text(conversion.text)
                             Text(conversion.shortText)
                         }
-                        .font(.system(size: 11))
+                        .canvasFont(size: 11)
                         .foregroundStyle(.teal)
                         .lineLimit(1)
                         .help(conversion.text)
@@ -816,7 +847,7 @@ struct NodeCard: View {
                     HStack(spacing: 6) {
                         if row < ports.inputs {
                             Text(labels.inputs[row])
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .canvasFont(size: 11, weight: .medium, design: .rounded)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .frame(maxWidth: 56, alignment: .leading)
@@ -829,7 +860,7 @@ struct NodeCard: View {
                             LevelBar(level: model.level(node.id, output: true, channel: row), tint: tint,
                                      label: CanvasAccessibility.meterLabel(PortEnd(node: node.id, channel: row, isOutput: true), info: info))
                             Text(labels.outputs[row])
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .canvasFont(size: 11, weight: .medium, design: .rounded)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .frame(maxWidth: 56, alignment: .trailing)
@@ -1021,6 +1052,7 @@ struct NodeCard: View {
                     onConnected(problem)
                 }
                 .environment(model)
+                .outsideCanvasZoom(displayScale: displayScale, textZoom: textZoom)
             }
     }
 
@@ -1042,19 +1074,22 @@ struct NodeCard: View {
 struct NodeTitle: View {
     @Environment(AppModel.self) private var model
     let node: Node
-    let font: Font
+    /// Its font; nil on a node's card, whose title is drawn sharp at the canvas's zoom (`canvasFont`).
+    let font: Font?
     /// Where this title is: the inspector's header, or the node's card.
     let inInspector: Bool
     let onClick: () -> Void
     @State private var text = ""
     @FocusState private var focused: Bool
+    private static let cardSize: CGFloat = 13
 
     var body: some View {
         let here = NodeRenaming(node: node.id, inInspector: inInspector)
         if model.renaming == here {
+            // AppKit draws the field, sharp at any zoom by itself.
             TextField("Name", text: $text, prompt: Text(model.info.originalTitle(node)))
                 .textFieldStyle(.plain)
-                .font(font)
+                .font(font ?? .system(size: Self.cardSize, weight: .semibold))
                 .focused($focused)
                 .onAppear {
                     text = model.info.title(node)
@@ -1068,14 +1103,18 @@ struct NodeTitle: View {
                 .accessibilityLabel("Name")
                 .help("Return to rename, Escape to keep the name; empty gives the device's or app's own name back")
         } else {
-            Text(model.info.title(node))
-                .font(font)
+            title
                 .lineLimit(1)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onClick)
                 .help(node.name == nil ? "Click the selected node's name to rename it"
                                        : "\(model.info.originalTitle(node)): click the selected node's name to rename it")
         }
+    }
+
+    @ViewBuilder private var title: some View {
+        let text = Text(model.info.title(node))
+        if let font { text.font(font) } else { text.canvasFont(size: Self.cardSize, weight: .semibold) }
     }
 }
 
@@ -1139,14 +1178,13 @@ struct CalibrationLine: View {
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "tuningfork").font(.system(size: 10, weight: .semibold))
-                    Text(name).lineLimit(1).strikethrough(off)
+                    Text(name).strikethrough(off).canvasFont(size: 10, weight: .medium).lineLimit(1)
                     if let target, target != "Flat" {
-                        Text("· \(target)").foregroundStyle(.tertiary).lineLimit(1)
+                        Text("· \(target)").canvasFont(size: 10, weight: .medium).foregroundStyle(.tertiary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(.tertiary)
                 }
-                .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(off ? .tertiary : .secondary)
                 .padding(.horizontal, 7)
                 .frame(height: 18)
@@ -1185,7 +1223,7 @@ struct EffectLabels: View {
         HStack(spacing: 4) {
             ForEach(shown) { chip($0, short: short) }
             if more > 0 {
-                Button { model.selection = .node(node.id) } label: { capsule(Text("+\(more)")) }
+                Button { model.selection = .node(node.id) } label: { capsule(label(Text("+\(more)"))) }
                     .buttonStyle(.plain)
                     .help(node.effects.suffix(more).map(\.title).joined(separator: ", ") + ": select the item to see them")
                     .accessibilityLabel("\(more) more effects")
@@ -1196,7 +1234,7 @@ struct EffectLabels: View {
 
     private func summary(_ effects: [Effect]) -> some View {
         Button { model.selection = .node(node.id) } label: {
-            capsule(Text(effects.count == 1 ? "1 effect" : "\(effects.count) effects"))
+            capsule(label(Text(effects.count == 1 ? "1 effect" : "\(effects.count) effects")))
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -1209,8 +1247,7 @@ struct EffectLabels: View {
         } label: {
             capsule(HStack(spacing: 4) {
                 Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 5, height: 5)
-                Text(short ? effect.shortTitle : effect.title)
-                    .strikethrough(effect.bypass)
+                label(Text(short ? effect.shortTitle : effect.title).strikethrough(effect.bypass))
                     .lineLimit(1)
                     .frame(maxWidth: 96)
             }, dimmed: effect.bypass)
@@ -1222,9 +1259,12 @@ struct EffectLabels: View {
         .accessibilityHint(effect.bypass ? "Turns it on" : "Bypasses it")
     }
 
+    private func label(_ text: Text) -> some View {
+        text.canvasFont(size: 10, weight: .medium)
+    }
+
     private func capsule(_ content: some View, dimmed: Bool = false) -> some View {
         content
-            .font(.system(size: 10, weight: .medium))
             .foregroundStyle(dimmed ? .tertiary : .secondary)
             .padding(.horizontal, 7)
             .frame(height: 18)

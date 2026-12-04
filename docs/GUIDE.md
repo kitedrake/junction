@@ -261,7 +261,8 @@ bottom of the canvas.
 
 - **Zoom** with a pinch on the trackpad, ⌘-scroll, or **View › Zoom In / Zoom Out** (⌘+ and ⌘−). Pinching and
   ⌘-scrolling zoom about the pointer; the menu zooms about the middle of the canvas. **Actual Size** (⌘0) goes back
-  to 100 %, and **Zoom to Fit** (⌥⌘0) shows every item.
+  to 100 %, and **Zoom to Fit** (⌥⌘0) shows every item. Names and labels stay sharp at every zoom; while you pinch or
+  ⌘-scroll they soften a little and sharpen again as soon as you stop.
 - **Move around** by scrolling, or by dragging empty canvas. To draw a selection box instead, hold ⌘ (or ⇧ to add to
   the selection) while you drag.
 - The **minimap** in the bottom right corner shows the whole canvas and frames the part you're looking at. Click or
