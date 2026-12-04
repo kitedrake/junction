@@ -254,14 +254,16 @@ final class EffectTests: XCTestCase {
             return XCTFail("libmalloc's logging hook isn't there")
         }
         let hook = symbol.assumingMemoryBound(to: Optional<MallocLogger>.self)
-        // Two stereo sources with effects, a mix chain, and a converted source.
+        // Two stereo sources with effects (lanes 4–7, one of them converted) into a stereo bus with effects (lanes
+        // 8–9, destinations 2–3), then into the sink with a mix chain, beside a direct route.
         let converter = try XCTUnwrap(jk_converter_create(2, 44_100, 48_000))
         defer { jk_converter_destroy(converter) }
-        let renderer = try XCTUnwrap(jk_renderer_create_slots(2, 2, 4, [4, 5, 6, 7], [0, 1, 0, 1], [1, 1, 0.5, 0.5],
-                                                              [converter], 1, 2, [2, 2], [0, 1, 2, 3]))
+        let renderer = try XCTUnwrap(jk_renderer_create_buses(2, 2, 7, [4, 5, 6, 7, 8, 9, 4], [2, 3, 2, 3, 0, 1, 0],
+                                                              [1, 1, 0.5, 0.5, 1, 1, 0.25], [converter], 1, 2, [2, 2],
+                                                              [0, 1, 2, 3], 1, [2]))
         defer { jk_renderer_destroy(renderer) }
         var chains: [OpaquePointer] = []
-        for slot in [UInt32(0), 1, JK_OUTPUT_CHAIN] {
+        for slot in [UInt32(0), 1, 2, JK_OUTPUT_CHAIN] {
             let chain = try XCTUnwrap(jk_chain_create(2, 48_000, 6))
             for kind in [JK_EFFECT_GAIN, JK_EFFECT_PAN, JK_EFFECT_MONO, JK_EFFECT_GATE] { jk_chain_add(chain, kind) }
             jk_chain_add_custom(chain, addEffect, amount(0.01))
@@ -281,7 +283,7 @@ final class EffectTests: XCTestCase {
         let previous = hook.pointee
         allocations = 0
         watchedThread = pthread_self()
-        let first = chains[0], last = chains[2]
+        let first = chains[0], last = chains[3]
         hook.pointee = countAllocations
         var cycle = 0
         while cycle < 200 {

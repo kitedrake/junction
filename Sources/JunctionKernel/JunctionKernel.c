@@ -9,7 +9,7 @@
 struct JKRenderer {
     uint32_t inputChannels;          // the aggregate's
     uint32_t rawInputs;              // the aggregate's, then every converter's
-    uint32_t totalInputs;            // those, then the source slots' lanes
+    uint32_t totalInputs;            // those, then the source slots' lanes, then the buses' lanes
     uint32_t outputChannels;
     uint32_t routeCount;
     uint32_t *sources;
@@ -51,6 +51,20 @@ struct JKRenderer {
     _Atomic(JKChain *) *slotChains;
     float *laneAudio;                // JK_MAX_FRAMES per lane
     float **lanePointers;
+    // Buses (sub-mixes): lanes after the slots' lanes. Routes into a bus's lanes are mixed (without the master gain),
+    // then its chain processes them; routes from its lanes read the result. Buses run in order, so a bus may read
+    // only earlier buses' lanes.
+    uint32_t busCount;
+    uint32_t busLaneCount;
+    uint32_t busBase;                // input index of the first bus lane
+    uint32_t *busFirst;              // first bus lane of each bus
+    uint32_t *busLanes;              // lanes per bus
+    _Atomic(JKChain *) *busChains;
+    float *busAudio;                 // JK_MAX_FRAMES per bus lane
+    float **busPointers;
+    _Atomic uint32_t *busInputPeaks; // bus lanes before their chain (inputPeaks has them after it)
+    uint32_t *routeOrder;            // routes by stage: into bus 0, bus 1, …, then into the sink
+    uint32_t *stageFirst;            // busCount + 2 entries: where each stage starts in routeOrder
     // The chain after the mix, and the sink's channels copied out for it.
     _Atomic(JKChain *) outputChain;
     float *outputAudio;              // JK_MAX_FRAMES per sink channel
@@ -90,6 +104,23 @@ JKRenderer *jk_renderer_create_slots(uint32_t inputChannels, uint32_t outputChan
                                      const uint32_t *sources, const uint32_t *destinations, const float *gains,
                                      JKConverter *const *converters, uint32_t converterCount, uint32_t slotCount,
                                      const uint32_t *slotChannels, const uint32_t *laneSources) {
+    return jk_renderer_create_buses(inputChannels, outputChannels, routeCount, sources, destinations, gains, converters,
+                                    converterCount, slotCount, slotChannels, laneSources, 0, NULL);
+}
+
+/// The bus whose lanes include `lane` (counted from the first bus lane), or `busCount` if none.
+static uint32_t BusOfLane(const JKRenderer *r, uint32_t lane) {
+    for (uint32_t b = 0; b < r->busCount; b++) {
+        if (lane >= r->busFirst[b] && lane < r->busFirst[b] + r->busLanes[b]) return b;
+    }
+    return r->busCount;
+}
+
+JKRenderer *jk_renderer_create_buses(uint32_t inputChannels, uint32_t outputChannels, uint32_t routeCount,
+                                     const uint32_t *sources, const uint32_t *destinations, const float *gains,
+                                     JKConverter *const *converters, uint32_t converterCount, uint32_t slotCount,
+                                     const uint32_t *slotChannels, const uint32_t *laneSources, uint32_t busCount,
+                                     const uint32_t *busChannels) {
     JKRenderer *r = calloc(1, sizeof *r);
     if (!r) return NULL;
     uint32_t convertedChannels = 0;
@@ -97,9 +128,13 @@ JKRenderer *jk_renderer_create_slots(uint32_t inputChannels, uint32_t outputChan
     uint32_t lanes = 0;
     for (uint32_t s = 0; slotChannels && s < slotCount; s++) lanes += slotChannels[s];
     if (!slotChannels || (lanes && !laneSources)) slotCount = 0, lanes = 0;
+    uint32_t busLanes = 0;
+    for (uint32_t b = 0; busChannels && b < busCount; b++) busLanes += busChannels[b];
+    if (!busChannels) busCount = 0, busLanes = 0;
     r->inputChannels = inputChannels;
     r->rawInputs = inputChannels + convertedChannels;
-    r->totalInputs = r->rawInputs + lanes;
+    r->busBase = r->rawInputs + lanes;
+    r->totalInputs = r->busBase + busLanes;
     r->outputChannels = outputChannels;
     r->routeCount = routeCount;
     size_t routes = routeCount ? routeCount : 1, ins = r->totalInputs ? r->totalInputs : 1,
@@ -155,8 +190,31 @@ JKRenderer *jk_renderer_create_slots(uint32_t inputChannels, uint32_t outputChan
             r->lanePointers[l] = r->laneAudio + (size_t)l * JK_MAX_FRAMES;
         }
     }
+    if (busCount) {
+        size_t busLanesOrOne = busLanes ? busLanes : 1;
+        r->busFirst = calloc(busCount, sizeof *r->busFirst);
+        r->busLanes = calloc(busCount, sizeof *r->busLanes);
+        r->busChains = calloc(busCount, sizeof *r->busChains);
+        r->busAudio = calloc(busLanesOrOne * JK_MAX_FRAMES, sizeof *r->busAudio);
+        r->busPointers = calloc(busLanesOrOne, sizeof *r->busPointers);
+        r->busInputPeaks = calloc(busLanesOrOne, sizeof *r->busInputPeaks);
+        if (!r->busFirst || !r->busLanes || !r->busChains || !r->busAudio || !r->busPointers || !r->busInputPeaks) {
+            jk_renderer_destroy(r);
+            return NULL;
+        }
+        r->busCount = busCount;
+        r->busLaneCount = busLanes;
+        for (uint32_t b = 0, lane = 0; b < busCount; lane += busChannels[b], b++) {
+            r->busFirst[b] = lane;
+            r->busLanes[b] = busChannels[b];
+            atomic_init(&r->busChains[b], NULL);
+        }
+        for (uint32_t l = 0; l < busLanes; l++) r->busPointers[l] = r->busAudio + (size_t)l * JK_MAX_FRAMES;
+    }
+    r->routeOrder = calloc(routes, sizeof *r->routeOrder);
+    r->stageFirst = calloc((size_t)busCount + 2, sizeof *r->stageFirst);
     if (!r->sources || !r->destinations || !r->targetGains || !r->currentGains || !r->inputPeaks || !r->outputPeaks ||
-        !r->inputs || !r->inputStrides || !r->outputs || !r->outputStrides) {
+        !r->inputs || !r->inputStrides || !r->outputs || !r->outputStrides || !r->routeOrder || !r->stageFirst) {
         jk_renderer_destroy(r);
         return NULL;
     }
@@ -167,6 +225,35 @@ JKRenderer *jk_renderer_create_slots(uint32_t inputChannels, uint32_t outputChan
         atomic_init(&r->targetGains[i], Bits(gain));
         r->currentGains[i] = gain;  // start at the target: no fade-in from silence on (re)build
     }
+    // Stages: a route into a bus lane runs with that bus, any other (into the sink, or nowhere) after every bus. A
+    // route may read only buses that run before its own stage.
+    uint32_t *stage = calloc(routes, sizeof *stage);
+    if (!stage) {
+        jk_renderer_destroy(r);
+        return NULL;
+    }
+    for (uint32_t i = 0; i < routeCount; i++) {
+        uint32_t d = r->destinations[i], s = r->sources[i];
+        stage[i] = d >= outputChannels && d - outputChannels < r->busLaneCount ? BusOfLane(r, d - outputChannels)
+                                                                                : r->busCount;
+        if (s >= r->busBase && s < r->totalInputs && BusOfLane(r, s - r->busBase) >= stage[i]) {
+            free(stage);
+            jk_renderer_destroy(r);
+            return NULL;
+        }
+        r->stageFirst[stage[i] + 1]++;
+    }
+    for (uint32_t b = 0; b <= r->busCount; b++) r->stageFirst[b + 1] += r->stageFirst[b];
+    uint32_t *next = calloc((size_t)r->busCount + 1, sizeof *next);
+    if (!next) {
+        free(stage);
+        jk_renderer_destroy(r);
+        return NULL;
+    }
+    memcpy(next, r->stageFirst, ((size_t)r->busCount + 1) * sizeof *next);
+    for (uint32_t i = 0; i < routeCount; i++) r->routeOrder[next[stage[i]]++] = i;  // stable: same order within a stage
+    free(next);
+    free(stage);
     atomic_init(&r->targetMaster, Bits(1.0f));
     r->currentMaster = 1.0f;
     atomic_init(&r->fadeTarget, Bits(1.0f));
@@ -200,10 +287,22 @@ void jk_renderer_destroy(JKRenderer *r) {
     free(r->laneSources);
     free(r->laneAudio);
     free(r->lanePointers);
+    free(r->busFirst);
+    free(r->busLanes);
+    free((void *)r->busChains);
+    free(r->busAudio);
+    free(r->busPointers);
+    free((void *)r->busInputPeaks);
+    free(r->routeOrder);
+    free(r->stageFirst);
     free(r);
 }
 
 uint32_t jk_renderer_slot_count(const JKRenderer *r) { return r->slotCount; }
+
+uint32_t jk_renderer_bus_count(const JKRenderer *r) { return r->busCount; }
+
+uint32_t jk_renderer_bus_base(const JKRenderer *r) { return r->busBase; }
 
 JKChain *jk_renderer_swap_chain(JKRenderer *r, uint32_t slot, JKChain *chain, uint64_t *ticket) {
     JKChain *old;
@@ -211,6 +310,8 @@ JKChain *jk_renderer_swap_chain(JKRenderer *r, uint32_t slot, JKChain *chain, ui
         old = atomic_exchange(&r->outputChain, chain);
     } else if (slot < r->slotCount) {
         old = atomic_exchange(&r->slotChains[slot], chain);
+    } else if (slot - r->slotCount < r->busCount) {
+        old = atomic_exchange(&r->busChains[slot - r->slotCount], chain);
     } else {
         old = chain;  // no such slot: hand the chain straight back
     }
@@ -257,6 +358,11 @@ float jk_renderer_fade_level(const JKRenderer *r) {
 float jk_renderer_take_input_peak(JKRenderer *r, uint32_t channel) {
     if (channel >= r->totalInputs) return 0;
     return Float(atomic_exchange_explicit(&r->inputPeaks[channel], 0, memory_order_relaxed));
+}
+
+float jk_renderer_take_bus_input_peak(JKRenderer *r, uint32_t lane) {
+    if (lane >= r->busLaneCount) return 0;
+    return Float(atomic_exchange_explicit(&r->busInputPeaks[lane], 0, memory_order_relaxed));
 }
 
 float jk_renderer_take_output_peak(JKRenderer *r, uint32_t channel) {
@@ -385,6 +491,68 @@ static void ProcessOutputChain(JKRenderer *r, uint32_t availableOutputs, uint32_
     }
 }
 
+/// Adds `in` × a gain gliding from `start` to `end` over the cycle into `out`.
+static inline void Mix(const float *in, uint32_t inStride, float *out, uint32_t outStride, float start, float end,
+                       uint32_t frames) {
+    if (start == end) {
+        for (uint32_t f = 0; f < frames; f++) out[(size_t)f * outStride] += in[(size_t)f * inStride] * end;
+    } else {
+        float delta = (end - start) / (float)frames;
+        float gain = start;
+        for (uint32_t f = 0; f < frames; f++) {
+            gain += delta;
+            out[(size_t)f * outStride] += in[(size_t)f * inStride] * gain;
+        }
+    }
+}
+
+static inline float Peak(const float *samples, uint32_t stride, uint32_t frames) {
+    float peak = 0;
+    for (uint32_t f = 0; f < frames; f++) {
+        float v = fabsf(samples[(size_t)f * stride]);
+        if (v > peak) peak = v;
+    }
+    return peak;
+}
+
+/// Mixes each bus from its routes (no master gain), then runs its chain, bus after bus. While silent, or when the
+/// cycle is longer than the bus buffers, bus lanes read as nothing.
+static void ProcessBuses(JKRenderer *r, uint32_t frames, uint32_t availableInputs, int silent) {
+    if (!r->busCount) return;
+    int processable = frames <= JK_MAX_FRAMES;
+    if (!processable) atomic_fetch_add_explicit(&r->mismatches, 1, memory_order_relaxed);
+    int active = processable && !silent;
+    for (uint32_t b = 0; b < r->busCount; b++) {
+        uint32_t first = r->busFirst[b], lanes = r->busLanes[b];
+        for (uint32_t l = first; l < first + lanes; l++) {
+            uint32_t input = r->busBase + l;
+            if (active) memset(r->busPointers[l], 0, frames * sizeof(float));
+            r->inputs[input] = active ? r->busPointers[l] : NULL;
+            r->inputStrides[input] = 1;
+        }
+        for (uint32_t k = r->stageFirst[b]; k < r->stageFirst[b + 1]; k++) {
+            uint32_t i = r->routeOrder[k];
+            uint32_t s = r->sources[i], lane = r->destinations[i] - r->outputChannels;
+            float start = r->currentGains[i];
+            float end = Float(atomic_load_explicit(&r->targetGains[i], memory_order_relaxed));
+            r->currentGains[i] = end;
+            if (!active || s >= availableInputs || !r->inputs[s] || (start == 0 && end == 0)) continue;
+            Mix(r->inputs[s], r->inputStrides[s], r->busPointers[lane], 1, start, end, frames);
+        }
+        if (!active) continue;
+        for (uint32_t l = first; l < first + lanes; l++) {
+            float peak = Peak(r->busPointers[l], 1, frames);
+            if (peak > 0 && isfinite(peak)) RaisePeak(&r->busInputPeaks[l], peak);
+        }
+        JKChain *chain = atomic_load(&r->busChains[b]);
+        if (chain && jk_chain_count(chain) > 0) jk_chain_process(chain, r->busPointers + first, lanes, frames);
+        for (uint32_t l = first; l < first + lanes; l++) {
+            float peak = Peak(r->busPointers[l], 1, frames);
+            if (peak > 0 && isfinite(peak)) RaisePeak(&r->inputPeaks[r->busBase + l], peak);
+        }
+    }
+}
+
 static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferList *output,
                        const AudioTimeStamp *outputTime) {
 
@@ -443,16 +611,12 @@ static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferL
     uint32_t availableInputs = r->totalInputs;
     uint32_t availableOutputs = outputCount < r->outputChannels ? outputCount : r->outputChannels;
 
-    // With source slots, routes read the lanes: meter those (after the sources' effects).
-    for (uint32_t c = r->laneCount ? r->rawInputs : 0; c < availableInputs; c++) {
+    // With source slots, routes read the lanes: meter those (after the sources' effects). Bus lanes are metered
+    // as their buses run.
+    for (uint32_t c = r->laneCount ? r->rawInputs : 0; c < r->busBase; c++) {
         const float *samples = r->inputs[c];
         if (!samples) continue;
-        uint32_t stride = r->inputStrides[c];
-        float peak = 0;
-        for (uint32_t f = 0; f < frames; f++) {
-            float v = fabsf(samples[(size_t)f * stride]);
-            if (v > peak) peak = v;
-        }
+        float peak = Peak(samples, r->inputStrides[c], frames);
         if (peak > 0 && isfinite(peak)) RaisePeak(&r->inputPeaks[c], peak);
     }
 
@@ -460,10 +624,12 @@ static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferL
     float fadeStart = r->fade;
     int silent = fadeStart == 0 && fadeTarget == 0;  // faded out: outputs stay zeroed
 
+    ProcessBuses(r, frames, availableInputs, silent);
+
     float masterStart = r->currentMaster;
     float masterEnd = Float(atomic_load_explicit(&r->targetMaster, memory_order_relaxed));
-    float step = 1.0f / (float)frames;
-    for (uint32_t i = 0; i < r->routeCount; i++) {
+    for (uint32_t k = r->stageFirst[r->busCount]; k < r->stageFirst[r->busCount + 1]; k++) {
+        uint32_t i = r->routeOrder[k];
         uint32_t s = r->sources[i], d = r->destinations[i];
         float target = Float(atomic_load_explicit(&r->targetGains[i], memory_order_relaxed));
         float start = r->currentGains[i] * masterStart;
@@ -471,19 +637,7 @@ static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferL
         r->currentGains[i] = target;
         if (silent || s >= availableInputs || d >= availableOutputs || !r->inputs[s]) continue;
         if (start == 0 && end == 0) continue;
-        const float *in = r->inputs[s];
-        float *out = r->outputs[d];
-        uint32_t inStride = r->inputStrides[s], outStride = r->outputStrides[d];
-        if (start == end) {
-            for (uint32_t f = 0; f < frames; f++) out[(size_t)f * outStride] += in[(size_t)f * inStride] * end;
-        } else {
-            float delta = (end - start) * step;
-            float gain = start;
-            for (uint32_t f = 0; f < frames; f++) {
-                gain += delta;
-                out[(size_t)f * outStride] += in[(size_t)f * inStride] * gain;
-            }
-        }
+        Mix(r->inputs[s], r->inputStrides[s], r->outputs[d], r->outputStrides[d], start, end, frames);
     }
     r->currentMaster = masterEnd;
     if (!silent) ProcessOutputChain(r, availableOutputs, frames);
@@ -512,13 +666,7 @@ static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferL
     }
 
     for (uint32_t c = 0; c < availableOutputs; c++) {
-        const float *samples = r->outputs[c];
-        uint32_t stride = r->outputStrides[c];
-        float peak = 0;
-        for (uint32_t f = 0; f < frames; f++) {
-            float v = fabsf(samples[(size_t)f * stride]);
-            if (v > peak) peak = v;
-        }
+        float peak = Peak(r->outputs[c], r->outputStrides[c], frames);
         if (peak > 0 && isfinite(peak)) RaisePeak(&r->outputPeaks[c], peak);
     }
     return frames;

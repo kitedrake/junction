@@ -3,7 +3,8 @@
 // rates, through a renderer that mixes converted channels. Any out-of-bounds access stops the run; the output must
 // stay finite and bounded. Then effect chains are swapped in and out from one thread while another renders through
 // them: a chain freed too early is a use-after-free the address sanitizer reports. Then a correction stage's settings
-// blocks are swapped the same way while it cross-fades between them. Last, calibration takes are started and stopped
+// blocks are swapped the same way while it cross-fades between them. Then the same with sub-mix buses: chains swapped
+// in slots, buses and after the mix while route and master gains change. Last, calibration takes are started and stopped
 // from one thread while another runs the measurement IOProc with random buffer sizes, layouts and lost buffers.
 #include "JunctionKernel.h"
 
@@ -156,6 +157,94 @@ static void StressChains(void) {
     CHECK(handedBackWrong == 0, "chains: swaps hand back the chain that was there");
     CHECK(atomic_load(&run.rendered) > 100, "chains: rendered while swapping");
     printf("ok   chains: %llu swaps over %llu IO cycles\n", (unsigned long long)swaps,
+           (unsigned long long)atomic_load(&run.rendered));
+    jk_renderer_destroy(run.renderer);
+}
+
+// MARK: Buses: chains and gains changed while rendering
+
+static void StressBuses(void) {
+    // Two stereo sources on lanes 2…5 (slots 0 and 1). Bus 0 (stereo, lanes 6–7) mixes both sources; bus 1 (stereo,
+    // lanes 8–9) takes bus 0 and source 1; bus 2 (mono, lane 10) folds bus 1 down. All three buses reach the sink.
+    uint32_t slotChannels[] = {2, 2}, laneSources[] = {0, 1, 1, 0}, busChannels[] = {2, 2, 1};
+    enum { Bus = 2 };  // destination of bus lane l: outputChannels (2) + l
+    uint32_t sources[] = {2, 3, 4, 5, 6, 7, 4, 5, 8, 9, 6, 7, 8, 9, 10, 10};
+    uint32_t destinations[] = {Bus + 0, Bus + 1, Bus + 0, Bus + 1, Bus + 2, Bus + 3, Bus + 2, Bus + 3, Bus + 4, Bus + 4,
+                               0, 1, 0, 1, 0, 1};
+    enum { Routes = sizeof sources / sizeof sources[0] };
+    float gains[Routes];
+    for (int i = 0; i < Routes; i++) gains[i] = 0.5f;
+    ChainRun run = {.renderer = jk_renderer_create_buses(2, 2, Routes, sources, destinations, gains, NULL, 0, 2,
+                                                         slotChannels, laneSources, 3, busChannels),
+                    .finite = 1};
+    CHECK(run.renderer != NULL, "renderer with buses");
+    if (!run.renderer) return;
+    CHECK(jk_renderer_bus_count(run.renderer) == 3 && jk_renderer_bus_base(run.renderer) == 6, "buses: layout");
+    // A bus reading itself or a later bus is refused.
+    uint32_t backwardSources[] = {8}, backwardDestinations[] = {Bus + 0};
+    JKRenderer *backward = jk_renderer_create_buses(2, 2, 1, backwardSources, backwardDestinations, NULL, NULL, 0, 2,
+                                                    slotChannels, laneSources, 3, busChannels);
+    CHECK(backward == NULL, "buses: a route back to an earlier bus is refused");
+    if (backward) jk_renderer_destroy(backward);
+
+    enum { Pending = 64, Places = 6 };  // slots 0–1, buses 0–2, after the mix
+    const uint32_t channels[Places] = {2, 2, 2, 2, 1, 2};
+    struct { JKChain *chain; uint64_t ticket; } retired[Pending];
+    int retiredCount = 0;
+    uint64_t swaps = 0, handedBackWrong = 0;
+    JKChain *live[Places] = {NULL};
+    pthread_t thread;
+    pthread_create(&thread, NULL, RenderLoop, &run);
+    uint64_t start = mach_absolute_time();
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    while ((double)(mach_absolute_time() - start) * timebase.numer / timebase.denom < 1.5e9) {
+        uint32_t which = Random(Places), slot = which == Places - 1 ? JK_OUTPUT_CHAIN : which;
+        uint64_t ticket;
+        JKChain *chain = Random(5) == 0 ? NULL : RandomChain(channels[which]);
+        JKChain *old = jk_renderer_swap_chain(run.renderer, slot, chain, &ticket);
+        if (old != live[which]) handedBackWrong++;
+        live[which] = chain;
+        swaps++;
+        if (old) {
+            if (retiredCount == Pending) {
+                while (!jk_renderer_is_done_with(run.renderer, retired[0].ticket)) {}
+                jk_chain_destroy(retired[0].chain);
+                memmove(retired, retired + 1, sizeof retired[0] * (Pending - 1));
+                retiredCount--;
+            }
+            retired[retiredCount].chain = old;
+            retired[retiredCount].ticket = ticket;
+            retiredCount++;
+        }
+        for (int i = 0; i < retiredCount;) {
+            if (jk_renderer_is_done_with(run.renderer, retired[i].ticket)) {
+                jk_chain_destroy(retired[i].chain);
+                retired[i] = retired[--retiredCount];
+            } else {
+                i++;
+            }
+        }
+        jk_renderer_set_route_gain(run.renderer, Random(Routes), Random(4) == 0 ? 0 : (float)Random(100) / 100.0f);
+        if (Random(8) == 0) jk_renderer_set_master_gain(run.renderer, (float)Random(100) / 100.0f);
+        if (Random(50) == 0) jk_renderer_fade(run.renderer, (float)Random(2), 1 + Random(4096));
+        (void)jk_renderer_take_bus_input_peak(run.renderer, Random(6));  // one past the last lane too
+        (void)jk_renderer_take_input_peak(run.renderer, Random(12));
+    }
+    atomic_store(&run.stop, 1);
+    pthread_join(thread, NULL);
+    for (int i = 0; i < retiredCount; i++) jk_chain_destroy(retired[i].chain);
+    for (uint32_t which = 0; which < Places; which++) {
+        uint64_t ticket;
+        JKChain *last = jk_renderer_swap_chain(run.renderer, which == Places - 1 ? JK_OUTPUT_CHAIN : which, NULL, &ticket);
+        if (last) jk_chain_destroy(last);
+    }
+    uint64_t ticket;
+    CHECK(jk_renderer_swap_chain(run.renderer, Places, NULL, &ticket) == NULL, "buses: no slot past the last bus");
+    CHECK(run.finite, "buses: output is finite");
+    CHECK(handedBackWrong == 0, "buses: swaps hand back the chain that was there");
+    CHECK(atomic_load(&run.rendered) > 100, "buses: rendered while swapping");
+    printf("ok   buses: %llu swaps over %llu IO cycles\n", (unsigned long long)swaps,
            (unsigned long long)atomic_load(&run.rendered));
     jk_renderer_destroy(run.renderer);
 }
@@ -375,6 +464,7 @@ int main(void) {
     free(source);
     free(sink);
     StressChains();
+    StressBuses();
     StressCorrections();
     StressMeasurement();
     printf(failures ? "Kernel stress test: %d failure(s).\n" : "Kernel stress test passed.\n", failures);

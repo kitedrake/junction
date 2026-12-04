@@ -273,7 +273,24 @@ JKRenderer *_Nullable jk_renderer_create_slots(uint32_t inputChannels, uint32_t 
                                                uint32_t slotCount, const uint32_t *_Nullable slotChannels,
                                                const uint32_t *_Nullable laneSources);
 
-/// Puts `chain` (or NULL for none) in a source slot, or after the mix with JK_OUTPUT_CHAIN, with one atomic swap, and
+/// Like `jk_renderer_create_slots`, with sub-mix buses: bus b has `busChannels[b]` lanes, numbered after the slots'
+/// lanes (so from `jk_renderer_bus_base` on, counting through all buses). A route whose destination is
+/// `outputChannels + l` mixes into bus lane l instead of a sink channel; a route whose source is a bus lane reads that
+/// bus after its chain. Each IO cycle runs the source slots, then each bus in order (mix its routes with their glide
+/// but not the master gain, then its chain), then the routes into the sink (with the master gain). A route may read
+/// only buses before its own (any bus, for a route into the sink): otherwise this returns NULL. A destination past the
+/// last bus lane plays nowhere, like one past the sink's channels. Input peaks on bus lanes are taken after their
+/// chain; `jk_renderer_take_bus_input_peak` has them before it. While faded out, buses neither mix nor process.
+JKRenderer *_Nullable jk_renderer_create_buses(uint32_t inputChannels, uint32_t outputChannels, uint32_t routeCount,
+                                               const uint32_t *_Nullable sources, const uint32_t *_Nullable destinations,
+                                               const float *_Nullable gains,
+                                               JKConverter *_Nonnull const *_Nullable converters, uint32_t converterCount,
+                                               uint32_t slotCount, const uint32_t *_Nullable slotChannels,
+                                               const uint32_t *_Nullable laneSources, uint32_t busCount,
+                                               const uint32_t *_Nullable busChannels);
+
+/// Puts `chain` (or NULL for none) in a source slot, in bus b with `slot = slotCount + b`, or after the mix with
+/// JK_OUTPUT_CHAIN, with one atomic swap, and
 /// returns the chain it replaces (NULL if none). The audio thread may still be processing that one: free it once
 /// `jk_renderer_is_done_with(renderer, *ticket)` says so, or once the IOProc is gone. The chain after the mix runs
 /// after the routes' gains and before the cross-fade, on the sink's channels. Any thread but the audio thread.
@@ -282,6 +299,9 @@ JKChain *_Nullable jk_renderer_swap_chain(JKRenderer *_Nonnull renderer, uint32_
 /// Whether every IO cycle that could have seen the chain swapped out with `ticket` has finished.
 int jk_renderer_is_done_with(const JKRenderer *_Nonnull renderer, uint64_t ticket);
 uint32_t jk_renderer_slot_count(const JKRenderer *_Nonnull renderer);
+uint32_t jk_renderer_bus_count(const JKRenderer *_Nonnull renderer);
+/// The input channel of the first bus lane.
+uint32_t jk_renderer_bus_base(const JKRenderer *_Nonnull renderer);
 
 /// Has the renderer pump these captures (not owned) at the start of every IO cycle, before it reads the converters
 /// they feed. Only call before the IOProc starts. Returns 0 if memory runs out.
@@ -316,6 +336,8 @@ float jk_renderer_fade_level(const JKRenderer *_Nonnull renderer);
 /// count the converters' channels after the aggregate's.
 float jk_renderer_take_input_peak(JKRenderer *_Nonnull renderer, uint32_t channel);
 float jk_renderer_take_output_peak(JKRenderer *_Nonnull renderer, uint32_t channel);
+/// Like `jk_renderer_take_input_peak` for bus lane `lane` (counting through all buses), before the bus's chain.
+float jk_renderer_take_bus_input_peak(JKRenderer *_Nonnull renderer, uint32_t lane);
 
 /// Number of IO cycles rendered so far, and how many of them had a buffer layout other than expected.
 uint64_t jk_renderer_cycle_count(const JKRenderer *_Nonnull renderer);
