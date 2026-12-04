@@ -346,30 +346,32 @@ Three parts (five with the helpers):
    drift compensation) and one process tap per App/System Audio node. A source device at another nominal sample rate
    stays out of the aggregate when the sink's conversion is Automatic and is listed as converted instead; the set of
    converted devices is part of the sink's structure, so a change rebuilds it. It drops cables that would feed a
-   virtual device back into itself (for example via Default Output set to that device), and notes missing devices
-   and, with conversion off, sample-rate mismatches. Each source gets a slot of lanes in its sink, one per channel its
-   cables use, after all the input channels; routes read the lanes. Effects and calibration nodes aren't sinks: each
-   one a sink plays becomes a bus of that sink (`BusPlan`, upstream first), a sub-mix with lanes of its own after the
-   slots'. Routes into a bus come from sources (at the source's level and mute times the cable's) or from earlier
-   buses (at that node's level and mute times the cable's); the bus runs its chain (an Effects node's effects, or the
-   calibration's correction, channel k on calibration channel k), and later buses or the sink's own routes read it.
-   Only the sink's own routes get its master gain. A bus nothing live feeds is dropped and its cables are idle, and so
-   is a calibration channel nothing feeds; an Effects node after the device reaches one output, so its plugins run in
-   one sink. The bus layout and which lanes routes read and write are part of a sink's structure; effects aren't.
+   virtual device back into itself (for example via Default Output set to that device), and notes missing devices and,
+   with conversion off, sample-rate mismatches. Each source gets a slot of lanes in its sink, one per channel its
+   cables use, after all the input channels; routes read the lanes. Only Effects nodes hold effects, so the slots' and
+   the sink's own chains stay empty (the kernel still runs them when given). Effects and calibration nodes aren't
+   sinks: each one a sink plays becomes a bus of that sink (`BusPlan`, upstream first), a sub-mix with lanes of its
+   own after the slots'. Routes into a bus come from sources (at the source's level and mute times the cable's) or
+   from earlier buses (at that node's level and mute times the cable's); the bus runs its chain (an Effects node's
+   effects, or the calibration's correction, channel k on calibration channel k), and later buses or the sink's own
+   routes read it. Only the sink's own routes get its master gain. A bus nothing live feeds is dropped and its cables
+   are idle, and so is a calibration channel nothing feeds; an Effects node after the device reaches one output, so
+   its plugins run in one sink. The bus layout and which lanes routes read and write are part of a sink's structure;
+   effects aren't.
 3. **Router** (`Router.swift` + the C kernel in `Sources/JunctionKernel`): builds the taps and aggregate devices and
    runs one IOProc per sink. The IOProc is plain C (no Swift reference counting, locks or allocation on the audio
    thread): it copies aggregate input channels to sink output channels with gains that glide over one buffer, and
    keeps peak meters. Each converted device runs its own IOProc outside the aggregate, writing into a lock-free
    single-producer, single-consumer ring; the sink's IOProc reads it through a 64-tap polyphase windowed-sinc
    resampler (Kaiser window, 256 interpolated phases, passband to 91 % of the lower Nyquist frequency). The ratio
-   follows both clocks' rates, measured from their IO time stamps, and is nudged by at most 0.25 % to hold the ring
-   at its target fill; underruns and overruns fade out and back in over 64 frames instead of clicking. The
-   converter's buffering and filter delay (32 input frames) count in the sink's delay estimate. Gain and mute changes
-   don't rebuild anything; adding or removing cables rebuilds only the sinks they touch. Each IO cycle runs the
-   source slots, then each bus in order (its lanes cleared, its routes mixed with their glide, its chain, peaks before
-   and after it), then the sink's routes with the master gain; a route can only read buses that already ran
-   (`jk_renderer_create_buses` refuses anything else). A rebuilt sink is built next to the running one, then the two cross-fade over 25 ms, so edits don't
-   leave a gap or click. When apps start or quit, taps are updated in place.
+   follows both clocks' rates, measured from their IO time stamps, and is nudged by at most 0.25 % to hold the ring at
+   its target fill; underruns and overruns fade out and back in over 64 frames instead of clicking. The converter's
+   buffering and filter delay (32 input frames) count in the sink's delay estimate. Gain and mute changes don't
+   rebuild anything; adding or removing cables rebuilds only the sinks they touch. Each IO cycle runs the source
+   slots, then each bus in order (its lanes cleared, its routes mixed with their glide, its chain, peaks before and
+   after it), then the sink's routes with the master gain; a route can only read buses that already ran
+   (`jk_renderer_create_buses` refuses anything else). A rebuilt sink is built next to the running one, then the two
+   cross-fade over 25 ms, so edits don't leave a gap or click. When apps start or quit, taps are updated in place.
    **Effects** (`Effects.swift`, `JunctionEffects.c`): a chain is an ordered list of stages for a fixed number of
    non-interleaved channels. Gain, pan (a balance), mono, a noise gate and Calibration's correction (see below) are
    built into the kernel; the high-pass filter (AUHighPass), equalizer (AUNBandEQ, three bands), compressor

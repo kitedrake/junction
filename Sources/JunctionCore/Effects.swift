@@ -2,10 +2,10 @@ import AudioToolbox
 import Foundation
 import JunctionKernel
 
-// Effects on nodes. A source's chain processes its channels before they are mixed into the virtual device; the
-// virtual device's chain processes the mix before it goes into the device; an output's chain processes what it
-// receives. Gain, pan, mono, the noise gate and Calibration (a speaker or headphone correction, on outputs) are built
-// into the render kernel; high-pass, EQ, dynamics and the
+// Effects in Effects nodes (see EffectsNodes.swift): each node's chain processes what goes through it, a sub-mix of
+// sources before the virtual device or part of what an output plays after it. Gain, pan, mono, the noise gate and
+// Calibration (a speaker or headphone correction, run by calibration nodes) are built into the render kernel;
+// high-pass, EQ, dynamics and the
 // limiter are Apple's Audio Units, rendered by the kernel through AudioUnitRender. Any other installed effect Audio Unit
 // can be added as a plugin (see Plugins.swift); plugins load out of process where macOS allows it. Everything here
 // that creates or configures a unit runs off the audio thread (the router's queue, or the app for saving a unit's
@@ -34,8 +34,9 @@ public struct Effect: Codable, Identifiable, Hashable, Sendable {
     /// For a plugin that doesn't take all of its chain's channels: the chain channels (from 0) the user chose for it
     /// to run on, a pair for a stereo plugin or one channel for a mono one (absent: chosen automatically, see
     /// `EffectUnit.channelChoices`). Ignored while it takes every channel or when they no longer carry sound.
-    /// For a calibration as planned into an output's chain (never saved this way): per chain channel, the calibration
-    /// channel it plays, or −1 to pass untouched (see `CalibrationKernel.block`).
+    /// For a calibration in a chain (never saved this way): per chain channel, the calibration channel it plays, or −1
+    /// to pass untouched (see `CalibrationKernel.block`). The planner leaves it out: a calibration node's bus has the
+    /// calibration's own channels.
     public var channels: [Int]?
 
     public init(id: UUID = UUID(), type: String, subtype: String, manufacturer: String, bypass: Bool = false,

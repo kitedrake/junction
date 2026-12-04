@@ -486,39 +486,52 @@ final class EffectTests: XCTestCase {
         return (graph, mic, device, speakers)
     }
 
-    func testPlannerGivesSourcesLanesAndChains() throws {
+    func testPlannerGivesSourcesLanesAndEffectsNodesBuses() throws {
         var inventory = Demo.inventory
         inventory.devices[2].sampleRate = 48_000
         let gate = Effect(.gate), limiter = Effect(.limiter)
-        let (graph, mic, device, speakers) = micIntoStreamMix(effects: [gate], deviceEffects: [limiter])
+        var (graph, mic, device, speakers) = micIntoStreamMix(effects: [gate], deviceEffects: [limiter])
+        graph.convertEffectsNodes()  // held the way they were before schema 12: now Effects nodes
         let plan = Planner.plan(graph, inventory: inventory)
         let mix = try XCTUnwrap(plan.sinks.first { $0.sinkNode == device.id })
         // Stream Mix (2 in) then the interface (2 in): the interface's second channel is input 3, carried by lane 4.
         XCTAssertEqual(mix.laneBase, 4)
-        XCTAssertEqual(mix.slots, [EffectSlot(node: mic.id, inputs: [3], effects: [gate])])
-        XCTAssertEqual(mix.routes.map(\.input), [3, 3])
-        XCTAssertEqual(mix.routes.map(\.lane), [4, 4])
-        XCTAssertEqual(mix.effects, [limiter], "the device's chain runs after its mix")
+        XCTAssertEqual(mix.slots, [EffectSlot(node: mic.id, inputs: [3], effects: [])])
+        XCTAssertEqual(mix.routes.filter { $0.fromBus == nil }.map(\.input), [3])
+        XCTAssertEqual(mix.routes.filter { $0.fromBus == nil }.map(\.lane), [4])
+        XCTAssertEqual(mix.buses.map(\.effects), [[gate], [limiter]], "the mic's chain, then the device's")
+        XCTAssertEqual(mix.effects, [])
         let out = try XCTUnwrap(plan.sinks.first { $0.sinkNode == speakers.id })
         XCTAssertEqual(out.slots.map(\.effects), [[]], "not again on its way out")
         XCTAssertEqual(out.slots.first?.inputs, [0, 1])
 
         // Changing effects changes no structure: the sink keeps running and swaps a chain.
         var edited = graph
-        edited.nodes[0].effects = [limiter, gate]
-        edited.nodes[0].effects[1].bypass = true
+        let index = try XCTUnwrap(edited.nodes.firstIndex { $0.id == Graph.effectsNodeID(mic.id) })
+        edited.nodes[index].effects = [limiter, gate]
+        edited.nodes[index].effects[1].bypass = true
         let again = try XCTUnwrap(Planner.plan(edited, inventory: inventory).sinks.first { $0.sinkNode == device.id })
         XCTAssertEqual(again.structureKey, mix.structureKey)
-        XCTAssertEqual(again.slots.first?.effects.map(\.kind), [.limiter, .gate])
+        XCTAssertEqual(again.buses.first?.effects.map(\.kind), [.limiter, .gate])
+
+        // Effects only Effects nodes may hold: any left on another node play nowhere.
+        var stray = graph
+        stray.nodes[0].effects = [Effect(.mono)]
+        stray.nodes[1].effects = [Effect(.mono)]
+        let strayMix = try XCTUnwrap(Planner.plan(stray, inventory: inventory).sinks.first { $0.sinkNode == device.id })
+        XCTAssertEqual(strayMix.allEffects, [gate, limiter])
     }
 
     func testRunnerSwapsChainsOnlyWhenTheirEffectsChange() throws {
         var inventory = Demo.inventory
         inventory.devices[2].sampleRate = 48_000
         let gate = Effect(.gate), gain = Effect(.gain)
-        let (graph, mic, device, _) = micIntoStreamMix(effects: [gate, gain], deviceEffects: [Effect(.mono)])
+        let (graph, mic, device, _) = micIntoStreamMix(effects: [], deviceEffects: [])
         let pool = EffectPool()
-        let plan = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == device.id })
+        // The router still runs a chain on a source's lanes and one after the mix when a plan has them.
+        var plan = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == device.id })
+        plan.slots[0].effects = [gate, gain]
+        plan.effects = [Effect(.mono)]
         let runner = try XCTUnwrap(SinkRunner(plan: plan, pool: pool))
         let chains = runner.chainPointers
         XCTAssertEqual(chains.count, 2)

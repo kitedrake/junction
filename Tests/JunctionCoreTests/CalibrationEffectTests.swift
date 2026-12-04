@@ -412,23 +412,29 @@ final class CalibrationEffectTests: XCTestCase {
         let mic = Node(kind: .device(DeviceRef(uid: Demo.interface.uid, name: "Scarlett", inputChannels: 2, outputChannels: 2)),
                        canvas: canvas)
         let device = Node(kind: .virtualDevice(canvas), canvas: canvas)
-        let speakers = Node(kind: .defaultOutput, canvas: canvas, effects: [calibration(headphones())])
+        let effect = calibration(headphones())
+        let speakers = Node(kind: .defaultOutput, canvas: canvas, effects: [effect])
         var graph = Graph(virtualDevices: [Demo.streamMix], nodes: [mic, device, speakers])
         graph.cables = [Cable(from: PortRef(node: mic.id, channel: 0), to: PortRef(node: device.id, channel: 0)),
                         Cable(from: PortRef(node: device.id, channel: 0), to: PortRef(node: speakers.id, channel: 0)),
                         Cable(from: PortRef(node: device.id, channel: 1), to: PortRef(node: speakers.id, channel: 1))]
+        graph.schema = 10  // from before calibration nodes: the calibration becomes a node in front of the output,
+        graph.upgrade()    // which plays it as a bus
         let plan = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == speakers.id })
-        XCTAssertEqual(plan.effects.map(\.kind), [.calibration])
+        XCTAssertEqual(plan.buses.map { $0.effects.map(\.kind) }, [[.calibration]])
+        XCTAssertEqual(plan.effects, [])
         let pool = EffectPool()
         let runner = try XCTUnwrap(SinkRunner(plan: plan, pool: pool))
         let chains = runner.chainPointers
         let mixChain = try XCTUnwrap(chains.last ?? nil)
-        XCTAssertEqual(runner.effectLatencies[speakers.id], 0)
+        XCTAssertEqual(runner.effectLatencies[plan.buses[0].node], 0)
 
         // Amount and another profile: the same sink and chain, new coefficients.
         var edited = graph
-        edited.nodes[2].effects[0].set(EffectKind.calibration.parameters[0], 30)
-        edited.nodes[2].effects[0].calibration = self.speakers()
+        edited.updateCalibration(effect.id) {
+            $0.effect.set(EffectKind.calibration.parameters[0], 30)
+            $0.effect.calibration = self.speakers()
+        }
         let replanned = try XCTUnwrap(Planner.plan(edited, inventory: inventory).sinks.first { $0.sinkNode == speakers.id })
         XCTAssertEqual(replanned.structureKey, plan.structureKey)
         var ticket: UInt64 = 0

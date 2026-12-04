@@ -192,12 +192,12 @@ final class DeviceSidesTests: XCTestCase {
         XCTAssertEqual(routed(after), routed(before))
         XCTAssertTrue(after.idleCables.isEmpty, "every cable carries audio")
 
-        // Into the mix, the interface's inputs: before, its Calibration ran on them too.
+        // Into the mix, the interface's inputs: its old Calibration no longer runs on them, and its limiter is an
+        // Effects node after it. (The planner reads effects only from Effects nodes, so `before` plays none.)
         func slotEffects(_ plan: RoutingPlan) -> [EffectKind?] {
             plan.sinks.first { $0.sinkUID == device.uid }?.slots.first { $0.node == interface.id }?.effects.map(\.kind) ?? []
         }
-        XCTAssertEqual(slotEffects(before), [.limiter, .calibration])
-        XCTAssertEqual(slotEffects(after), [], "its limiter is an Effects node after it")
+        XCTAssertEqual(slotEffects(after), [])
         let mix = try XCTUnwrap(after.sinks.first { $0.sinkUID == device.uid })
         XCTAssertEqual(mix.buses.map { $0.effects.map(\.kind) }, [[.limiter]])
         // Out of the mix, the interface's outputs: the same effects as before, the calibration (now a node) first,

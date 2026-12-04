@@ -227,17 +227,18 @@ final class PluginTests: XCTestCase {
         // The plan keeps it (so it comes back once installed) and the file keeps its state.
         var graph = Graph()
         let device = Templates.streamWithoutChat(&graph, excluding: [])
-        let index = try XCTUnwrap(graph.nodes.firstIndex { $0.kind == .virtualDevice(device.id) })
-        graph.nodes[index].effects = [missing, gain]
+        let node = try XCTUnwrap(graph.deviceNode(device.id))
+        let inventory = Inventory(devices: [DeviceInfo(uid: device.uid, name: device.name, inputChannels: 2, outputChannels: 2,
+                                                       isJunction: true)])
+        let fx = try XCTUnwrap(Editing.addEffect(missing, to: node.id, graph: &graph, inventory: inventory))
+        Editing.addEffect(gain, to: node.id, graph: &graph, inventory: inventory)
         let store = temporaryStore()
         try store.save(graph)
         let loaded = try XCTUnwrap(store.load())
-        XCTAssertEqual(loaded.nodes[index].effects, [missing, gain])
-        XCTAssertEqual(loaded.nodes[index].effects.first?.state, state)
-        let inventory = Inventory(devices: [DeviceInfo(uid: device.uid, name: device.name, inputChannels: 2, outputChannels: 2,
-                                                       isJunction: true)])
-        let sink = try XCTUnwrap(Planner.plan(loaded, inventory: inventory).sinks.first { $0.sinkNode == graph.nodes[index].id })
-        XCTAssertEqual(sink.effects.map(\.id), [missing.id, gain.id])
+        XCTAssertEqual(loaded.node(fx)?.effects, [missing, gain])
+        XCTAssertEqual(loaded.node(fx)?.effects.first?.state, state)
+        let sink = try XCTUnwrap(Planner.plan(loaded, inventory: inventory).sinks.first { $0.sinkNode == node.id })
+        XCTAssertEqual(sink.buses.first?.effects.map(\.id), [missing.id, gain.id])
     }
 
     // MARK: Overloads and stalls

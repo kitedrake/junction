@@ -8,10 +8,10 @@ import Foundation
 // it runs on its own IOProc and the kernel converts it to the sink's rate. An "<app> through <device>" source reads
 // the driver's per-app ring for that app (see Capture.swift) and is converted the same way, after the converted
 // devices. Each source gets a slot of lanes (one per channel its cables use) after all of those channels: routes read
-// the lanes, which carry the source's channels through its effect chain (or untouched while it has none), and the
-// sink's own chain runs after the mix. Each Effects or calibration node on the way into the sink becomes a bus (a
-// sub-mix of what is wired into it, processed by its chain, see `BusPlan`): routes mix into buses and read them, the
-// sink's own routes last. Effects aren't part of a sink's structure: changing them swaps a chain.
+// the lanes. Each Effects or calibration node on the way into the sink becomes a bus (a sub-mix of what is wired into
+// it, processed by its chain, see `BusPlan`): routes mix into buses and read them, the sink's own routes last. Only
+// Effects nodes hold effects (schema 12), so the slots' and the sink's own chains stay empty. Effects aren't part of a
+// sink's structure: changing them swaps a chain.
 
 public struct RoutingPlan: Equatable, Sendable {
     public var sinks: [SinkPlan] = []
@@ -58,9 +58,10 @@ public struct SinkPlan: Equatable, Sendable, Identifiable {
     /// Apps captured through a virtual device: their channels follow the converted devices', one after another.
     public var captures: [CapturePlan] = []
     /// One per source node, in the order of its first cable: the lanes routes read (from `laneBase` on), each carrying
-    /// one input channel, and the effects that process them before the mix.
+    /// one input channel, and the effects that process them before the mix (none from the planner: effects live in
+    /// Effects nodes, which are buses; the router runs any it is given).
     public var slots: [EffectSlot] = []
-    /// After the mix: the sink node's own effects.
+    /// After the mix: a chain for the whole sink (none from the planner, as for `slots`).
     public var effects: [Effect] = []
     /// The Effects and calibration nodes the sink plays through, each before the ones that read it. Their lanes follow
     /// the slots' (from `busBase` on).
@@ -496,8 +497,7 @@ public enum Planner {
                 return
             }
             played.formUnion(routes.map(\.cable))
-            // A slot per source node: a lane per channel its cables use. The virtual device's own effects run in its
-            // own sink, after the mix, so as a source into outputs it has none here.
+            // A slot per source node: a lane per channel its cables use.
             var slots: [EffectSlot] = []
             var laneOf: [PortRef: Int] = [:]
             var lane = total
@@ -514,9 +514,8 @@ public enum Planner {
                     inputs.append(used.first { $0.source.channel == channel }!.input)
                     lane += 1
                 }
-                let source = graph.node(node)
-                let isDevice = if case .virtualDevice = source?.kind { true } else { false }
-                slots.append(EffectSlot(node: node, inputs: inputs, effects: isDevice || dry ? [] : source?.effects ?? []))
+                // Only Effects nodes hold effects (schema 12): a source's own, if any, are left out.
+                slots.append(EffectSlot(node: node, inputs: inputs, effects: []))
             }
             // The buses that play, each with its chain: an Effects node's effects (its plugins in one sink only), a
             // calibration's correction.
@@ -558,7 +557,7 @@ public enum Planner {
                 masterGain: sink.isMuted ? 0 : Gain.linear(sink.gainDB), bufferFrames: sink.bufferFrames,
                 inputChannels: inputChannels,
                 outputChannels: subDevices.reduce(0) { $0 + $1.outputChannels }, converted: converted,
-                captures: captures, slots: slots, effects: dry ? [] : sink.effects, buses: buses))
+                captures: captures, slots: slots, effects: [], buses: buses))
         }
 
         for sink in graph.nodes where !sink.isProcessing {
