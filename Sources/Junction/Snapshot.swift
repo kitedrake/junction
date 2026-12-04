@@ -573,16 +573,23 @@ enum Snapshot {
             await both("zoomed")
             model.zoomToActualSize()
             model.viewport = CanvasViewport()
-            // The mixer of the same canvas, the mic soloed on the headphone monitor.
+            // The mixer of the same canvas, the mic soloed on the headphone monitor and two sources panned (put back
+            // after, with the active scene kept in step so it doesn't show as changed).
             model.workspace = .mixer
             if let mic = model.mixerStrips.first(where: { model.node($0.node)?.kind == .defaultInput }) {
                 model.selection = .node(mic.node)
                 model.toggleSolo(mic)
             }
+            let panned = zip(model.mixerStrips.filter { $0.role == .source && $0.hasPan }.prefix(2).map(\.node), [-0.3, 0.45])
+            let scene = model.graph.activeScene
+            for (node, pan) in panned { model.setPan(pan, of: node); model.endEditing() }
+            if let scene { model.updateScene(scene) }
             await both("mixer")
             resize(980, 560)
             await both("mixer-minimum-size")
             resize(1440, 810)
+            for (node, _) in panned { model.setPan(0, of: node); model.endEditing() }
+            if let scene { model.updateScene(scene) }
             model.clearListening()
             model.workspace = .canvas
             model.selection = nil
