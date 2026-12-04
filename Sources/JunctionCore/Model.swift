@@ -171,6 +171,10 @@ public enum NodeKind: Codable, Hashable, Sendable {
     /// One of the graph's calibrations (`Graph.calibrations`), placed between the virtual device and an output: the
     /// device's channels go in, and it plays them corrected into the output (see Calibrations.swift).
     case calibration(UUID)
+    /// A chain of effects (`Node.effects`) on its own, with this many channels in and out: between sources and the
+    /// virtual device it processes a sub-mix of what goes into it, between the device and an output part of what the
+    /// output plays (see EffectsNodes.swift).
+    case effects(channels: Int)
 
     /// Process taps: their source is app audio rather than a device.
     public var isTap: Bool {
@@ -207,8 +211,9 @@ public struct Node: Codable, Identifiable, Hashable, Sendable {
     public var bufferFrames: Int?
     /// For nodes that receive cables: whether devices running at another sample rate are converted.
     public var rateConversion: RateConversion
-    /// The node's effect chain, in order: on a source, its channels before they are mixed into the device; on the
-    /// virtual device, the mix before it goes into the device; on an output, what it receives (see Effects.swift).
+    /// The node's effect chain, in order. An Effects node's chain processes what goes through it; on a source, its
+    /// channels before they are mixed into the device; on the virtual device, the mix before it goes into the device;
+    /// on an output, what it receives (see Effects.swift).
     public var effects: [Effect]
     /// The user's own name for the node, shown instead of the device's or app's (nil: that name). A virtual device's
     /// node never has one: renaming it renames the device (`VirtualDevice.name`).
@@ -427,10 +432,10 @@ public struct Graph: Codable, Equatable, Sendable {
         return cables.filter { ids.contains($0.from.node) && ids.contains($0.to.node) }
     }
 
-    /// Removes a node, its cables, and the MIDI mappings of both (unless a scene still holds them). A calibration node's
-    /// device channels go straight to the outputs it played (see `bridging`).
+    /// Removes a node, its cables, and the MIDI mappings of both (unless a scene still holds them). What went into an
+    /// Effects or calibration node goes straight to where it played (see `bridging`).
     public mutating func removeNode(_ id: UUID) {
-        if node(id)?.isCalibration == true { cables = Self.bridging([id], cables) }
+        if node(id)?.isProcessing == true { cables = Self.bridging([id], cables, levels: processingLevels) }
         nodes.removeAll { $0.id == id }
         cables.removeAll { $0.from.node == id || $0.to.node == id }
         pruneMIDI()
@@ -704,9 +709,9 @@ public struct Graph: Codable, Equatable, Sendable {
     }
 
     /// Keeps the canvases consistent: every virtual device has exactly one device node on its own canvas; nodes on no
-    /// canvas (or a deleted one) go, and so do calibration nodes of a deleted calibration, and cables that don't run
-    /// into or out of their canvas's device, except from the device into a calibration and from a calibration out to
-    /// an output. An output channel that plays a calibration keeps only that cable.
+    /// canvas (or a deleted one) go, and so do calibration nodes of a deleted calibration, and cables that break the
+    /// canvas's shape (`Rules.shapeProblem`: every cable runs into or out of the device, or through Effects and
+    /// calibration nodes on one side of it), the first ones in the file kept.
     public mutating func tidyCanvases() {
         let devices = Set(virtualDevices.map(\.id))
         let calibrationIDs = Set(calibrations.map(\.id))
@@ -721,21 +726,19 @@ public struct Graph: Codable, Equatable, Sendable {
             nodes.append(Node(kind: .virtualDevice(device.id), x: CanvasColumn.device, y: 60, canvas: device.id))
         }
         let byID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        cables.removeAll { cable in
-            guard let a = byID[cable.from.node], let b = byID[cable.to.node], let canvas = a.canvas, b.canvas == canvas
-            else { return true }
-            let fromDevice = a.kind == .virtualDevice(canvas), toDevice = b.kind == .virtualDevice(canvas)
-            if b.isCalibration { return !fromDevice }
-            if a.isCalibration { return toDevice }
-            return fromDevice == toDevice
+        var kept: [UUID: [Cable]] = [:]  // by canvas
+        var keep = Set<UUID>()
+        for cable in cables {
+            guard let a = byID[cable.from.node], let b = byID[cable.to.node], let canvas = a.canvas, b.canvas == canvas,
+                  let device = deviceNode(canvas)
+            else { continue }
+            if Rules.cableProblem(a, b, device: device.id) != nil { continue }
+            let candidate = kept[canvas, default: []] + [cable]
+            guard Rules.shapeProblem(candidate, nodes: byID, device: device.id) == nil else { continue }
+            kept[canvas] = candidate
+            keep.insert(cable.id)
         }
-        var calibrated = Set<PortRef>(), dropped = Set<UUID>()
-        for cable in cables where byID[cable.from.node]?.isCalibration == true {
-            if !calibrated.insert(cable.to).inserted { dropped.insert(cable.id) }
-        }
-        cables.removeAll { cable in
-            dropped.contains(cable.id) || (calibrated.contains(cable.to) && byID[cable.from.node]?.isCalibration != true)
-        }
+        cables.removeAll { !keep.contains($0.id) }
     }
 
     /// Drops cables whose ports no longer exist (a device lost channels, a virtual device got narrower).

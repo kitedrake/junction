@@ -684,6 +684,7 @@ enum NodeStyle {
         case .application, .appThroughDevice: Color(red: 0.96, green: 0.55, blue: 0.13)
         case .systemAudio: Color(red: 0.92, green: 0.29, blue: 0.48)
         case .calibration: Color(red: 0.20, green: 0.72, blue: 0.35)
+        case .effects: Color(red: 0.88, green: 0.70, blue: 0.05)
         }
     }
 
@@ -697,6 +698,7 @@ enum NodeStyle {
         case .appThroughDevice: "app.connected.to.app.below.fill"
         case .systemAudio: "macwindow.on.rectangle"
         case .calibration: "tuningfork"
+        case .effects: "fx"
         }
     }
 

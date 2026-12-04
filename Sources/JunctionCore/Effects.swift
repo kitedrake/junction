@@ -564,8 +564,9 @@ public final class EffectUnit: @unchecked Sendable {
 
 // MARK: Chains
 
-/// Where a chain runs: before the mix on a source's channels, or after it on the sink's.
-public enum ChainPosition: String, Hashable, Sendable { case source, mix }
+/// Where a chain runs: before the mix on a source's channels, in an Effects or calibration node (a bus), or after the
+/// mix on the sink's.
+public enum ChainPosition: String, Hashable, Sendable { case source, bus, mix }
 
 /// Keeps Audio Units alive and configured across sink rebuilds and chain changes, by effect and where it runs. Only on
 /// the router's queue.
@@ -649,9 +650,17 @@ final class EffectPool {
         let place = outOfProcess ? "in its own process" : "inside \(hostName)"
         var line = "\(sink.map { "\($0): " } ?? "")\(reloaded ? "reloaded" : "loaded") plugin \(describe(effect)) \(place) in "
             + String(format: "%.2f s", seconds)
-            + " (\(channels) ch at \(Int(sampleRate)) Hz, \(position == .source ? "before" : "after") the mix)"
+            + " (\(channels) ch at \(Int(sampleRate)) Hz, " + Self.placeText(position) + ")"
         if !outOfProcess { line += "; macOS couldn't run it in a process of its own, so if it crashes, so does \(hostName)" }
         return line
+    }
+
+    static func placeText(_ position: ChainPosition) -> String {
+        switch position {
+        case .source: "before the mix"
+        case .bus: "in an Effects node"
+        case .mix: "after the mix"
+        }
     }
 
     /// "it couldn't take 8 channels, so it runs on outputs 1–2", or nil when it takes the chain's channels.
@@ -715,7 +724,8 @@ final class EffectPool {
 
     /// The running unit of an effect (for its plugin window), wherever it runs.
     func unit(_ effect: UUID) -> EffectUnit? {
-        units[Key(effect: effect, position: .source)] ?? units[Key(effect: effect, position: .mix)]
+        units[Key(effect: effect, position: .source)] ?? units[Key(effect: effect, position: .bus)]
+            ?? units[Key(effect: effect, position: .mix)]
     }
 
     /// Every unit by effect.
@@ -773,6 +783,7 @@ extension SinkPlan {
     /// The units this sink's chains use.
     var effectKeys: [EffectPool.Key] {
         slots.flatMap { $0.effects.map { EffectPool.Key(effect: $0.id, position: .source) } }
+            + buses.flatMap { $0.effects.map { EffectPool.Key(effect: $0.id, position: .bus) } }
             + effects.map { EffectPool.Key(effect: $0.id, position: .mix) }
     }
 }

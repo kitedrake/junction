@@ -164,7 +164,8 @@ public enum Editing {
     public static func remove(_ ids: Set<UUID>, from graph: inout Graph) -> Bool {
         let gone = Set(graph.nodes.filter { ids.contains($0.id) && !isDeviceNode($0) }.map(\.id))
         guard !gone.isEmpty else { return false }
-        graph.cables = Graph.bridging(Set(graph.nodes.filter { gone.contains($0.id) && $0.isCalibration }.map(\.id)), graph.cables)
+        graph.cables = Graph.bridging(Set(graph.nodes.filter { gone.contains($0.id) && $0.isProcessing }.map(\.id)),
+                                      graph.cables, levels: graph.processingLevels)
         graph.nodes.removeAll { gone.contains($0.id) }
         graph.cables.removeAll { gone.contains($0.from.node) || gone.contains($0.to.node) }
         graph.pruneMIDI()

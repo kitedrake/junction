@@ -184,7 +184,7 @@ final class DeviceSidesTests: XCTestCase {
         graph.upgrade()
         let after = Planner.plan(graph, inventory: inventory)
         func routed(_ plan: RoutingPlan) -> Set<String> {
-            Set(plan.sinks.flatMap { sink in sink.routes.map { "\(sink.sinkUID):\($0.input)>\($0.output)@\($0.gain)" } })
+            Set(plan.sinks.flatMap { sink in sink.heard().map { "\(sink.sinkUID):\($0.source.input)>\($0.output)@\($0.gain)" } })
         }
         XCTAssertEqual(routed(after), routed(before))
         XCTAssertTrue(after.idleCables.isEmpty, "every cable carries audio")
@@ -199,8 +199,9 @@ final class DeviceSidesTests: XCTestCase {
         // (now a node before it) first, on the channels it plays.
         let outputs = try XCTUnwrap(after.sinks.first { $0.sinkUID == "card" })
         XCTAssertEqual(outputs.sinkNode, Graph.splitID(interface.id))
-        XCTAssertEqual(outputs.effects.map(\.kind), [.calibration, .limiter])
-        XCTAssertEqual(outputs.effects.first?.channels, [0, 1, -1, -1])
+        XCTAssertEqual(outputs.buses.map { $0.effects.map(\.kind) }, [[.calibration]])
+        XCTAssertEqual(Set(outputs.routes.filter { $0.fromBus == 0 }.map(\.output)), [0, 1])
+        XCTAssertEqual(outputs.effects.map(\.kind), [.limiter])
         XCTAssertEqual(outputs.masterGain, before.sinks.first { $0.sinkUID == "card" }?.masterGain)
     }
 

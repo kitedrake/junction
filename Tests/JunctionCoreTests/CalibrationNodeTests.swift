@@ -46,12 +46,12 @@ final class CalibrationNodeTests: XCTestCase {
         return node
     }
 
-    /// The sink's routes as "device channel > output channel @ gain", whatever cables they come from.
+    /// The sink's sound as "device channel > output channel @ gain", through whatever calibrations it plays through.
     private func routes(_ graph: Graph, _ inventory: Inventory, into output: UUID) -> [String] {
         let plan = Planner.plan(graph, inventory: inventory)
         let sink = plan.sinks.first { $0.sinkNode == output }
-        return (sink?.routes ?? []).map {
-            "\(graph.node($0.source.node).map { NodeInfo(graph: graph, inventory: inventory).title($0) } ?? "?"):\($0.source.channel)"
+        return (sink?.heard() ?? []).map {
+            "\(graph.node($0.source.source.node).map { NodeInfo(graph: graph, inventory: inventory).title($0) } ?? "?"):\($0.source.source.channel)"
                 + ">\($0.output)@" + String(format: "%.4f", $0.gain)
         }.sorted()
     }
@@ -90,8 +90,11 @@ final class CalibrationNodeTests: XCTestCase {
         let plan = Planner.plan(setup.graph, inventory: setup.inventory)
         XCTAssertTrue(plan.idleCables.isEmpty)
         let sink = try XCTUnwrap(plan.sinks.first { $0.sinkNode == setup.output.id })
-        XCTAssertEqual(sink.effects.map(\.id), [speakers, headphones])
-        XCTAssertEqual(sink.effects.map(\.channels), [[0, 1, -1, -1], [-1, -1, 0, 1]])
+        XCTAssertEqual(sink.buses.map(\.node), [speakersNode.id, headphonesNode.id], "each a sub-mix with its correction")
+        XCTAssertEqual(sink.buses.map { $0.effects.map(\.id) }, [[speakers], [headphones]])
+        XCTAssertEqual(sink.buses.map(\.channels), [2, 2])
+        XCTAssertEqual(sink.routes.filter { $0.fromBus == 1 }.map(\.output), [2, 3], "the headphones' outputs")
+        XCTAssertTrue(sink.effects.isEmpty)
         XCTAssertNil(plan.sinks.first { $0.sinkNode == speakersNode.id }, "a calibration isn't a device of its own")
 
         // The calibrations sit between the device and the output, one under the other; the output moved right.
@@ -114,8 +117,9 @@ final class CalibrationNodeTests: XCTestCase {
         XCTAssertNil(Editing.spliceCalibration(node.id, into: setup.output.id, channels: [2, 3], graph: &setup.graph,
                                                inventory: setup.inventory))
         let sink = try XCTUnwrap(Planner.plan(setup.graph, inventory: setup.inventory).sinks.first { $0.sinkNode == setup.output.id })
-        XCTAssertEqual(sink.effects.first?.channels, [-1, -1, 0, 1])
-        XCTAssertEqual(sink.effects.first?.calibration?.correctedChannels(of: 2), 2)
+        XCTAssertEqual(sink.buses.first?.channels, 2)
+        XCTAssertNil(sink.buses.first?.effects.first?.channels, "its channels one to one")
+        XCTAssertEqual(sink.buses.first?.effects.first?.calibration?.correctedChannels(of: 2), 2)
     }
 
     // MARK: Levels
@@ -132,7 +136,7 @@ final class CalibrationNodeTests: XCTestCase {
         setup.graph.cables[out].gainDB = -3
         func gain(_ graph: Graph, output channel: Int) -> Float? {
             Planner.plan(graph, inventory: setup.inventory).sinks.first { $0.sinkNode == setup.output.id }?
-                .routes.first { $0.output == channel }?.gain
+                .heard().first { $0.output == channel }?.gain
         }
         XCTAssertEqual(try XCTUnwrap(gain(setup.graph, output: 0)), Gain.linear(-9), accuracy: 1e-5)
         XCTAssertEqual(gain(setup.graph, output: 1), 1)
@@ -195,20 +199,21 @@ final class CalibrationNodeTests: XCTestCase {
         XCTAssertNil(check(setup.device, 0, node, 0), "the virtual device into it")
         XCTAssertEqual(check(setup.system, 0, node, 0), .calibrationPlacement, "a source straight into it")
         XCTAssertEqual(check(node, 0, setup.device, 0), .calibrationPlacement, "it back into the device")
-        XCTAssertEqual(check(node, 0, second, 0), .calibrationPlacement, "one calibration into another")
-        XCTAssertEqual(check(node, 0, setup.output, 0), .calibratedChannel, "an output channel the device already plays")
+        XCTAssertNil(check(node, 0, second, 0), "one calibration into another, after the device")
+        XCTAssertNil(check(node, 0, setup.output, 0), "an output channel the device already plays: they mix")
         let output4 = PortRef(node: setup.output.id, channel: 3)
         setup.graph.cables.removeAll { $0.to == output4 }
         XCTAssertNil(check(node, 0, setup.output, 3), "a free output channel")
         XCTAssertEqual(check(node, 2, setup.output, 3), .noSuchPort, "a stereo calibration has two channels")
 
-        // Once an output channel plays a calibration, it plays only that.
+        // Once an output channel plays a calibration, other cables may still play into it.
         XCTAssertNil(Editing.spliceCalibration(node.id, into: setup.output.id, channels: [0, 1], graph: &setup.graph,
                                                inventory: setup.inventory))
-        XCTAssertEqual(check(setup.device, 0, setup.output, 0), .calibratedChannel)
+        XCTAssertNil(check(setup.device, 0, setup.output, 0))
         setup.graph.cables.append(Cable(from: PortRef(node: setup.device.id, channel: 0), to: PortRef(node: second.id, channel: 0)))
-        XCTAssertEqual(check(second, 0, setup.output, 1), .calibratedChannel)
+        XCTAssertNil(check(second, 0, setup.output, 1))
         XCTAssertNil(check(second, 0, setup.output, 3))
+        XCTAssertNil(check(second, 0, node, 1), "calibrations chain")
 
         // Another canvas's calibration can't play here.
         let chatDevice = try XCTUnwrap(setup.graph.deviceNode(Demo.chat.id))
@@ -306,7 +311,7 @@ final class CalibrationNodeTests: XCTestCase {
         XCTAssertTrue(plan.idleCables.contains(out.id))
         XCTAssertTrue(plan.idleCables.contains(feed.id))
         let sink = try XCTUnwrap(plan.sinks.first { $0.sinkNode == setup.output.id })
-        XCTAssertTrue(sink.effects.isEmpty, "a calibration that plays nothing runs nowhere")
+        XCTAssertTrue(sink.buses.isEmpty, "a calibration that plays nothing runs nowhere")
 
         // A node of a deleted calibration goes when the file loads.
         var deleted = setup.graph
@@ -330,7 +335,7 @@ final class CalibrationNodeTests: XCTestCase {
         let alongside = Cable(from: PortRef(node: setup.device.id, channel: 1), to: PortRef(node: setup.output.id, channel: 0))
         setup.graph.cables += [fromSource, backIntoDevice, alongside]
         setup.graph.tidyCanvases()
-        XCTAssertEqual(Set(setup.graph.cables), Set(good.cables))
+        XCTAssertEqual(Set(setup.graph.cables), Set(good.cables + [alongside]), "a cable alongside it mixes with it")
     }
 
     // MARK: Mixer
@@ -486,8 +491,9 @@ final class CalibrationNodeTests: XCTestCase {
         // The same routes, and the correction on the same outputs (now before the limiter).
         XCTAssertEqual(routes(graph, inventory, into: output.id), before)
         let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == output.id })
-        XCTAssertEqual(sink.effects.map(\.kind), [.calibration, .limiter])
-        XCTAssertEqual(sink.effects[0].channels, [-1, -1, 0, 1])
+        XCTAssertEqual(sink.buses.map { $0.effects.map(\.kind) }, [[.calibration]])
+        XCTAssertEqual(sink.buses.first?.channels, 2)
+        XCTAssertEqual(sink.effects.map(\.kind), [.limiter])
 
         // The others are calibration nodes beside where they were, wired to nothing.
         for effect in others {

@@ -388,7 +388,7 @@ public final class Router: @unchecked Sendable {
             }
         }
         stallWatch.keep(running)
-        let all = lastPlan.sinks.flatMap { $0.slots.flatMap(\.effects) + $0.effects }
+        let all = lastPlan.sinks.flatMap(\.allEffects)
         let offers = stallWatch.offers(at: now, bypassed: Set(all.filter(\.bypass).map(\.id)))
         var changed = false
         for (id, runner) in current {
@@ -494,9 +494,10 @@ final class SinkRunner: @unchecked Sendable {
     /// Measured once the aggregate exists: see `measureTiming` (without the effects, which `latency` adds).
     private var baseLatency: TimeInterval?
     private(set) var bufferFrames: Int?
-    /// The chains in the renderer: one per source slot, and the one after the mix. Chains swapped out wait in
-    /// `retired` until the audio thread is done with them (`freeRetiredChains`).
+    /// The chains in the renderer: one per source slot, one per bus, and the one after the mix. Chains swapped out wait
+    /// in `retired` until the audio thread is done with them (`freeRetiredChains`).
     private var slotChains: [LiveChain?]
+    private var busChains: [LiveChain?]
     private var mixChain: LiveChain?
     private var retired: [(chain: LiveChain, ticket: UInt64)] = []
     private var effectProblems: [UUID: String] = [:]
@@ -512,7 +513,7 @@ final class SinkRunner: @unchecked Sendable {
 
     init?(plan: SinkPlan, pool: EffectPool) {
         self.plan = plan
-        let destinations = plan.routes.map { UInt32($0.output) }
+        let destinations = plan.routes.map { UInt32(plan.destination($0)) }
         let gains = plan.routes.map(\.gain)
         var converters: [OpaquePointer] = []
         for device in plan.converted {
@@ -533,10 +534,12 @@ final class SinkRunner: @unchecked Sendable {
         }
         let slotChannels = plan.slots.map { UInt32($0.inputs.count) }
         let laneSources = plan.slots.flatMap { $0.inputs.map(UInt32.init) }
-        guard let renderer = jk_renderer_create_slots(UInt32(plan.inputChannels), UInt32(plan.sinkOutputChannels),
+        let busChannels = plan.buses.map { UInt32($0.channels) }
+        guard let renderer = jk_renderer_create_buses(UInt32(plan.inputChannels), UInt32(plan.sinkOutputChannels),
                                                       UInt32(plan.routes.count), plan.routes.map { UInt32($0.lane) },
                                                       destinations, gains, converters, UInt32(converters.count),
-                                                      UInt32(slotChannels.count), slotChannels, laneSources)
+                                                      UInt32(slotChannels.count), slotChannels, laneSources,
+                                                      UInt32(busChannels.count), busChannels)
         else {
             converters.forEach { jk_converter_destroy($0) }
             return nil
@@ -544,6 +547,7 @@ final class SinkRunner: @unchecked Sendable {
         self.renderer = renderer
         self.converters = converters
         slotChains = Array(repeating: nil, count: plan.slots.count)
+        busChains = Array(repeating: nil, count: plan.buses.count)
         jk_renderer_set_master_gain(renderer, plan.masterGain)
         jk_renderer_set_sample_rate(renderer, plan.sampleRate)  // `start` sets the aggregate's own once it knows it
         updateChains(plan, pool: pool)
@@ -577,10 +581,15 @@ final class SinkRunner: @unchecked Sendable {
             slotChains[index] = chain(slotChains[index], slot.effects, position: .source, channels: slot.inputs.count,
                                       numbers: slot.inputs.map { $0 + 1 }, slot: UInt32(index))
         }
+        // A bus's plugin that can't take all of its channels gets the ones cables play into.
+        for (index, bus) in plan.buses.enumerated() where index < busChains.count {
+            busChains[index] = chain(busChains[index], bus.effects, position: .bus, channels: bus.channels,
+                                     used: bus.used, slot: UInt32(plan.slots.count + index))
+        }
         // After the mix, a plugin that can't take all of the device's outputs gets the ones the cables play into.
         mixChain = chain(mixChain, plan.effects, position: .mix, channels: plan.sinkOutputChannels,
                          used: plan.playedOutputs, slot: JK_OUTPUT_CHAIN)
-        for effect in plan.slots.flatMap(\.effects) + plan.effects {
+        for effect in plan.allEffects {
             if let problem = pool.problems[effect.id] { problems[effect.id] = problem }
         }
         effectProblems = problems
@@ -592,28 +601,44 @@ final class SinkRunner: @unchecked Sendable {
         retired.removeAll { procID == nil || jk_renderer_is_done_with(renderer, $0.ticket) != 0 }
     }
 
-    /// What effect chains add to the delay: the slowest source chain plus the chain after the mix.
+    /// What effect chains add to the delay: the slowest way into the mix (a source's chain, then the buses on the
+    /// way) plus the chain after the mix.
     var effectLatency: TimeInterval {
-        (slotChains.compactMap { $0?.latency }.max() ?? 0) + (mixChain?.latency ?? 0)
+        var slotLatency: [UUID: TimeInterval] = [:]
+        for (slot, chain) in zip(plan.slots, slotChains) { slotLatency[slot.node] = chain?.latency ?? 0 }
+        func arriving(_ route: Route, _ buses: [TimeInterval]) -> TimeInterval {
+            if let from = route.fromBus { return from < buses.count ? buses[from] : 0 }
+            return slotLatency[route.source.node] ?? 0
+        }
+        var buses: [TimeInterval] = []
+        for (index, chain) in busChains.enumerated() {
+            let into = plan.routes.filter { $0.bus == index }.map { arriving($0, buses) }.max() ?? 0
+            buses.append(into + (chain?.latency ?? 0))
+        }
+        let mix = plan.routes.filter { $0.bus == nil }.map { arriving($0, buses) }.max() ?? 0
+        return mix + (mixChain?.latency ?? 0)
     }
 
     var latency: TimeInterval? { baseLatency.map { $0 + effectLatency } }
 
     /// Plugins in this sink's chains that run on some of their channels only.
     var effectFits: [UUID: EffectFit] {
-        (slotChains + [mixChain]).compactMap { $0?.channelFits }.reduce(into: [:]) { $0.merge($1) { first, _ in first } }
+        (slotChains + busChains + [mixChain]).compactMap { $0?.channelFits }
+            .reduce(into: [:]) { $0.merge($1) { first, _ in first } }
     }
 
     /// The delay each node's chain adds here.
     var effectLatencies: [UUID: TimeInterval] {
         var result: [UUID: TimeInterval] = [:]
         for (slot, chain) in zip(plan.slots, slotChains) where chain != nil { result[slot.node] = chain!.latency }
+        for (bus, chain) in zip(plan.buses, busChains) where chain != nil { result[bus.node] = chain!.latency }
         if let mixChain { result[plan.sinkNode] = mixChain.latency }
         return result
     }
 
-    /// The kernel chains in place (per source slot, then after the mix) and those waiting to be freed, for tests.
-    var chainPointers: [OpaquePointer?] { slotChains.map { $0?.pointer } + [mixChain?.pointer] }
+    /// The kernel chains in place (per source slot, after the mix, then per bus) and those waiting to be freed, for
+    /// tests.
+    var chainPointers: [OpaquePointer?] { slotChains.map { $0?.pointer } + [mixChain?.pointer] + busChains.map { $0?.pointer } }
     var retiredChainCount: Int { retired.count }
 
     func status(message: String?) -> SinkStatus {
@@ -625,7 +650,7 @@ final class SinkRunner: @unchecked Sendable {
     }
 
     /// The effects in this sink's chains.
-    var effectIDs: Set<UUID> { Set((plan.slots.flatMap(\.effects) + plan.effects).map(\.id)) }
+    var effectIDs: Set<UUID> { Set(plan.allEffects.map(\.id)) }
 
     /// Reads how long rendering took since the last call: the sink's load and overloads, and each effect's cost.
     /// Returns the overloads so far and each effect's timing (cumulative, its peak since the last call).
@@ -641,7 +666,7 @@ final class SinkRunner: @unchecked Sendable {
         }
         var timings: [UUID: JKTiming] = [:]
         var fresh: [UUID: EffectCost] = [:]
-        for chain in slotChains.compactMap({ $0 }) + [mixChain].compactMap({ $0 }) {
+        for chain in (slotChains + busChains + [mixChain]).compactMap({ $0 }) {
             let units = chain.unitsByEffect
             for (effect, stageTiming) in chain.takeTimings() {
                 timings[effect] = stageTiming
@@ -896,8 +921,7 @@ final class SinkRunner: @unchecked Sendable {
         }
         for tap in taps { parts.append("\(tap.plan.name) \(Self.membership(tap.plan, tap.processes.count))") }
         for capture in plan.captures { parts.append("captures \(capture.name)") }
-        let effectCount = slotChains.compactMap { $0?.stages.compactMap { $0 }.count }.reduce(0, +)
-            + (mixChain?.stages.compactMap { $0 }.count ?? 0)
+        let effectCount = (slotChains + busChains + [mixChain]).compactMap { $0?.stages.compactMap { $0 }.count }.reduce(0, +)
         if effectCount > 0 { parts.append("\(effectCount) effect\(effectCount == 1 ? "" : "s")") }
         if let bufferFrames { parts.append("buffer \(bufferFrames) frames") }
         if let latency { parts.append(String(format: "about %.0f ms", latency * 1000)) }
@@ -908,11 +932,18 @@ final class SinkRunner: @unchecked Sendable {
         var result: [PortKey: Float] = [:]
         var inputPeaks: [Int: Float] = [:]
         for route in plan.routes {
-            // The lane: after the source's effects.
+            // The lane: after the source's effects, or the bus's.
             let peak = inputPeaks[route.lane] ?? jk_renderer_take_input_peak(renderer, UInt32(route.lane))
             inputPeaks[route.lane] = peak
             let key = PortKey(node: route.source.node, isOutput: true, channel: route.source.channel)
             result[key] = max(result[key] ?? 0, peak)
+        }
+        // What goes into each bus, before its chain.
+        for (bus, first) in zip(plan.buses, plan.busFirst) {
+            for channel in 0..<bus.channels {
+                let key = PortKey(node: bus.node, isOutput: false, channel: channel)
+                result[key] = max(result[key] ?? 0, jk_renderer_take_bus_input_peak(renderer, UInt32(first + channel)))
+            }
         }
         for channel in 0..<plan.sinkOutputChannels {
             result[PortKey(node: plan.sinkNode, isOutput: false, channel: channel)] =

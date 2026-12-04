@@ -226,8 +226,9 @@ final class SceneTests: XCTestCase {
         XCTAssertEqual(graph.calibrations, calibrations)
         XCTAssertEqual(graph.calibrationNodes(feeding: output.id).map(\.node.calibrationID), [headphones])
         let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first { $0.sinkNode == output.id })
-        XCTAssertEqual(sink.effects.first?.id, headphones, "the headphones' correction plays, with the EQ changed meanwhile")
-        XCTAssertEqual(sink.effects.first?.calibration?.customFilters, bands)
+        XCTAssertEqual(sink.buses.first?.effects.first?.id, headphones,
+                       "the headphones' correction plays, with the EQ changed meanwhile")
+        XCTAssertEqual(sink.buses.first?.effects.first?.calibration?.customFilters, bands)
 
         Scenes.apply(speakersScene, to: &graph, inventory: inventory)
         XCTAssertEqual(graph.calibrations, calibrations)

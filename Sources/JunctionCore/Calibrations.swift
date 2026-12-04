@@ -6,9 +6,10 @@ import Foundation
 // outputs 1–2 and headphones on outputs 3–4, each with its own correction. Its correction, On and Amount belong to the
 // calibration, wherever it is placed. Scenes keep where it is placed and how it is wired, never what it holds.
 //
-// The planner folds a calibration node into routes from the device to the output and runs the correction in the
-// output's chain on the channels it plays (see `Planner`). An output channel that plays a calibration plays only that
-// (see `Rules.check`). Taking a calibration node away wires the device straight to the output again, at the same level.
+// A calibration node is a processing node, like an Effects node (see EffectsNodes.swift): the planner makes it a bus
+// whose chain runs its correction, with the node's own level and mute after it, and it chains with Effects nodes on
+// the outputs' side of the device. Taking a calibration node away wires what went into it straight to the output
+// again, at the same level.
 
 /// A speaker or headphone correction placed as nodes on the canvases.
 public struct Calibration: Codable, Identifiable, Hashable, Sendable {
@@ -135,30 +136,17 @@ extension Graph {
     /// again at the same levels, and so do MIDI mappings of its On switch.
     public mutating func removeCalibration(_ id: UUID) {
         let placed = Set(nodes.filter { $0.calibrationID == id }.map(\.id))
-        cables = Self.bridging(placed, cables)
+        cables = Self.bridging(placed, cables, levels: processingLevels)
         nodes.removeAll { placed.contains($0.id) }
         for index in scenes.indices {
             let inScene = Set(scenes[index].nodes.filter { $0.calibrationID == id }.map(\.id))
-            scenes[index].cables = Self.bridging(inScene, scenes[index].cables)
+            let levels = Dictionary(scenes[index].nodes.filter(\.isProcessing).map { ($0.id, $0.gainDB) },
+                                    uniquingKeysWith: { first, _ in first })
+            scenes[index].cables = Self.bridging(inScene, scenes[index].cables, levels: levels)
             scenes[index].nodes.removeAll { inScene.contains($0.id) }
         }
         calibrations.removeAll { $0.id == id }
         pruneMIDI()
-    }
-
-    /// The cables with calibration nodes taken out: their own cables go, and each device channel that went into one
-    /// goes straight to the output channels it played, at the two cables' levels together.
-    static func bridging(_ calibrationNodes: Set<UUID>, _ cables: [Cable]) -> [Cable] {
-        guard !calibrationNodes.isEmpty else { return cables }
-        var result = cables.filter { !calibrationNodes.contains($0.from.node) && !calibrationNodes.contains($0.to.node) }
-        for out in cables where calibrationNodes.contains(out.from.node) && !calibrationNodes.contains(out.to.node) {
-            for feed in cables where feed.to == out.from && !calibrationNodes.contains(feed.from.node) {
-                guard !result.contains(where: { $0.from == feed.from && $0.to == out.to }) else { continue }
-                result.append(Cable(id: combinedID(feed.id, out.id), from: feed.from, to: out.to,
-                                    gainDB: combinedLevel(feed.gainDB, out.gainDB)))
-            }
-        }
-        return result
     }
 
     /// Two cables' levels as one: added in dB (multiplied), silent when either is.

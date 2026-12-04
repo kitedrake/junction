@@ -137,7 +137,7 @@ public enum Mixer {
     /// The cables a strip's pan balances: a source's cables into the device's channels 1 and 2, or an output's cables
     /// arriving at its own channels 1 and 2 (from the device or a calibration). Nil unless there are some on both sides.
     public static func panCables(_ node: UUID, graph: Graph) -> (left: [Cable], right: [Cable])? {
-        guard let target = graph.node(node), !target.isCalibration, let canvas = target.canvas,
+        guard let target = graph.node(node), !target.isProcessing, let canvas = target.canvas,
               let device = graph.deviceNode(canvas), device.id != node else { return nil }
         let cables: [Cable]
         if graph.cables.contains(where: { $0.from.node == node && $0.to.node == device.id }) {
@@ -215,17 +215,14 @@ public enum Mixer {
             var heard: [(PortRef, Double)] = []
             for port in monitor.listening {
                 guard let node = graph.node(port.node), node.canvas == monitor.device else { continue }
-                if role(of: node, device: device, graph: graph, info: info) == .output {
+                if node.isProcessing {
+                    // What goes through it on that channel, before its level and effects.
+                    heard += graph.origins(of: port).map { ($0.port, $0.gainDB) }
+                } else if role(of: node, device: device, graph: graph, info: info) == .output {
                     guard !node.isMuted else { continue }
-                    for cable in graph.cables where cable.to == port {
-                        if cable.from.node == device.id {
-                            heard.append((cable.from, cable.gainDB + node.gainDB))
-                        } else if graph.node(cable.from.node)?.isCalibration == true {
-                            // Through a calibration: the device channels going into it (heard without its correction).
-                            for feed in graph.cables where feed.to == cable.from && feed.from.node == device.id {
-                                heard.append((feed.from, Graph.combinedLevel(feed.gainDB, cable.gainDB) + node.gainDB))
-                            }
-                        }
+                    // The device channels arriving, through Effects and calibration nodes too (heard without them).
+                    for origin in graph.origins(of: port) where origin.port.node == device.id {
+                        heard.append((origin.port, origin.gainDB + node.gainDB))
                     }
                 } else if port.channel < info.ports(node).outputs {
                     heard.append((port, 0))
@@ -237,10 +234,16 @@ public enum Mixer {
                 pairs = heard.enumerated().map { ($0.element.0, $0.offset % channels, $0.element.1) }
             }
         } else {
+            // Each source at its send, also when it plays into the device through Effects nodes (heard without them).
             for cable in graph.cables where cable.to.node == device.id {
-                let send = monitor.send(cable.from.node)
-                guard send.isOn, graph.node(cable.from.node)?.canvas == monitor.device else { continue }
-                pairs.append((cable.from, cable.to.channel % channels, cable.gainDB + send.gainDB))
+                let heard: [(port: PortRef, gainDB: Double)] = graph.node(cable.from.node)?.isProcessing == true
+                    ? graph.origins(of: cable.from).map { ($0.port, Graph.combinedLevel($0.gainDB, cable.gainDB)) }
+                    : [(cable.from, cable.gainDB)]
+                for (port, level) in heard {
+                    let send = monitor.send(port.node)
+                    guard send.isOn, graph.node(port.node)?.canvas == monitor.device else { continue }
+                    pairs.append((port, cable.to.channel % channels, level + send.gainDB))
+                }
             }
         }
         guard !pairs.isEmpty else { return nil }
