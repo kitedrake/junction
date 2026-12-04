@@ -177,7 +177,7 @@ private struct StripEffects: View {
             HStack(spacing: 4) {
                 Image(systemName: "tuningfork").font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(off ? Color.secondary : .green)
-                Text(calibration.name).lineLimit(1).strikethrough(off)
+                Text(calibration.name).lineLimit(1).minimumScaleFactor(0.8).strikethrough(off)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.tertiary)
             }
@@ -209,7 +209,7 @@ private struct InsertBox: View {
             } label: {
                 HStack(spacing: 3) {
                     Image(systemName: "fx").font(.system(size: 8, weight: .semibold))
-                    Text(title).lineLimit(1)
+                    Text(title).lineLimit(1).minimumScaleFactor(0.8)
                     Spacer(minLength: 0)
                     if effects.isMuted {
                         Image(systemName: "speaker.slash.fill").font(.system(size: 8)).foregroundStyle(.red)
@@ -242,7 +242,7 @@ private struct InsertBox: View {
         } label: {
             HStack(spacing: 4) {
                 Circle().fill(effect.bypass ? Color.secondary.opacity(0.4) : .green).frame(width: 6, height: 6)
-                Text(effect.title).lineLimit(1).strikethrough(effect.bypass)
+                Text(effect.title).lineLimit(1).minimumScaleFactor(0.8).strikethrough(effect.bypass)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 10))
