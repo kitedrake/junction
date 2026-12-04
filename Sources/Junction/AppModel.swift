@@ -1104,18 +1104,18 @@ final class AppModel {
 
     // MARK: Zoom and pan
 
-    /// The shown canvas's zoom and scroll position. Setting it keeps the canvas within reach.
+    /// The shown canvas's zoom and scroll position. Setting it keeps the nodes within reach.
     var viewport: CanvasViewport {
         get { canvas.flatMap { viewports[$0] } ?? CanvasViewport() }
         set {
             guard let canvas else { return }
-            let clamped = newValue.clamped(content: canvasContentSize, viewSize: canvasViewSize)
+            let clamped = newValue.clamped(keeping: CanvasGeometry.bounds(of: canvasNodes, info: info), viewSize: canvasViewSize)
             if viewports[canvas] != clamped { viewports[canvas] = clamped }
         }
     }
 
     /// The shown canvas's drawing area.
-    var canvasContentSize: CGSize { CanvasGeometry.contentSize(of: canvasNodes, info: info) }
+    var canvasContentRect: CGRect { CanvasGeometry.contentRect(of: canvasNodes, info: info) }
 
     private var viewCenter: CGPoint { CGPoint(x: canvasViewSize.width / 2, y: canvasViewSize.height / 2) }
 
@@ -1396,8 +1396,8 @@ final class AppModel {
         edit(positions.count == 1 ? "Move" : "Move Nodes", coalescing: "move") { graph in
             for index in graph.nodes.indices {
                 guard let point = positions[graph.nodes[index].id] else { continue }
-                graph.nodes[index].x = max(0, point.x)
-                graph.nodes[index].y = max(0, point.y)
+                graph.nodes[index].x = point.x
+                graph.nodes[index].y = point.y
             }
         }
     }

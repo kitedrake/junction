@@ -133,7 +133,7 @@ static float *FindChannel(const AudioBufferList *list, uint32_t channel, uint32_
 OSStatus jk_measure_ioproc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input,
                            const AudioTimeStamp *inputTime, AudioBufferList *output, const AudioTimeStamp *outputTime,
                            void *clientData) {
-    (void)device; (void)now; (void)inputTime;
+    (void)device; (void)inputTime;
     JKMeasure *m = clientData;
     uint32_t frames = 0;
     if (output) {
@@ -152,7 +152,7 @@ OSStatus jk_measure_ioproc(AudioObjectID device, const AudioTimeStamp *now, cons
     uint32_t micStride = 1, micFrames = 0;
     if (m->converter) {
         uint32_t count = frames > JK_MAX_FRAMES ? JK_MAX_FRAMES : frames;
-        jk_converter_read(m->converter, m->scratch, JK_MAX_FRAMES, count, outputTime);
+        jk_converter_read(m->converter, m->scratch, JK_MAX_FRAMES, count, now, outputTime);
         if (m->micChannel < jk_converter_channels(m->converter)) {
             mic = m->scratch + (size_t)m->micChannel * JK_MAX_FRAMES;
             micFrames = count;

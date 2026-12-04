@@ -14,6 +14,12 @@ final class ConverterTests: XCTestCase {
         var writeFrames = 512
         var readFrames = 512
         var channels = 1
+        /// The most each IOProc is called late (the thread waking up late), in seconds: the source's time stamps stay
+        /// on its clock, the sink's `now` is when it really runs.
+        var lateWrites = 0.0
+        var lateReads = 0.0
+        /// The sink's safety offset: its output time is this many frames plus one buffer after its IO cycle.
+        var safetyOffset = 24
     }
 
     struct Run {
@@ -37,8 +43,16 @@ final class ConverterTests: XCTestCase {
         return time
     }
 
+    /// A repeatable fraction in 0..<1 for the nth IO cycle.
+    static func jitter(_ n: Int, _ salt: Double) -> Double {
+        let x = sin(Double(n) * 12.9898 + salt) * 43758.5453
+        return x - x.rounded(.down)
+    }
+
     /// Runs `seconds` of both clocks. `signal(n, channel)` is the source's nth frame; `writing(t)` and `reading(t)`
-    /// say whether each side runs at time t (a stalled device doesn't call its IOProc; its clock goes on).
+    /// say whether each side runs at time t (a stalled device doesn't call its IOProc; its clock goes on). The sink
+    /// reads with the time stamps Core Audio gives an IOProc: `now`, and an output time a buffer and the safety offset
+    /// after its IO cycle.
     static func run(_ converter: OpaquePointer, _ clocks: Clocks, seconds: Double, from start: Double = 0,
                     signal: (Int, Int) -> Float, writing: (Double) -> Bool = { _ in true },
                     reading: (Double) -> Bool = { _ in true }) -> Run {
@@ -55,7 +69,9 @@ final class ConverterTests: XCTestCase {
         while true {
             // A device calls its IOProc once a whole buffer has been captured; the time stamp is its first frame's.
             let writeTime = Double((nextWrite + 1) * clocks.writeFrames) / realInputRate
-            let readTime = Double(nextRead * clocks.readFrames) / clocks.outputRate
+                + clocks.lateWrites * jitter(nextWrite, 1)
+            let cycle = Double(nextRead * clocks.readFrames) / clocks.outputRate
+            let readTime = cycle + clocks.lateReads * jitter(nextRead, 2)
             if min(writeTime, readTime) >= start + seconds { break }
             if writeTime <= readTime {
                 if writing(writeTime) {
@@ -68,9 +84,12 @@ final class ConverterTests: XCTestCase {
                 }
                 nextWrite += 1
             } else {
-                var time = stamp(sample: Double(nextRead * clocks.readFrames), seconds: readTime)
+                var now = stamp(sample: (readTime * clocks.outputRate).rounded(.down), seconds: readTime)
+                let ahead = clocks.readFrames + clocks.safetyOffset
+                var time = stamp(sample: Double(nextRead * clocks.readFrames + ahead),
+                                 seconds: cycle + Double(ahead) / clocks.outputRate)
                 if reading(readTime) {
-                    jk_converter_read(converter, output, UInt32(clocks.readFrames), UInt32(clocks.readFrames), &time)
+                    jk_converter_read(converter, output, UInt32(clocks.readFrames), UInt32(clocks.readFrames), &now, &time)
                     result.output.append(contentsOf: UnsafeBufferPointer(start: output, count: clocks.readFrames))
                     result.fills.append((readTime, jk_converter_fill(converter)))
                 }
@@ -192,6 +211,29 @@ final class ConverterTests: XCTestCase {
         XCTAssertEqual(jk_converter_underrun_count(slow), 0)
     }
 
+    /// Core Audio gives the sink's IOProc an output time a buffer or more ahead of now. Counting frames from that time
+    /// once steered the ring a write too low: at rates that drift past each other (48 kHz into 44.1 kHz) reads kept
+    /// landing just before a write and ran dry, many times a second, while 88.2 kHz into 44.1 kHz (reads always at the
+    /// same point between writes) played on. Neither may run dry, also with IOProcs waking up to 0.5 ms late.
+    func testReadsJustBeforeAWriteDontRunDry() throws {
+        let cases: [(input: Double, output: Double, write: Int, read: Int)] = [
+            (48000, 44100, 512, 512), (88200, 44100, 512, 512), (48000, 44100, 256, 512), (48000, 44100, 512, 128),
+            (44100, 48000, 512, 512), (96000, 44100, 1024, 64), (48000, 44100, 32, 1024),
+        ]
+        for late in [0.0, 0.0005] {
+            for setup in cases {
+                let converter = try XCTUnwrap(jk_converter_create(1, setup.input, setup.output))
+                defer { jk_converter_destroy(converter) }
+                let clocks = Clocks(inputRate: setup.input, outputRate: setup.output, drift: 0.00002,
+                                    writeFrames: setup.write, readFrames: setup.read, lateWrites: late, lateReads: late)
+                _ = Self.run(converter, clocks, seconds: 30) { n, _ in Float(sin(Double(n) * 0.05)) }
+                let name = "\(setup.input) → \(setup.output), writes of \(setup.write), reads of \(setup.read), late \(late)"
+                XCTAssertEqual(jk_converter_underrun_count(converter), 0, name)
+                XCTAssertEqual(jk_converter_overrun_count(converter), 0, name)
+            }
+        }
+    }
+
     /// The largest step between neighbouring output samples.
     static func largestStep(_ samples: [Float]) -> Float {
         zip(samples, samples.dropFirst()).map { abs($1 - $0) }.max() ?? 0
@@ -259,14 +301,14 @@ final class ConverterTests: XCTestCase {
             list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)  // a stream with no data: silence
             jk_converter_write(converter, list.unsafePointer, &time)
             output.initialize(repeating: 9, count: Int(big) * 3)
-            jk_converter_read(converter, output, big, big, &time)
+            jk_converter_read(converter, output, big, big, &time, &time)
             for c in 0..<3 {
                 for f in Int(JK_MAX_FRAMES)..<Int(big) { XCTAssertEqual(output[c * Int(big) + f], 0) }
             }
             XCTAssertLessThanOrEqual((0..<Int(big) * 3).map { abs(output[$0]) }.max() ?? 0, 0.26)
         }
         jk_converter_write(converter, nil, nil)
-        jk_converter_read(converter, output, big, 0, nil)
+        jk_converter_read(converter, output, big, 0, nil, nil)
         XCTAssertNil(jk_converter_create(0, 48000, 44100))
         XCTAssertNil(jk_converter_create(2, 0, 44100))
     }

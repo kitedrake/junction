@@ -264,7 +264,8 @@ static double CapturedSinceWrite(const JKConverter *c, const AudioTimeStamp *now
     return frames < 0 ? 0 : (frames > block ? block : frames);
 }
 
-void jk_converter_read(JKConverter *c, float *output, uint32_t stride, uint32_t frames, const AudioTimeStamp *time) {
+void jk_converter_read(JKConverter *c, float *output, uint32_t stride, uint32_t frames, const AudioTimeStamp *now,
+                       const AudioTimeStamp *time) {
     for (uint32_t ch = 0; ch < c->channels; ch++) memset(output + (size_t)ch * stride, 0, sizeof(float) * frames);
     if (frames == 0) return;
     if (frames > JK_MAX_FRAMES) frames = JK_MAX_FRAMES;
@@ -278,7 +279,9 @@ void jk_converter_read(JKConverter *c, float *output, uint32_t stride, uint32_t 
     uint64_t written = atomic_load_explicit(&c->written, memory_order_acquire);
     double inputRate = Double(atomic_load_explicit(&c->producerRate, memory_order_relaxed));
     if (!(inputRate > 0)) inputRate = c->inputRate;
-    double captured = CapturedSinceWrite(c, time, inputRate);
+    // Now, not the output time: that lies a buffer or more ahead, and counting frames the source hasn't captured yet
+    // would steer the ring a write too low, so reads that land just before a write run dry.
+    double captured = CapturedSinceWrite(c, now, inputRate);
     double fill = (double)(written - c->position);
     atomic_store_explicit(&c->fillBits, Bits64(fill + captured), memory_order_relaxed);
     int full = atomic_load_explicit(&c->full, memory_order_acquire) != 0;

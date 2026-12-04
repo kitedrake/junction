@@ -399,17 +399,17 @@ int jk_renderer_set_captures(JKRenderer *r, JKCapture *const *captures, uint32_t
 }
 
 static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferList *output,
-                       const AudioTimeStamp *outputTime);
+                       const AudioTimeStamp *now, const AudioTimeStamp *outputTime);
 
 OSStatus jk_renderer_ioproc(AudioObjectID device, const AudioTimeStamp *now, const AudioBufferList *input,
                             const AudioTimeStamp *inputTime, AudioBufferList *output, const AudioTimeStamp *outputTime,
                             void *clientData) {
-    (void)device; (void)now; (void)inputTime;
+    (void)device; (void)inputTime;
     JKRenderer *r = clientData;
     if (!r) return noErr;
     atomic_fetch_add(&r->cycles, 1);  // sequentially consistent: see jk_renderer_swap_chain
     uint64_t start = mach_absolute_time();
-    uint32_t frames = Render(r, input, output, outputTime);
+    uint32_t frames = Render(r, input, output, now, outputTime);
     uint64_t ticks = mach_absolute_time() - start;
     if (frames > 0 && r->sampleRate > 0) {
         float load = jk_load(ticks, r->secondsPerTick, frames, r->sampleRate);
@@ -554,7 +554,7 @@ static void ProcessBuses(JKRenderer *r, uint32_t frames, uint32_t availableInput
 }
 
 static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferList *output,
-                       const AudioTimeStamp *outputTime) {
+                       const AudioTimeStamp *now, const AudioTimeStamp *outputTime) {
 
     uint32_t frames = UINT32_MAX;
     uint32_t outputCount = 0;
@@ -601,7 +601,7 @@ static uint32_t Render(JKRenderer *r, const AudioBufferList *input, AudioBufferL
     for (uint32_t i = 0, channel = r->inputChannels; i < r->converterCount; i++) {
         JKConverter *converter = r->converters[i];
         float *audio = r->converted + (size_t)(channel - r->inputChannels) * JK_MAX_FRAMES;
-        if (convertible) jk_converter_read(converter, audio, JK_MAX_FRAMES, frames, outputTime);
+        if (convertible) jk_converter_read(converter, audio, JK_MAX_FRAMES, frames, now, outputTime);
         for (uint32_t c = 0; c < jk_converter_channels(converter); c++, channel++) {
             r->inputs[channel] = convertible ? audio + (size_t)c * JK_MAX_FRAMES : NULL;
             r->inputStrides[channel] = 1;

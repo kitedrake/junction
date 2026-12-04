@@ -310,7 +310,7 @@ enum CommandLineTool {
             list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 441 * 4, mData: block)
             for _ in 0..<20 {
                 jk_converter_write(converter, list.unsafePointer, nil)
-                jk_converter_read(converter, converted, 480, 480, nil)
+                jk_converter_read(converter, converted, 480, 480, nil, nil)
             }
             check(abs(converted[479] - 0.5) < 1e-3 && jk_converter_underrun_count(converter) == 0, "kernel converts 44.1 to 48 kHz")
             jk_converter_destroy(converter)
@@ -486,7 +486,7 @@ enum CommandLineTool {
             jcap_write(region.base, 0, &samples, 2, 512, time)
             time += 512
             jk_capture_pump(capture)
-            output.withUnsafeMutableBufferPointer { jk_converter_read(converter, $0.baseAddress!, 512, 512, nil) }
+            output.withUnsafeMutableBufferPointer { jk_converter_read(converter, $0.baseAddress!, 512, 512, nil, nil) }
             if cycle > 80 { peak = max(peak, output.map(abs).max() ?? 0) }
         }
         return abs(peak - 0.25) < 0.01

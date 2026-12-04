@@ -269,7 +269,8 @@ bottom of the canvas.
   to 100 %, and **Zoom to Fit** (⌥⌘0) shows every item. Names and labels stay sharp at every zoom; while you pinch or
   ⌘-scroll they soften a little and sharpen again as soon as you stop.
 - **Move around** by scrolling, or by dragging empty canvas. To draw a selection box instead, hold ⌘ (or ⇧ to add to
-  the selection) while you drag.
+  the selection) while you drag. The canvas has no edge: you can drag items anywhere, in every direction, and
+  scrolling only stops before your items would leave the view entirely.
 - The **minimap** in the bottom right corner shows the whole canvas and frames the part you're looking at. Click or
   drag in it to move there; its buttons zoom out, back to actual size (the percentage), in, and to fit. **View ›
   Hide Minimap** puts it away.

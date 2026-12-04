@@ -98,9 +98,9 @@ public enum CanvasGeometry {
         return best?.0
     }
 
-    /// Where a node dropped at a point goes: its title under the pointer.
+    /// Where a node dropped at a point goes: its title under the pointer (anywhere: the canvas has no edge).
     public static func dropOrigin(_ point: CGPoint) -> CGPoint {
-        CGPoint(x: max(0, point.x - 30), y: max(0, point.y - CanvasMetrics.header / 2))
+        CGPoint(x: point.x - 30, y: point.y - CanvasMetrics.header / 2)
     }
 
     /// The area the nodes take up, nil for none.
@@ -108,10 +108,12 @@ public enum CanvasGeometry {
         nodes.map { CanvasMetrics.frame($0, info.ports($0)) }.reduce(nil) { $0?.union($1) ?? $1 }
     }
 
-    /// The size of a canvas's drawing area: at least 1800 × 1200, with room to the right of and below the nodes.
-    public static func contentSize(of nodes: [Node], info: NodeInfo) -> CGSize {
-        let used = bounds(of: nodes, info: info) ?? .zero
-        return CGSize(width: max(1800, used.maxX + 400), height: max(1200, used.maxY + 300))
+    /// A canvas's drawing area: the nodes with room all round them, and at least 0, 0 to 1800 × 1200. Nodes may sit
+    /// anywhere, above and left of 0, 0 too.
+    public static func contentRect(of nodes: [Node], info: NodeInfo) -> CGRect {
+        let base = CGRect(x: 0, y: 0, width: 1800, height: 1200)
+        guard let used = bounds(of: nodes, info: info) else { return base }
+        return base.union(used.insetBy(dx: -400, dy: -300))
     }
 }
 
@@ -176,15 +178,18 @@ public struct CanvasViewport: Equatable, Sendable {
                                                      y: content.y - viewSize.height / 2 / scale))
     }
 
-    /// Kept near the canvas: at most `margin` points of empty space beyond the drawing area on any side. When the whole
-    /// canvas fits in the view it can sit anywhere inside it.
-    public func clamped(content: CGSize, viewSize: CGSize, margin: Double = 120) -> CanvasViewport {
-        func clamp(_ value: Double, _ content: Double, _ view: Double) -> Double {
-            let low = -margin, high = content + margin - view / scale
-            return high >= low ? min(high, max(low, value)) : min(low, max(high, value))
+    /// Kept within reach of the nodes (`nodes`, the area they take up): scrolled at most so far that `keep` points of
+    /// that area (on screen) stay in view on any side. The canvas has no edge of its own, but its nodes can't be lost.
+    /// A canvas without nodes scrolls anywhere.
+    public func clamped(keeping nodes: CGRect?, viewSize: CGSize, keep: Double = 80) -> CanvasViewport {
+        guard let nodes, viewSize.width > 0, viewSize.height > 0 else { return self }
+        func clamp(_ value: Double, _ low: Double, _ high: Double, _ view: Double) -> Double {
+            let part = min(keep / scale, high - low)
+            let lowest = low + part - view / scale, highest = high - part
+            return highest >= lowest ? min(highest, max(lowest, value)) : highest
         }
-        return CanvasViewport(scale: scale, origin: CGPoint(x: clamp(origin.x, content.width, viewSize.width),
-                                                            y: clamp(origin.y, content.height, viewSize.height)))
+        return CanvasViewport(scale: scale, origin: CGPoint(x: clamp(origin.x, nodes.minX, nodes.maxX, viewSize.width),
+                                                            y: clamp(origin.y, nodes.minY, nodes.maxY, viewSize.height)))
     }
 
     /// Zoom to Fit: the whole rectangle in view with a margin, centred, never larger than actual size.

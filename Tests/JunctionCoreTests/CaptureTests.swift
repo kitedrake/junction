@@ -84,7 +84,7 @@ final class CaptureTests: XCTestCase {
                 time += 256
             }
             jk_capture_pump(capture)
-            output.withUnsafeMutableBufferPointer { jk_converter_read(converter, $0.baseAddress!, 512, 512, nil) }
+            output.withUnsafeMutableBufferPointer { jk_converter_read(converter, $0.baseAddress!, 512, 512, nil, nil) }
             if cycle > 150 { heard = max(heard, output.map(abs).max() ?? 0) }
         }
         XCTAssertGreaterThan(jk_capture_frame_count(capture), 190 * 512, "frames reach the converter")

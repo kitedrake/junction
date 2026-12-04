@@ -72,16 +72,22 @@ final class CanvasNavigationTests: XCTestCase {
         XCTAssertEqual(moved.scale, 2)
     }
 
-    func testClampingKeepsTheCanvasInReach() {
-        let content = CGSize(width: 1800, height: 1200), view = CGSize(width: 800, height: 600)
-        let far = CanvasViewport(origin: CGPoint(x: -5000, y: 9000)).clamped(content: content, viewSize: view)
-        assertEqual(far.origin, CGPoint(x: -120, y: 1200 + 120 - 600))
-        // Zoomed far out the whole canvas fits: it may sit anywhere inside the view, so zooming out doesn't jump.
-        let out = CanvasViewport(scale: 0.25, origin: CGPoint(x: -500, y: -300))
-        let clamped = out.clamped(content: content, viewSize: view)
-        assertEqual(clamped.origin, out.origin)
-        let tooFar = CanvasViewport(scale: 0.25, origin: CGPoint(x: -3000, y: 0)).clamped(content: content, viewSize: view)
-        XCTAssertEqual(tooFar.origin.x, 1800 + 120 - 800 / 0.25)
+    func testTheCanvasHasNoEdgeButItsNodesStayInReach() {
+        let nodes = CGRect(x: 100, y: 100, width: 600, height: 400), view = CGSize(width: 800, height: 600)
+        // Left of and above 0, 0 is canvas too.
+        let past = CanvasViewport(origin: CGPoint(x: -300, y: -250))
+        assertEqual(past.clamped(keeping: nodes, viewSize: view).origin, past.origin)
+        // Scrolled away as far as it goes, 80 points (on screen) of the nodes' area stay in view.
+        let far = CanvasViewport(origin: CGPoint(x: -5000, y: 9000)).clamped(keeping: nodes, viewSize: view)
+        assertEqual(far.origin, CGPoint(x: 100 + 80 - 800, y: 500 - 80))
+        let zoomed = CanvasViewport(scale: 2, origin: CGPoint(x: 5000, y: -5000)).clamped(keeping: nodes, viewSize: view)
+        assertEqual(zoomed.origin, CGPoint(x: 700 - 40, y: 100 + 40 - 600 / 2))
+        // Zoomed far out, the nodes may sit anywhere in the view, so zooming out doesn't jump.
+        let out = CanvasViewport(scale: 0.25, origin: CGPoint(x: -1500, y: -900))
+        assertEqual(out.clamped(keeping: nodes, viewSize: view).origin, out.origin)
+        // Without nodes it scrolls anywhere.
+        let empty = CanvasViewport(origin: CGPoint(x: -5000, y: 9000))
+        assertEqual(empty.clamped(keeping: nil, viewSize: view).origin, empty.origin)
     }
 
     func testZoomToFitShowsEveryNode() {
@@ -156,12 +162,17 @@ final class CanvasNavigationTests: XCTestCase {
 
     func testDropPutsTheTitleUnderThePointer() {
         assertEqual(CanvasGeometry.dropOrigin(CGPoint(x: 500, y: 300)), CGPoint(x: 470, y: 300 - CanvasMetrics.header / 2))
-        assertEqual(CanvasGeometry.dropOrigin(CGPoint(x: 5, y: 5)), .zero, "never off the top-left edge")
+        assertEqual(CanvasGeometry.dropOrigin(CGPoint(x: 5, y: 5)), CGPoint(x: -25, y: 5 - CanvasMetrics.header / 2),
+                    "the canvas has no top-left edge")
         let info = NodeInfo(graph: sample().graph, inventory: Demo.inventory)
-        XCTAssertEqual(CanvasGeometry.contentSize(of: [], info: info), CGSize(width: 1800, height: 1200))
+        XCTAssertEqual(CanvasGeometry.contentRect(of: [], info: info), CGRect(x: 0, y: 0, width: 1800, height: 1200))
         let far = Node(kind: .defaultOutput, x: 2000, y: 1500, canvas: Demo.streamMix.id)
-        let size = CanvasGeometry.contentSize(of: [far], info: info)
-        XCTAssertEqual(size.width, 2000 + CanvasMetrics.nodeWidth + 400)
+        let rect = CanvasGeometry.contentRect(of: [far], info: info)
+        XCTAssertEqual(rect.minX, 0)
+        XCTAssertEqual(rect.maxX, 2000 + CanvasMetrics.nodeWidth + 400)
+        // Room above and left of a node there too.
+        let up = Node(kind: .defaultOutput, x: -900, y: -500, canvas: Demo.streamMix.id)
+        assertEqual(CanvasGeometry.contentRect(of: [up], info: info).origin, CGPoint(x: -1300, y: -800))
     }
 
     // MARK: Dropping a node onto a cable

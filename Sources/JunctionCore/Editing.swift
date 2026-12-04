@@ -177,8 +177,8 @@ public enum Editing {
             var copy = node
             copy.id = UUID()
             copy.canvas = canvas
-            copy.x = max(0, node.x + offset)
-            copy.y = max(0, node.y + offset)
+            copy.x = node.x + offset
+            copy.y = node.y + offset
             for index in copy.effects.indices { copy.effects[index].id = UUID() }  // its own units, not the original's
             ids[node.id] = copy.id
             graph.nodes.append(copy)
@@ -649,6 +649,6 @@ public final class NodeDrag {
     }
 
     private func place(_ origin: CGPoint) -> CGPoint {
-        CGPoint(x: max(0, origin.x + offset.width), y: max(0, origin.y + offset.height))
+        CGPoint(x: origin.x + offset.width, y: origin.y + offset.height)
     }
 }

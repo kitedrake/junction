@@ -63,10 +63,12 @@ OSStatus jk_converter_ioproc(AudioObjectID device, const AudioTimeStamp *_Nonnul
                              void *_Nullable clientData);
 
 /// Consumer side: renders `frames` frames at the output rate into `output`, channel c starting at
-/// `output + c * stride`. `time` is the sink's output time stamp. Gives silence (faded, never a click) while the ring
-/// fills after a start, an underrun or an overrun. At most JK_MAX_FRAMES frames are rendered; the rest is silence.
+/// `output + c * stride`. `now` is the IO cycle's current time (the IOProc's `inNow`): its host time says how much the
+/// source has captured since its last write. `time` is the sink's output time stamp, which measures the sink's clock.
+/// Gives silence (faded, never a click) while the ring fills after a start, an underrun or an overrun. At most
+/// JK_MAX_FRAMES frames are rendered; the rest is silence.
 void jk_converter_read(JKConverter *_Nonnull converter, float *_Nonnull output, uint32_t stride, uint32_t frames,
-                       const AudioTimeStamp *_Nullable time);
+                       const AudioTimeStamp *_Nullable now, const AudioTimeStamp *_Nullable time);
 
 /// Input frames waiting in the ring (including the filter's window) as of the last read, plus what the source device
 /// has captured since its last write (so the level doesn't saw up and down with each write).

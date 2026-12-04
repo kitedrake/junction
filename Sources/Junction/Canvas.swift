@@ -110,7 +110,7 @@ struct CanvasView: View {
 
     var body: some View {
         let info = model.info
-        let size = model.canvasContentSize
+        let world = model.canvasContentRect
         let viewport = model.viewport
         GridBackground(viewport: viewport)
             .contentShape(Rectangle())
@@ -143,12 +143,16 @@ struct CanvasView: View {
                 Button("Actual Size") { model.zoomToActualSize() }
             }
             .overlay(alignment: .topLeading) {
-                content(info: info)
-                    .frame(width: size.width, height: size.height, alignment: .topLeading)
+                // The layer's own coordinates are the canvas's (nodes may sit above and left of 0, 0): its top-left
+                // corner is the drawing area's.
+                content(info: info, world: world)
                     .coordinateSpace(.named("canvas"))
+                    .offset(x: -world.minX, y: -world.minY)
+                    .frame(width: world.width, height: world.height, alignment: .topLeading)
                     // Text drawn sharp for the zoom (see CanvasText.swift), and the layer on whole screen pixels.
                     .canvasZoom(viewport.scale, textZoom: heldTextZoom ?? viewport.scale, screenScale: displayScale)
-                    .offset(x: onPixels(-viewport.origin.x * viewport.scale), y: onPixels(-viewport.origin.y * viewport.scale))
+                    .offset(x: onPixels((world.minX - viewport.origin.x) * viewport.scale),
+                            y: onPixels((world.minY - viewport.origin.y) * viewport.scale))
             }
             .background {
                 CanvasEventCatcher(
@@ -226,9 +230,11 @@ struct CanvasView: View {
     }
 
     /// The zoomed layer: cables, nodes and the drag box, in canvas coordinates.
-    private func content(info: NodeInfo) -> some View {
+    private func content(info: NodeInfo, world: CGRect) -> some View {
         ZStack(alignment: .topLeading) {
-            CableLayer(wire: wire)
+            CableLayer(wire: wire, world: world)
+                .frame(width: world.width, height: world.height)
+                .offset(x: world.minX, y: world.minY)
                 .allowsHitTesting(false)
             CableAccessibilityLayer()
             ForEach(model.canvasNodes) { node in
@@ -615,6 +621,8 @@ private struct NodePlacement: ViewModifier {
 struct CableLayer: View {
     @Environment(AppModel.self) private var model
     let wire: PendingWire?
+    /// The drawing area, in canvas points: the layer covers it, so cables above and left of 0, 0 show too.
+    let world: CGRect
 
     var body: some View {
         let drag = model.nodeDrag
@@ -627,7 +635,9 @@ struct CableLayer: View {
         let plan = model.plan
         let selected = model.selection?.cableIDs ?? []
         let meters = model.meters
+        let world = world
         Canvas { context, _ in
+            context.translateBy(x: -world.minX, y: -world.minY)
             for cable in cables {
                 guard let from = graph.node(cable.from.node), let to = graph.node(cable.to.node) else { continue }
                 let a = NodeLayout.outputPoint(from, cable.from.channel)

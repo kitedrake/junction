@@ -106,8 +106,9 @@ without your voice chat, step by step.
   a **headphone monitor** per device with its own levels, and solo/listen on any strip or port that doesn't change the
   device's mix.
 - **Navigation**: zoom about the pointer with a pinch or ⌘-scroll, or with ⌘+, ⌘−, ⌘0 (actual size) and ⌥⌘0 (fit);
-  scroll or drag empty canvas to move around. A minimap shows the whole canvas and where you are; click it to go
-  there.
+  scroll or drag empty canvas to move around; the canvas has no edge (nodes can go anywhere, and scrolling stops
+  only before the last of them would leave the view). A minimap shows the whole canvas and where you are; click it to
+  go there.
 - **Keyboard and VoiceOver**: nodes, channels, cables and meters have VoiceOver labels and values. To connect from
   the keyboard, select a node, press → or ← to reach its channels, press Return, pick the other channel from the list
   and press Return.
@@ -366,7 +367,8 @@ Three parts (five with the helpers):
    single-producer, single-consumer ring; the sink's IOProc reads it through a 64-tap polyphase windowed-sinc
    resampler (Kaiser window, 256 interpolated phases, passband to 91 % of the lower Nyquist frequency). The ratio
    follows both clocks' rates, measured from their IO time stamps, and is nudged by at most 0.25 % to hold the ring at
-   its target fill; underruns and overruns fade out and back in over 64 frames instead of clicking. The converter's
+   its target fill, counted at the sink's current time (`inNow`, not its output time, which lies a buffer ahead);
+   underruns and overruns fade out and back in over 64 frames instead of clicking. The converter's
    buffering and filter delay (32 input frames) count in the sink's delay estimate. Gain and mute changes don't
    rebuild anything; adding or removing cables rebuilds only the sinks they touch. Each IO cycle runs the source
    slots, then each bus in order (its lanes cleared, its routes mixed with their glide, its chain, peaks before and
