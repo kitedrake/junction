@@ -1,5 +1,5 @@
 // Draws the Junction app icon as an Icon Composer document with a light and a dark version (icon/AppIcon.icon): two
-// cables meeting at a node and leaving as one, into a plug. Run by icon/make-icns.sh, which compiles it.
+// cables joining into one that ends in a jack plug. Run by icon/make-icns.sh, which compiles it.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -113,22 +113,26 @@ func writeIcon(colour: (CGContext) -> Void, outlines: (CGContext, CGColor) -> Vo
 }
 
 // MARK: Symbol
+
 let accent = rgb(0x2563eb)  // blue
 
-// Two cables come in from the left and meet at a node, then leave to the right as one, into a plug.
-let plug = roundedRect(66, 36, 22, 28, 4)
-let node = circle(44, 50, 11)
+// Two cables come in from the left and join into one, which ends in a jack plug: a Y audio cable. Only the plug's
+// grip is in colour.
+let grip = roundedRect(50, 42.5, 22, 15, 4)
 
 writeIcon(colour: { cg in
-    fill(cg, plug, accent)
-    fill(cg, node, accent)
+    fill(cg, grip, accent)
 }, outlines: { cg, ink in
     let cables = CGMutablePath()
     for y: CGFloat in [30, 70] {
-        cables.move(to: CGPoint(x: 10, y: y))
-        cables.addCurve(to: CGPoint(x: 44, y: 50), control1: CGPoint(x: 28, y: y), control2: CGPoint(x: 31, y: 50))
+        cables.move(to: CGPoint(x: 8, y: y))
+        cables.addCurve(to: CGPoint(x: 36, y: 50), control1: CGPoint(x: 26, y: y), control2: CGPoint(x: 22, y: 50))
     }
-    cables.addPath(lines([44, 50, 66, 50], [88, 50, 94, 50]))
+    cables.addPath(lines([36, 50, 50, 50]))
     stroke(cg, cables, ink)
-    for shape in [plug, node] { clear(cg, shape); stroke(cg, shape, ink) }
+    // The collar after the grip, then the shaft, with a thin ring cut out near its tip.
+    stroke(cg, lines([72, 46, 75, 46, 75, 54, 72, 54], [79, 50, 91, 50]), ink)
+    cg.saveGState(); cg.setBlendMode(.clear); cg.setLineWidth(1.6); cg.setLineCap(.butt)
+    cg.addPath(lines([87, 44, 87, 56])); cg.strokePath(); cg.restoreGState()
+    clear(cg, grip); stroke(cg, grip, ink)
 })
