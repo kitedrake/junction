@@ -128,7 +128,7 @@ for (name, tint, glyph) in glyphs {
         return url
     }
 }
-// The default icon is the app's, scaled down.
+// The default icon is the app's (its light version, icon/make-icns.sh), scaled down to the same square as the others.
 let appIcon = CGImageSourceCreateImageAtIndex(
     CGImageSourceCreateWithURL(URL(fileURLWithPath: "Resources/AppIcon-1024.png") as CFURL, nil)!, 0, nil)!
 makeIcns("junction") { pixels in
@@ -136,7 +136,8 @@ makeIcns("junction") { pixels in
     let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.interpolationQuality = .high
-    context.draw(appIcon, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+    let margin = CGFloat(pixels) * 0.06
+    context.draw(appIcon, in: CGRect(x: 0, y: 0, width: pixels, height: pixels).insetBy(dx: margin, dy: margin))
     write(context.makeImage()!, to: url)
     return url
 }

@@ -741,7 +741,9 @@ before the user opted in, and ones already offered, aren't offered again. The te
 **Build & Install** copies `Junction.app` to `/Applications/omso`. Installing the driver stays a separate,
 password-protected step in the app.
 
-The icon is drawn by `icon/make_icon.swift`; `icon/make-icns.sh` rebuilds `Resources/AppIcon.icns`.
+The icon is drawn by `icon/make_icon.swift` as an Icon Composer document with a light and a dark version
+(`icon/AppIcon.icon`); `icon/make-icns.sh` rebuilds it and compiles it into `Resources/Assets.car` (needs Xcode 26
+or later). After changing it, run `xcrun swift scripts/make-driver-icons.swift` too, for the driver's default icon.
 
 ## Updates and releases
 

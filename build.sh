@@ -131,14 +131,20 @@ if [ -n "$feed" ]; then
   updates="<key>SUFeedURL</key><string>$feed</string>
   <key>SUPublicEDKey</key><string>$key</string>"
 fi
-if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"; fi
+# The icon: Assets.car holds its light and dark versions, AppIcon.icns a small fallback (icon/make-icns.sh).
+for icon in Resources/Assets.car Resources/AppIcon.icns; do
+  if [ -f "$icon" ]; then cp "$icon" "$app/Contents/Resources/"; fi
+done
 ditto "$driver" "$app/Contents/Resources/JunctionDriver.driver"
 # Junction Helper: a UI-element app (no Dock icon). Its name is the one macOS shows in the permission prompts when
 # routing runs in it.
 helper="$app/Contents/Library/LoginItems/JunctionHelper.app"
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$app/Contents/Library/LaunchAgents"
 cp "$bindir/JunctionHelper" "$helper/Contents/MacOS/JunctionHelper"
-if [ -f Resources/AppIcon.icns ]; then cp Resources/AppIcon.icns "$helper/Contents/Resources/AppIcon.icns"; fi
+# The icon: Assets.car holds its light and dark versions, AppIcon.icns a small fallback (icon/make-icns.sh).
+for icon in Resources/Assets.car Resources/AppIcon.icns; do
+  if [ -f "$icon" ]; then cp "$icon" "$helper/Contents/Resources/"; fi
+done
 cat > "$helper/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -149,6 +155,7 @@ cat > "$helper/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.kitedrake.junction.helper</string>
   <key>CFBundleExecutable</key><string>JunctionHelper</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>
@@ -180,6 +187,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>com.kitedrake.junction</string>
   <key>CFBundleExecutable</key><string>Junction</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleVersion</key><string>${version}</string>
