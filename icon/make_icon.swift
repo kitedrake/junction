@@ -1,4 +1,4 @@
-// Draws the Junction app icon as an Icon Composer document with a light and a dark version (icon/AppIcon.icon): two
+// Draws the Junction app icon as an Icon Composer document (icon/AppIcon.icon), the same in light and dark mode: two
 // cables joining into one that ends in a jack plug. Run by icon/make-icns.sh, which compiles it.
 import CoreGraphics
 import Foundation
@@ -8,11 +8,11 @@ import UniformTypeIdentifiers
 let document = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 
 // MARK: Family style
-// The sibling apps' icon scripts share this part word for word: a plain tile, white in light mode and near-black in
-// dark mode, with one symbol drawn in outlines (ink, or off-white in dark mode) and only its inner shapes filled in the
-// app's colour. Only `accent` and the symbol differ between apps. Change all of them together.
+// The sibling apps' icon scripts share this part word for word: a plain near-black tile, the same in light and dark
+// mode, with one symbol drawn in off-white outlines and only its inner shapes filled in the app's colour. Only `accent`
+// and the symbol differ between apps. Change all of them together.
 //
-// The output is an Icon Composer document: icon.json says which layer goes in which mode, and each layer is a
+// The output is an Icon Composer document: icon.json describes the tile and its layers, and each layer is a
 // 1024-pixel PNG of the whole tile (macOS cuts the rounded square out and adds the margin). actool compiles it.
 
 func rgb(_ hex: UInt32) -> CGColor {
@@ -20,8 +20,7 @@ func rgb(_ hex: UInt32) -> CGColor {
             blue: CGFloat(hex & 0xff) / 255, alpha: 1)
 }
 let white = rgb(0xffffff)
-let inkLight = rgb(0x0b0b0c)  // outlines on the white tile
-let inkDark = rgb(0xf4f4f2)  // outlines on the dark tile
+let offWhite = rgb(0xf4f4f2)  // the outlines
 let line: CGFloat = 6  // outline width, in symbol units
 
 /// Draws one layer into `Assets/<name>`. `body` works in symbol units: a 100 × 100 grid with y running down, shown at
@@ -78,27 +77,25 @@ func clear(_ cg: CGContext, _ path: CGPath) {
     cg.saveGState(); cg.setBlendMode(.clear); cg.addPath(path); cg.fillPath(); cg.restoreGState()
 }
 
-/// Writes the document: the tile in both modes, the colour layer, then the outline layer, which has a version for
-/// each mode. No glass, shine or shadow: the icon stays flat.
+/// Writes the document: the tile, the colour layer, then the outline layer. The tile is #121214 in every mode (icon.json
+/// gives dark mode the same fill, so macOS doesn't make a dark version of its own). No glass, shine or shadow: the icon
+/// stays flat.
 func writeIcon(colour: (CGContext) -> Void, outlines: (CGContext, CGColor) -> Void) {
     try? FileManager.default.removeItem(at: document)
     try! FileManager.default.createDirectory(at: document.appendingPathComponent("Assets"), withIntermediateDirectories: true)
     layer("colour.png", colour)
-    layer("outlines-light.png") { outlines($0, inkLight) }
-    layer("outlines-dark.png") { outlines($0, inkDark) }
+    layer("outlines.png") { outlines($0, offWhite) }
     let json = """
     {
       "fill-specializations" : [
-        { "value" : { "solid" : "srgb:1.00000,1.00000,1.00000,1.00000" } },
+        { "value" : { "solid" : "srgb:0.07059,0.07059,0.07843,1.00000" } },
         { "appearance" : "dark", "value" : { "solid" : "srgb:0.07059,0.07059,0.07843,1.00000" } }
       ],
       "groups" : [
         {
           "layers" : [
             { "glass" : false, "image-name" : "colour.png", "name" : "colour" },
-            { "glass" : false, "image-name-specializations" : [
-                { "value" : "outlines-light.png" }, { "appearance" : "dark", "value" : "outlines-dark.png" }
-              ], "name" : "outlines" }
+            { "glass" : false, "image-name" : "outlines.png", "name" : "outlines" }
           ],
           "shadow" : { "kind" : "none", "opacity" : 0.5 },
           "specular" : false,

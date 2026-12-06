@@ -131,7 +131,7 @@ if [ -n "$feed" ]; then
   updates="<key>SUFeedURL</key><string>$feed</string>
   <key>SUPublicEDKey</key><string>$key</string>"
 fi
-# The icon: Assets.car holds its light and dark versions, AppIcon.icns a small fallback (icon/make-icns.sh).
+# The icon: Assets.car holds it for macOS 26, AppIcon.icns a small fallback (icon/make-icns.sh).
 for icon in Resources/Assets.car Resources/AppIcon.icns; do
   if [ -f "$icon" ]; then cp "$icon" "$app/Contents/Resources/"; fi
 done
@@ -141,7 +141,7 @@ ditto "$driver" "$app/Contents/Resources/JunctionDriver.driver"
 helper="$app/Contents/Library/LoginItems/JunctionHelper.app"
 mkdir -p "$helper/Contents/MacOS" "$helper/Contents/Resources" "$app/Contents/Library/LaunchAgents"
 cp "$bindir/JunctionHelper" "$helper/Contents/MacOS/JunctionHelper"
-# The icon: Assets.car holds its light and dark versions, AppIcon.icns a small fallback (icon/make-icns.sh).
+# The icon: Assets.car holds it for macOS 26, AppIcon.icns a small fallback (icon/make-icns.sh).
 for icon in Resources/Assets.car Resources/AppIcon.icns; do
   if [ -f "$icon" ]; then cp "$icon" "$helper/Contents/Resources/"; fi
 done
