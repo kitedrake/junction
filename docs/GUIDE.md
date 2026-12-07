@@ -793,6 +793,8 @@ Select a **System Audio** node to see its **Leave out** list in the inspector.
 
 - **Leave Out an App** lists the apps using sound right now and the chat apps installed on your Mac.
 - **Choose App…** picks any other app from your Applications folder.
+- **Alert Sounds** (in the same menu) leaves out macOS's own sounds: alerts, notification sounds and interface sounds
+  like the screenshot click. Sounds an app plays itself, like a chat app's message sound, go with that app.
 - Remove an app from the list with the **⊖** button next to it.
 
 Junction keeps the list up to date as apps start and quit, so a chat app opened after routing started is left out
@@ -815,7 +817,8 @@ or turn on **Only through Junction**. Section 5 ("Two ways to bring in your Mac'
 
 1. Choose **Stream Without Chat…** (File menu, the **+** menu, or the **Templates** menu on the empty canvas).
 2. Keep the name **Stream Mix** (or pick your own), tick your chat app (Discord is ticked if it's installed), and
-   click **Create**. You get a "Stream Mix" device fed by System Audio with your chat app left out.
+   click **Create**. You get a "Stream Mix" device fed by System Audio with your chat app left out. **Alert Sounds**
+   is ticked too, so macOS's alerts and notification sounds stay off stream.
 3. In **OBS**: add an **Audio Input Capture** source and choose **Stream Mix**. Remove or mute any other
    desktop-audio source in OBS, or the desktop will be recorded twice. Add your microphone in OBS as usual.
 4. In **Discord**: nothing changes. Keep your usual microphone and headphones.
@@ -844,8 +847,8 @@ sound before it.
 
 What System Audio does and doesn't bring to the stream:
 
-- **Alert sounds** go on stream too: macOS plays them like an app, but they can't be left out like one. Turn
-  **Alert volume** down in System Settings › Sound while you stream if you don't want them there.
+- **Alert sounds** stay off stream while **Alert Sounds** is in System Audio's **Leave out** list (the template puts
+  it there). Sounds an app plays itself, like a message sound in Slack, go with that app: leave the app out too.
 - **Microphones and audio interface inputs** don't: System Audio carries what apps play. Add your microphone in OBS as
   usual, or add the interface's inputs to Stream Mix's canvas (an instrument, say).
 

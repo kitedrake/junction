@@ -533,6 +533,7 @@ struct StreamTemplateSheet: View {
     @State private var name = "Stream Mix"
     @State private var chosen: Set<String> = []
     @State private var picked: [AppRef] = []
+    @State private var leavesOutAlerts = true
 
     var body: some View {
         let candidates = candidates
@@ -553,6 +554,13 @@ struct StreamTemplateSheet: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: $leavesOutAlerts) {
+                        HStack {
+                            NodeIcon(kind: .application(.alertSounds), ports: PortCounts(inputs: 0, outputs: 2), size: 18)
+                            Text(AppRef.alertSounds.name)
+                            Text("alerts and notifications").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if candidates.isEmpty {
                         Text("No chat apps found. Apps appear here once they play sound; Choose App… picks any other.")
                             .foregroundStyle(.secondary)
@@ -584,7 +592,7 @@ struct StreamTemplateSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Create") {
-                    let excluded = candidates.filter { chosen.contains($0.bundleID) }
+                    let excluded = candidates.filter { chosen.contains($0.bundleID) } + (leavesOutAlerts ? [.alertSounds] : [])
                     let trimmed = name.trimmingCharacters(in: .whitespaces)
                     model.addStreamWithoutChat(excluding: excluded, deviceName: trimmed.isEmpty ? "Stream Mix" : trimmed)
                     dismiss()

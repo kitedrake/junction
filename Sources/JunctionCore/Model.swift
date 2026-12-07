@@ -133,6 +133,10 @@ public struct AppRef: Codable, Hashable, Sendable, Identifiable {
         self.bundleID = bundleID
         self.name = name
     }
+
+    /// macOS's alert, notification and interface sounds. One system process plays them all; it isn't an app, so
+    /// System Audio offers this entry to leave it out instead of listing the process.
+    public static let alertSounds = AppRef(bundleID: "systemsoundserverd", name: "Alert Sounds")
 }
 
 /// A hardware (or third-party virtual) device, by UID. The name and channel counts are remembered so the node keeps

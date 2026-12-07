@@ -856,6 +856,11 @@ private struct ExcludedApps: View {
                             ForEach(chat) { app in Button(app.name) { set(excluded + [app]) } }
                         }
                     }
+                    if !excluded.contains(where: { $0.bundleID == AppRef.alertSounds.bundleID }) {
+                        Section("macOS") {
+                            Button("Alert Sounds") { set(excluded + [.alertSounds]) }
+                        }
+                    }
                     Divider()
                     Button("Choose App…") {
                         if let app = model.chooseApp(), !excluded.contains(where: { $0.bundleID == app.bundleID }) { set(excluded + [app]) }

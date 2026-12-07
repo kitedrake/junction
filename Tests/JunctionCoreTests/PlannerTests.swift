@@ -607,6 +607,28 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(Rules.move(UUID(), to: PortRef(node: device.id, channel: 0), in: &graph, inventory: Demo.inventory), .noSuchPort)
     }
 
+    func testAlertSoundsCanBeLeftOutOfSystemAudio() throws {
+        var graph = Graph()
+        let device = Templates.streamWithoutChat(&graph, excluding: [Demo.discord, .alertSounds])
+        let system = try XCTUnwrap(graph.nodes.first { if case .systemAudio = $0.kind { true } else { false } })
+        XCTAssertEqual(system.kind, .systemAudio(excluding: [Demo.discord, .alertSounds]))
+        var inventory = Demo.inventory
+        inventory.devices.append(DeviceInfo(uid: device.uid, name: device.name, inputChannels: 2, outputChannels: 2, isJunction: true))
+        XCTAssertEqual(NodeInfo(graph: graph, inventory: inventory).subtitle(system), "All apps except Discord and Alert Sounds")
+        let tap = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first?.taps.first)
+        XCTAssertEqual(tap.mode, .allExcept(["com.hnc.Discord", "systemsoundserverd"]))
+
+        // The tap leaves out macOS's sound server (it isn't an app: no .app bundle) along with Discord's helpers.
+        func process(_ id: AudioObjectID, _ bundleID: String, app: String? = nil) -> HAL.AudioProcess {
+            HAL.AudioProcess(objectID: id, pid: pid_t(90000 + id), bundleID: bundleID, appBundleID: app ?? bundleID,
+                             appName: bundleID, appPath: nil, isPlaying: true)
+        }
+        let processes = [process(10, "systemsoundserverd"), process(11, "com.apple.Music"),
+                         process(12, "com.hnc.Discord.helper", app: "com.hnc.Discord")]
+        let (_, members) = SinkRunner.describe(tap, processes: processes, uuid: UUID())
+        XCTAssertEqual(members, [10, 12])
+    }
+
     func testSystemAudioIntoTheMacsOwnDeviceWarnsOfHearingThingsTwice() throws {
         let mix = Demo.streamMix.id, chat = Demo.chat.id
         var graph = Graph(virtualDevices: [Demo.streamMix, Demo.chat])

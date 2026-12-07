@@ -740,7 +740,7 @@ enum NodeStyle {
         case .device: ports.inputs > 0 && ports.outputs > 0 ? "slider.vertical.3" : (ports.inputs > 0 ? "hifispeaker.fill" : "mic.fill")
         case .defaultOutput: "speaker.wave.2.fill"
         case .defaultInput: "mic.fill"
-        case .application: "app.fill"
+        case .application(let app): app == .alertSounds ? "bell.fill" : "app.fill"
         case .appThroughDevice: "app.connected.to.app.below.fill"
         case .systemAudio: "macwindow.on.rectangle"
         case .calibration: "tuningfork"
