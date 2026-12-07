@@ -130,11 +130,13 @@ public enum HAL {
         }
         let defaultOutput = value(system, kAudioHardwarePropertyDefaultOutputDevice, default: AudioObjectID(kAudioObjectUnknown))
         let defaultInput = value(system, kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(kAudioObjectUnknown))
+        let soundEffects = value(system, kAudioHardwarePropertyDefaultSystemOutputDevice, default: AudioObjectID(kAudioObjectUnknown))
         return Inventory(
             devices: devices,
             apps: audioApps(),
             defaultOutputUID: devices.first { $0.objectID == defaultOutput }?.uid,
             defaultInputUID: devices.first { $0.objectID == defaultInput }?.uid,
+            defaultSystemOutputUID: devices.first { $0.objectID == soundEffects }?.uid,
             driver: DriverClient.status(),
             deviceClients: DriverClient.deviceClients(from: DriverClient.capturedClients()) { pid, bundleID in
                 let owner = owningApp(pid: pid)
@@ -264,7 +266,8 @@ public enum HAL {
         /// What the inventory depends on: devices, defaults, processes playing audio.
         public static let inventorySelectors: [AudioObjectPropertySelector] = [
             kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice,
-            kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyProcessObjectList,
+            kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultSystemOutputDevice,
+            kAudioHardwarePropertyProcessObjectList,
         ]
 
         private let queue: DispatchQueue

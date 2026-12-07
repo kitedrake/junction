@@ -123,7 +123,9 @@ without your voice chat, step by step.
   and virtual-device edit can be undone and redone (⌘Z, ⇧⌘Z).
 - **No feedback**: every cable runs into the canvas's virtual device or out of it, so devices never feed each other.
   Junction also refuses (or, if Sound settings change later, mutes) a device sent to Default Output while Sound
-  settings play through that same device, and Default Input into the device it stands for.
+  settings play through that same device, and Default Input into the device it stands for. A System Audio node wired
+  into the device Sound settings play through (their output or sound effects) warns that apps or alerts would come
+  out twice, unless it plays **Only through Junction**.
 - **Inspector**: level and mute per node and per cable (Option- or Command-click a fader to put it back to 0 dB), the
   virtual device's settings, the apps a System Audio node leaves out, and any problem a node has. A cable shows its
   approximate delay; a receiving node (virtual device or output) has a buffer size (64–1024 frames, or automatic) and

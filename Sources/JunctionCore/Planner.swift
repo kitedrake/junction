@@ -337,6 +337,10 @@ public enum Planner {
                     guard cable.from.channel < 2 else { plan.idleCables.insert(cable.id); continue }
                     let index = tapIndex(&taps, source, name: "System Audio", mode: .allExcept(excluded.map(\.bundleID)))
                     pending.append((cable, .tap(index), gain, bus))
+                    if let warning = heardTwice(systemAudio: source, into: loopback(sinkUID), name: info.title(sink),
+                                                inventory: inventory) {
+                        plan.note(source.id, warning)
+                    }
                 case .appThroughDevice(let app, let deviceID):
                     guard let virtual = graph.virtualDevice(deviceID), virtual.isEnabled,
                           let device = inventory.device(virtual.uid), cable.from.channel < info.ports(source).outputs
@@ -589,6 +593,19 @@ public enum Planner {
         if let index = taps.firstIndex(where: { $0.node == node.id }) { return index }
         taps.append(TapPlan(node: node.id, name: name, mode: mode, mutesOriginal: node.mutesOriginal))
         return taps.count - 1
+    }
+
+    /// System Audio wired into the device that Sound settings play through: apps (or alert sounds) reach the device
+    /// directly and again through the tap, so they are heard twice. Only through Junction mutes the direct copy.
+    static func heardTwice(systemAudio node: Node, into uid: String, name: String, inventory: Inventory) -> String? {
+        guard !node.mutesOriginal, inventory.device(uid)?.isJunction == true else { return nil }
+        if uid == inventory.defaultOutputUID {
+            return "\(name) is the Mac's output in Sound settings, so apps already play into it, and System Audio adds them again: they're heard twice. Choose another output in Sound settings, or remove System Audio from this canvas."
+        }
+        if uid == inventory.defaultSystemOutputUID {
+            return "Alert sounds play into \(name) (Sound settings › Play sound effects through), and System Audio adds them again: they're heard twice. Choose another device for sound effects in Sound settings, or remove System Audio from this canvas."
+        }
+        return nil
     }
 
     static func unavailableReason(_ node: Node, graph: Graph, inventory: Inventory) -> String {

@@ -765,6 +765,11 @@ too.
 **Only through Junction** (on System Audio and app nodes) takes that sound away from your speakers while Junction
 captures it, so you hear it only where you route it.
 
+Don't wire System Audio into the device the Mac itself plays through (its output, or **Play sound effects through**,
+in Sound settings): apps or alert sounds would reach that device twice, directly and through System Audio. The System
+Audio node warns you when it happens. Choose another device in Sound settings, remove System Audio from that canvas,
+or turn on **Only through Junction**.
+
 ## 10. Stream without your voice chat (OBS and Discord)
 
 <picture>
@@ -1026,6 +1031,7 @@ there is one, is offered as above.
 | OBS hears nothing from the device | Is routing on (power button)? Is the device switched on in the sidebar? Are its cables solid, not dashed? Check both permissions (section 15). |
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari and other apps built on Safari share one process, so they can only be left out together. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
+| Apps or alert sounds come out twice in a device | System Audio is wired into the device Sound settings play through, so the sound arrives directly and through System Audio (the System Audio node says so). Choose another output or sound-effects device in Sound settings, remove System Audio from that canvas, or turn on **Only through Junction**. |
 | Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
 | A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate in Audio MIDI Setup. |
 | Converted sound drops out for a moment | The device stopped delivering sound in time (a busy Mac, or a device that paused), so Junction faded it out and back in rather than click. A bigger **Buffer size** helps; the Routing Log shows rebuilds if the device stopped altogether. |

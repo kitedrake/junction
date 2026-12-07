@@ -8,16 +8,20 @@ public struct Inventory: Equatable, Sendable {
     public var apps: [AudioApp]
     public var defaultOutputUID: String?
     public var defaultInputUID: String?
+    /// Where alert and interface sounds play (Sound settings' "Play sound effects through").
+    public var defaultSystemOutputUID: String?
     public var driver: DriverStatus
     /// Apps playing into Junction's virtual devices that the driver captures (see `DeviceClient`).
     public var deviceClients: [DeviceClient]
 
     public init(devices: [DeviceInfo] = [], apps: [AudioApp] = [], defaultOutputUID: String? = nil,
-                defaultInputUID: String? = nil, driver: DriverStatus = .notInstalled, deviceClients: [DeviceClient] = []) {
+                defaultInputUID: String? = nil, defaultSystemOutputUID: String? = nil,
+                driver: DriverStatus = .notInstalled, deviceClients: [DeviceClient] = []) {
         self.devices = devices
         self.apps = apps
         self.defaultOutputUID = defaultOutputUID
         self.defaultInputUID = defaultInputUID
+        self.defaultSystemOutputUID = defaultSystemOutputUID
         self.driver = driver
         self.deviceClients = deviceClients
     }

@@ -122,6 +122,7 @@ public enum Diagnostics {
             var marks: [String] = []
             if device.uid == inventory.defaultOutputUID { marks.append("default output") }
             if device.uid == inventory.defaultInputUID { marks.append("default input") }
+            if device.uid == inventory.defaultSystemOutputUID { marks.append("sound effects") }
             if device.isJunction { marks.append("Junction") }
             out.append("  \(device.name): in \(device.inputChannels), out \(device.outputChannels), \(Int(device.sampleRate)) Hz"
                        + (marks.isEmpty ? "" : " [\(marks.joined(separator: ", "))]") + "  \(device.uid)")

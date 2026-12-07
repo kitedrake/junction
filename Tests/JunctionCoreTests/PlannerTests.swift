@@ -607,6 +607,55 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(Rules.move(UUID(), to: PortRef(node: device.id, channel: 0), in: &graph, inventory: Demo.inventory), .noSuchPort)
     }
 
+    func testSystemAudioIntoTheMacsOwnDeviceWarnsOfHearingThingsTwice() throws {
+        let mix = Demo.streamMix.id, chat = Demo.chat.id
+        var graph = Graph(virtualDevices: [Demo.streamMix, Demo.chat])
+        let device = Node(kind: .virtualDevice(mix), canvas: mix)
+        let system = Node(kind: .systemAudio(excluding: [Demo.discord]), canvas: mix)
+        let chatDevice = Node(kind: .virtualDevice(chat), canvas: chat)
+        let chatSystem = Node(kind: .systemAudio(excluding: []), canvas: chat)
+        graph.nodes = [device, system, chatDevice, chatSystem]
+        graph.cables = (0..<2).flatMap { channel in
+            [Cable(from: PortRef(node: system.id, channel: channel), to: PortRef(node: device.id, channel: channel)),
+             Cable(from: PortRef(node: chatSystem.id, channel: channel), to: PortRef(node: chatDevice.id, channel: channel))]
+        }
+        func issues(_ inventory: Inventory, _ graph: Graph = graph) -> [String] {
+            Planner.plan(graph, inventory: inventory).issues[system.id] ?? []
+        }
+
+        // Sound settings play through the speakers: nothing reaches Stream Mix twice.
+        XCTAssertEqual(issues(Demo.inventory), [])
+
+        // Stream Mix is the Mac's output: apps play into it and System Audio adds them again. The cables still work.
+        var inventory = Demo.inventory
+        inventory.defaultOutputUID = Demo.streamMix.uid
+        XCTAssertEqual(issues(inventory).count, 1)
+        XCTAssertTrue(issues(inventory)[0].contains("Stream Mix is the Mac's output"))
+        let plan = Planner.plan(graph, inventory: inventory)
+        XCTAssertTrue(plan.idleCables.isEmpty)
+        XCTAssertEqual(try XCTUnwrap(plan.sinks.first { $0.sinkUID == Demo.streamMix.uid }).taps.count, 1)
+
+        // Only alert sounds play into Stream Mix: they are the ones heard twice.
+        inventory = Demo.inventory
+        inventory.defaultSystemOutputUID = Demo.streamMix.uid
+        XCTAssertEqual(issues(inventory).count, 1)
+        XCTAssertTrue(issues(inventory)[0].hasPrefix("Alert sounds play into Stream Mix"))
+        XCTAssertEqual(Planner.plan(graph, inventory: inventory).issues[chatSystem.id] ?? [], [],
+                       "System Audio into another device hears the alerts once")
+
+        // Only through Junction mutes the direct copy, so nothing is doubled.
+        var muted = graph
+        muted.nodes[1].mutesOriginal = true
+        XCTAssertEqual(issues(inventory, muted), [])
+        inventory.defaultOutputUID = Demo.streamMix.uid
+        XCTAssertEqual(issues(inventory, muted), [])
+
+        // A real device chosen for sound effects is not Junction's to warn about.
+        inventory = Demo.inventory
+        inventory.defaultSystemOutputUID = Demo.speakers.uid
+        XCTAssertEqual(issues(inventory), [])
+    }
+
     func testLoopsThroughSoundSettingsAreRefused() {
         let mix = Demo.streamMix.id
         var graph = Graph(virtualDevices: [Demo.streamMix])
