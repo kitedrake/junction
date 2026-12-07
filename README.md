@@ -12,7 +12,8 @@ without your voice chat, step by step.
   from apps' device lists, name its channels, and pick an icon (shown in Junction and in Audio MIDI Setup). Its volume and mute per
   side are the ones Sound settings and the volume keys change; Junction shows and sets them in the inspector.
   Every app sees an enabled device as both a microphone and a speaker. Anything sent into it comes back out, so a
-  streaming, call or recording app can record what Junction (or another app) plays into it.
+  streaming, call or recording app can record what Junction (or another app) plays into it. A device apps see as a
+  speaker can also take the Mac's alert and interface sounds (Sound settings' **Play sound effects through**).
 - **A canvas per device**: pick a virtual device in the sidebar to see its canvas. Sources on the left feed it;
   outputs on the right (headphones, speakers) let you hear it. An audio interface with inputs and outputs is two
   nodes, its inputs on the left and its outputs on the right, each with its own level and mute, so no cable

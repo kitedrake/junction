@@ -567,6 +567,8 @@ static void TestDeviceOptions(AudioObjectID device, CFDictionaryRef entry, CFDic
     CHECK(U32(device, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal) == 1, "hidden");
     CHECK(U32(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeOutput) == 0,
           "a hidden device can't be the default");
+    CHECK(U32(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeOutput) == 0,
+          "a hidden device can't play sound effects");
     CHECK(DeviceForUID("junction.test.stream") == device, "a hidden device is still found by its UID");
     CHECK(WaitForAnnouncement(kAudioObjectPropertyElementName, names), "channel names announced");
     CHECK(WaitForAnnouncement(kAudioDevicePropertyIcon, icons), "icon announced");
@@ -621,6 +623,10 @@ static void TestDirections(AudioObjectID device, CFDictionaryRef entry, CFDictio
         CHECK(U32(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeInput) == inputs &&
                   U32(device, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeOutput) == outputs,
               "%s: default device only for its sides", cases[c].direction);
+        CHECK(U32(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeOutput) == outputs &&
+                  U32(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeGlobal) == outputs &&
+                  U32(device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeInput) == 0,
+              "%s: sound effects only when apps see a speaker", cases[c].direction);
         CHECK(ConfigValueIs("junction.test.chat", "direction", direction), "the configuration reports %s", cases[c].direction);
         AudioObjectID companion = DeviceForUID("junction.test.chat.routing");
         bool hasCompanion = inputs + outputs < 2;
@@ -631,6 +637,8 @@ static void TestDirections(AudioObjectID device, CFDictionaryRef entry, CFDictio
             CHECK(U32(companion, kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal) == 1, "the companion is hidden");
             CHECK(U32(companion, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioObjectPropertyScopeGlobal) == 0,
                   "the companion can't be a default device");
+            CHECK(U32(companion, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, kAudioObjectPropertyScopeOutput) == 0,
+                  "the companion can't play sound effects");
             UInt32 companionInputs = CountIDs(companion, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput);
             UInt32 companionOutputs = CountIDs(companion, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
             CHECK(companionInputs == 1 - inputs && companionOutputs == 1 - outputs, "the companion has the other side");

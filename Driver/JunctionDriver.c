@@ -52,7 +52,7 @@
 
 #pragma mark - Constants
 
-#define kDriverVersion "0.3.1"
+#define kDriverVersion "0.3.2"
 #define kBundleID "com.kitedrake.junction.driver"
 #define kManufacturer "omso"
 #define kModelUID "com.kitedrake.junction.virtual-device"
@@ -1344,7 +1344,13 @@ static OSStatus DeviceProperty(UInt32 slot, bool companion, const AudioObjectPro
         if (address->mScope == kAudioObjectPropertyScopeOutput) can = can && ShowsOutput(s->direction);
         RETURN_SCALAR(UInt32, can ? 1 : 0);
     }
-    case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: RETURN_SCALAR(UInt32, 0);
+    case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice: {
+        // Alert and interface sounds (Sound settings' "Play sound effects through") only ever play, so a device
+        // can take them when apps see it as a speaker.
+        bool can = !companion && !s->hidden && ShowsOutput(s->direction) &&
+                   address->mScope != kAudioObjectPropertyScopeInput;
+        RETURN_SCALAR(UInt32, can ? 1 : 0);
+    }
     case kAudioDevicePropertyLatency: RETURN_SCALAR(UInt32, 0);
     case kAudioDevicePropertySafetyOffset: RETURN_SCALAR(UInt32, 0);
     case kAudioDevicePropertyZeroTimeStampPeriod: RETURN_SCALAR(UInt32, kZeroTimeStampPeriod);

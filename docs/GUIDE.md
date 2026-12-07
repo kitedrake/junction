@@ -119,7 +119,10 @@ Each setting is a line with its name on the left and its choice on the right; th
   "Sample rates" in section 7), so you don't have to match them.
 
 In other apps the device appears under its name, both as a microphone (what Junction sends into it) and as a
-speaker. Anything an app plays into it comes back out of it too. Below those settings:
+speaker. Anything an app plays into it comes back out of it too. It can also take the Mac's alert and interface
+sounds: pick it under **Play sound effects through** in System Settings › Sound (or leave that on **Selected sound
+output device** while the Mac plays through it). Those sounds then come out of it with everything else, so a stream or
+recording made from it includes them. Below those settings:
 
 - **Apps see it as**: **Input and output** (the default), **Input only** (apps list it as a microphone only, for a
   recording or call app), **Output only** (apps list it as a speaker only, for an app you want to capture) or
