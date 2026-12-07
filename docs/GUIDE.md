@@ -187,6 +187,42 @@ item had (they used to work on both sides; remove any you don't want on one side
 goes to the outputs only (section 8 says how older setups' Calibration is converted). MIDI controls of its mute and
 effects work on both.
 
+### Two ways to bring in your Mac's sound
+
+There are two ways to get what your Mac plays into a virtual device. Choose one for each device.
+
+**A. Make the device the Mac's output.** In System Settings › Sound, pick the device under **Output** (and, for
+alert sounds, under **Play sound effects through**). Every app then plays straight into it. Add your headphones or
+speakers to its canvas to hear it.
+
+```
+apps and alerts ──▶ Mac Mix ──▶ calibration, effects ──▶ speakers
+```
+
+**B. Capture apps with System Audio or app items.** Leave Sound settings on your speakers or headphones and add
+**System Audio** (or single apps) to the device's canvas. Apps keep playing where they did, and Junction sends a
+copy of their sound into the device. This is what **Stream Without Chat…** sets up (section 10).
+
+```
+apps ──▶ speakers  (as before)
+  └───▶ System Audio, without Discord ──▶ effects ──▶ Stream Mix ──▶ OBS
+```
+
+| | A. The device is the Mac's output | B. System Audio or app items |
+| --- | --- | --- |
+| Good for | Running everything you hear through Junction: calibration, effects, the outputs you choose | Streaming and recording: leaving apps out, mixing apps with microphones, effects on one app |
+| Leave some apps out | No, everything goes in | Yes |
+| Volume keys change | The device | Your speakers |
+| Permissions (section 15) | Microphone | Microphone and System Audio Recording |
+| When routing stops | Silence until you pick your speakers again in Sound settings | Apps play on your speakers as usual |
+
+**Never both into one device.** A device that is the Mac's output and also gets System Audio receives every app
+twice: once directly and once through System Audio. The System Audio item warns you when this happens.
+
+With B, if you also listen to the device on the speakers apps already play on, you hear everything twice there as
+well: the apps themselves, then the device. Turn on **Only through Junction** on System Audio (section 9) so the apps
+are heard only through the device.
+
 ### An app through another virtual device
 
 When an app plays **into one of Junction's virtual devices** (you picked that device as the app's output, for
@@ -768,7 +804,7 @@ captures it, so you hear it only where you route it.
 Don't wire System Audio into the device the Mac itself plays through (its output, or **Play sound effects through**,
 in Sound settings): apps or alert sounds would reach that device twice, directly and through System Audio. The System
 Audio node warns you when it happens. Choose another device in Sound settings, remove System Audio from that canvas,
-or turn on **Only through Junction**.
+or turn on **Only through Junction**. Section 5 ("Two ways to bring in your Mac's sound") explains when to use which.
 
 ## 10. Stream without your voice chat (OBS and Discord)
 
@@ -1037,7 +1073,6 @@ there is one, is offered as above.
 | Converted sound drops out for a moment | The device stopped delivering sound in time (a busy Mac, or a device that paused), so Junction faded it out and back in rather than click. A bigger **Buffer size** helps; the Routing Log shows rebuilds if the device stopped altogether. |
 | Dropouts since adding a plugin | Look at the plugin's box: "holding up the audio" means it takes too long; click **Bypass**, choose a bigger **Buffer size**, or try another plugin. The **Delay** box of the device or output counts overloads. |
 | A plugin's window doesn't open | It opens while the plugin runs: turn routing on and connect its item. With routing in the background the window belongs to Junction Helper and may be behind other windows. |
-| The volume keys don't change a virtual device | Virtual devices have no volume control yet; use the level faders in Junction. |
 | A device or interface shows "Not connected" | It's unplugged or off. Its cables come back to life when it returns, also in another USB port, hub or dock, where macOS may give it a new ID (the Routing Log notes it). Two identical devices plugged back in at once can't be told apart: drag the one you want from the sidebar and wire it again. |
 | A virtual device switched sample rate on its own | Other apps (Audio MIDI Setup, a DAW) can set it, and macOS restores the last rate it remembers. Junction follows such changes; set the rate you want in the inspector. |
 | Something stops or comes back on its own | Open **Routing › Show Routing Log** (⌥⌘L). It lists what Junction started, rebuilt or retried, and why. |
