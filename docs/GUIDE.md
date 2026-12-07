@@ -812,7 +812,7 @@ or turn on **Only through Junction**. Section 5 ("Two ways to bring in your Mac'
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="screenshots/stream-template-light.png">
-  <img src="screenshots/stream-template-dark.png" alt="The Stream Without Chat window with Discord ticked" width="72%">
+  <img src="screenshots/stream-template-dark.png" alt="The Stream Without Chat window with Alert Sounds and Discord ticked" width="72%">
 </picture>
 
 1. Choose **Stream Without Chat…** (File menu, the **+** menu, or the **Templates** menu on the empty canvas).
