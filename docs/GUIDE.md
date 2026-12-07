@@ -819,9 +819,35 @@ or turn on **Only through Junction**. Section 5 ("Two ways to bring in your Mac'
 3. In **OBS**: add an **Audio Input Capture** source and choose **Stream Mix**. Remove or mute any other
    desktop-audio source in OBS, or the desktop will be recorded twice. Add your microphone in OBS as usual.
 4. In **Discord**: nothing changes. Keep your usual microphone and headphones.
+5. In **System Settings › Sound**: nothing changes either. Keep the output you listen on. Stream Mix gets a copy of
+   what apps play and takes nothing away from your headphones or speakers, so there's nothing to mute.
 
 Check it: play a video and talk on Discord. OBS's meter for Stream Mix should move with the video, not with the
 voices from Discord.
+
+### What you hear while you stream
+
+The stream gets the same sound whichever you choose:
+
+- **Everything, as usual** (what the template sets up): you hear every app, Discord included, on your usual output.
+- **Exactly what viewers hear**: select System Audio on Stream Mix's canvas, turn on **Only through Junction**, and
+  add your headphones as an output there. Apps then reach you only through Stream Mix. Discord, left out of it, still
+  plays on your headphones as usual, so you hear each sound once.
+- **Nothing in the room**: turn on **Only through Junction** and add no output. Apps are heard only on stream.
+  Discord still plays on the Mac's output; turn it down in Discord if you need to.
+
+**If your Mac already plays through a Junction device** (one that calibrates your headphones and speakers, say),
+keep it as the Mac's output and leave its canvas as it is: don't add System Audio there (see "Two ways to bring in
+your Mac's sound" in section 5). Stream Mix is a second device. Apps play into yours once and reach Stream Mix once
+through System Audio, so nothing is doubled, and viewers don't hear your calibration: System Audio takes the apps'
+sound before it.
+
+What System Audio does and doesn't bring to the stream:
+
+- **Alert sounds** go on stream too: macOS plays them like an app, but they can't be left out like one. Turn
+  **Alert volume** down in System Settings › Sound while you stream if you don't want them there.
+- **Microphones and audio interface inputs** don't: System Audio carries what apps play. Add your microphone in OBS as
+  usual, or add the interface's inputs to Stream Mix's canvas (an instrument, say).
 
 ## 11. Podcast, DAW and call templates
 
