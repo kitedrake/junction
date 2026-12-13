@@ -64,11 +64,18 @@ enum InspectorLayoutCheck {
         model.setDemoState(inventory: inventory, statuses: statuses, meters: [:])
 
         var wide: [(String, CGFloat)] = []
-        for node in model.graph.nodes {
-            model.selection = .node(node.id)
-            let host = NSHostingController(rootView: InspectorContent().environment(model))
-            let width = host.sizeThatFits(in: CGSize(width: InspectorView.narrowest, height: 100_000)).width
-            if width > InspectorView.narrowest + 0.5 { wide.append((model.info.name(node), width)) }
+        // Every node with its connection rows closed, then opened (their patch grids and each cable's fader).
+        let opened = Set(model.graph.nodes.flatMap { ConnectionGroup.groups(of: $0.id, in: model.graph).map(\.id) })
+        for expanded in [Set<String>(), opened] {
+            model.expandedConnections = expanded
+            for node in model.graph.nodes {
+                model.selection = .node(node.id)
+                let host = NSHostingController(rootView: InspectorContent().environment(model))
+                let width = host.sizeThatFits(in: CGSize(width: InspectorView.narrowest, height: 100_000)).width
+                if width > InspectorView.narrowest + 0.5 {
+                    wide.append((model.info.name(node) + (expanded.isEmpty ? "" : ", connections opened"), width))
+                }
+            }
         }
         return wide
     }

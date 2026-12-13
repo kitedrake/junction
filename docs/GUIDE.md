@@ -265,6 +265,34 @@ Each cable joins a channel on the right of one item to a channel on the left of 
 Every cable goes into the canvas's device or out of it. Junction refuses anything else and tells you why at the
 bottom of the canvas.
 
+### Wiring in the inspector
+
+A selected item's inspector lists its **Connections**: one row for each item it's wired to, however many cables run
+between them. A row names the other item (← for one that plays into it, → for one it plays into) and sums up the
+wiring: **1–8 → 1–8** for eight channels side by side, **1 → L R** for a mono channel into both sides, **L R → 1** for
+both sides into one, or how many cables there are when they cross. Its fader moves all of those cables together: the
+loudest goes where you put it and the others keep their distance from it, so a balance you've set stays. When the
+cables' levels differ, the row shows the range ("−6.0 to 0 dB"). A cable you've turned all the way down stays down.
+The **ⓧ** on the row disconnects all of them.
+
+Click the row's name to open it:
+
+- A **patch grid** shows which channels connect: the other item's channels (or this one's) down the side, the
+  receiving item's along the top, and a dot where a cable joins them. A ring is a cable turned all the way down.
+  Point at a square to see its channels and level; click it to connect or disconnect those two channels. A new cable
+  plays as loud as the loudest one already in the row. If a connection isn't allowed, the reason shows under the
+  grid. Items with more than 16 channels on a side are wired on the canvas instead.
+- Under the grid, **each cable** has its own fader, MIDI Learn button and ⓧ. A closed row whose cables include one
+  driven by MIDI shows a coloured keyboard button beside its fader; click it to open the row.
+
+A row stays open when you select the item at its other end. Rows aren't saved: they're all closed when Junction
+starts.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="screenshots/connections-light.png">
+  <img src="screenshots/connections-dark.png" alt="An eight-channel Stage Box selected: its inspector lists two connections, channels 1–2 into the Vocals Effects item and 3–8 into Band Mix, the second opened on a patch grid with a dot for each of its six cables and a fader for each cable under it">
+</picture>
+
 ### Select, copy and tidy up
 
 - **Select an item**: click anywhere on it, and drag anywhere on it to move it. Its channels, the bar beside its title
@@ -341,6 +369,8 @@ Select an item or a cable to see its level in the inspector:
 
 - **Level** on an item changes everything it sends (for a source) or receives (for an output).
 - **Level** on a cable changes just that cable, so you can turn the mic down in one device only.
+- **Level** on a connection row (in an item's inspector) moves every cable between the two items together, keeping
+  their balance (see "Wiring in the inspector" in section 6).
 - **Reset** a fader to 0 dB: Option-click or Command-click it (double-click works too).
 - **Mute**: the speaker icon on a node, or **Mute** in the inspector.
 
@@ -943,7 +973,8 @@ Any MIDI controller can work Junction's levels and switches: faders, knobs, endl
 and program changes. Plug it in (USB, Bluetooth or a network session) and map its controls with **MIDI Learn**:
 
 1. Click the **keyboard button** (a small piano keyboard) beside what you want to control:
-   - a **cable's level** (in the cable's inspector, or beside each connection in a node's inspector),
+   - a **cable's level** (in the cable's inspector, or in a node's inspector: beside each cable of an opened
+     connection row, or on a row with just one cable),
    - a node's **Mute** (sources, devices, outputs, Effects items and calibrations),
    - an effect's switch, to **bypass** it,
    - a virtual device's **On** switch,

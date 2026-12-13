@@ -111,6 +111,9 @@ final class AppModel {
     private(set) var midiSources: [String] = []
     /// A problem to show in an alert (driver install, publishing).
     var alert: String?
+    /// The inspector's connection rows showing their patch grid and each cable (`ConnectionGroup.id`, the same from
+    /// either end). Not saved.
+    var expandedConnections: Set<String> = []
     /// macOS's Microphone permission, which covers every audio input: microphones, interfaces, Junction's devices.
     private(set) var microphoneAccess: AVAuthorizationStatus = .authorized
     /// App and System Audio nodes that have heard nothing for a while although apps they capture are playing: most
@@ -1374,6 +1377,12 @@ final class AppModel {
         }
     }
 
+    /// A connection row's fader: every cable between two nodes moves with it, the loudest to `dB` and the others keeping
+    /// their distance (`ConnectionGroup.levels`). Each cable's own fader moves with it, and it is one undo step.
+    func moveLevels(_ group: ConnectionGroup, to dB: Double) {
+        for (cable, level) in group.levels(movingTo: dB) { moveLevel(cable: cable, to: level) }
+    }
+
     var canUndo: Bool { _ = historyVersion; return history.canUndo }
     var canRedo: Bool { _ = historyVersion; return history.canRedo }
     var undoTitle: String { _ = historyVersion; return history.canUndo ? history.undoManager.undoMenuItemTitle : "Undo" }
@@ -2210,6 +2219,17 @@ final class AppModel {
                                graph: graph, inventory: inventory) ?? .alreadyConnected
         }
         edit("Connect All Channels") { $0.cables.append(contentsOf: cables) }
+        return nil
+    }
+
+    /// A click in the inspector's patch grid: connects the two channels, or disconnects them, leaving the selection as it
+    /// is. Returns why not when it can't connect them.
+    @discardableResult
+    func toggleCable(from: PortRef, to: PortRef) -> Rules.Problem? {
+        var updated = graph
+        let connected = graph.cables.contains { $0.from == from && $0.to == to }
+        if let problem = Editing.toggleCable(from: from, to: to, in: &updated, inventory: inventory) { return problem }
+        edit(connected ? "Disconnect" : "Connect") { $0 = updated }
         return nil
     }
 

@@ -879,17 +879,19 @@ private struct ExcludedApps: View {
     }
 }
 
+/// The node's cables, one row per node at the other end (`ConnectionGroup`).
 private struct Connections: View {
     @Environment(AppModel.self) private var model
     let node: Node
 
     var body: some View {
-        let cables = model.graph.cables.filter { $0.from.node == node.id || $0.to.node == node.id }
-        if !cables.isEmpty {
+        let groups = ConnectionGroup.groups(of: node.id, in: model.graph)
+        if !groups.isEmpty {
             GroupBox("Connections") {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(cables) { cable in
-                        CableRow(cable: cable)
+                    ForEach(groups) { group in
+                        if group.id != groups.first?.id { Divider() }
+                        ConnectionRow(group: group)
                     }
                 }
                 .padding(6)
@@ -899,33 +901,280 @@ private struct Connections: View {
     }
 }
 
-private struct CableRow: View {
+/// The cables between the inspected node and one other: that node, the wiring in a few words and one fader for all of
+/// them; opened, a patch grid of their channels and each cable's own fader.
+private struct ConnectionRow: View {
     @Environment(AppModel.self) private var model
-    let cable: Cable
+    let group: ConnectionGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(cableTitle(cable, model: model))
-                    .font(.callout)
-                    .lineLimit(2)
-                Spacer()
+        let info = model.info
+        let source = model.node(group.source), target = model.node(group.target)
+        let sourceLabels = source.map { info.channelLabels($0, outputs: true) } ?? []
+        let targetLabels = target.map { info.channelLabels($0, outputs: false) } ?? []
+        let other = model.node(group.other).map(info.title) ?? "?"
+        let summary = group.summary(sourceLabels: sourceLabels, targetLabels: targetLabels)
+        // The cables' levels as they are heard, faders moving included.
+        let levels = group.cables.map { model.fader(AppModel.levelKey(cable: $0.id)).value ?? $0.gainDB }
+        let loudest = levels.max() ?? 0, quietest = levels.min() ?? 0
+        let expanded = model.expandedConnections.contains(group.id)
+        let idle = group.cables.allSatisfy { model.plan.idleCables.contains($0.id) }
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Button { toggleExpanded() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                            .frame(width: 10)
+                        Image(systemName: group.outgoing ? "arrow.right" : "arrow.left")
+                            .font(.caption)
+                        Text(other).font(.callout.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                    }
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(expanded ? "Hide the channels" : "Show which channels connect, and each cable's level")
+                .accessibilityLabel(group.outgoing ? "To \(other)" : "From \(other)")
+                .accessibilityValue(summary)
+                .accessibilityHint(expanded ? "Hides the channels" : "Shows which channels connect, and each cable's level")
+                .accessibilityAddTraits(expanded ? .isSelected : [])
+                Spacer(minLength: 4)
                 Button {
-                    model.removeCable(cable.id)
+                    if let source, let target { model.disconnect(source.id, target.id) }
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
                 .buttonStyle(.borderless)
-                .help("Disconnect")
+                .help(group.cables.count == 1 ? "Disconnect" : "Disconnect all \(group.cables.count) cables")
+                .accessibilityLabel(group.cables.count == 1 ? "Disconnect" : "Disconnect all \(group.cables.count) cables")
             }
             HStack(alignment: .bottom, spacing: 6) {
-                GainSlider(title: nil, dB: cable.gainDB, fader: AppModel.levelKey(cable: cable.id)) { value in
-                    model.moveLevel(cable: cable.id, to: value)
+                GainSlider(title: summary, dB: loudest, fader: nil,
+                           valueText: quietest == loudest ? nil : Gain.rangeText(quietest, loudest)) { value in
+                    model.moveLevels(group, to: value)
                 }
-                MIDILearnButton(target: .cableLevel(cable.id))
+                .help(group.cables.count == 1 ? summary
+                      : "\(summary): \(group.cables.count) cables. The loudest follows the fader; the others keep their distance from it.")
+                // One cable: its own MIDI control, as its row had before rows held several. Several: a sign that MIDI
+                // drives some of them, which opens the row to show which.
+                if group.cables.count == 1, let cable = group.cables.first {
+                    MIDILearnButton(target: .cableLevel(cable.id))
+                } else {
+                    let mapped = group.cables.filter { model.midiMapping(for: .cableLevel($0.id)) != nil }.count
+                    if mapped > 0 {
+                        let text = "MIDI controls \(mapped == 1 ? "one of these cables" : "\(mapped) of these cables")"
+                        Button { model.expandedConnections.insert(group.id) } label: {
+                            Image(systemName: "pianokeys").foregroundStyle(.tint)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(expanded ? text : "\(text). Click to show which.")
+                        .accessibilityLabel(text)
+                    }
+                }
+            }
+            if expanded, let source, let target {
+                PatchGrid(group: group, source: source, target: target, sourceLabels: sourceLabels, targetLabels: targetLabels)
+                    .padding(.top, 4)
+                if group.cables.count > 1 {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(group.cables) { cable in
+                            CableLevelRow(cable: cable, title: Self.pair(cable, sourceLabels, targetLabels))
+                        }
+                    }
+                    .padding(.top, 2)
+                }
             }
         }
+        .opacity(idle ? 0.6 : 1)
+    }
+
+    private func toggleExpanded() {
+        if model.expandedConnections.contains(group.id) {
+            model.expandedConnections.remove(group.id)
+        } else {
+            model.expandedConnections.insert(group.id)
+        }
+    }
+
+    static func pair(_ cable: Cable, _ sourceLabels: [String], _ targetLabels: [String]) -> String {
+        func label(_ labels: [String], _ channel: Int) -> String { channel < labels.count ? labels[channel] : "\(channel + 1)" }
+        return "\(label(sourceLabels, cable.from.channel)) → \(label(targetLabels, cable.to.channel))"
+    }
+}
+
+/// One cable in an opened connection row: its channels, level, MIDI control and Disconnect, on one line.
+private struct CableLevelRow: View {
+    @Environment(AppModel.self) private var model
+    let cable: Cable
+    let title: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            GainSlider(title: title, dB: cable.gainDB, fader: AppModel.levelKey(cable: cable.id), inline: true) { value in
+                model.moveLevel(cable: cable.id, to: value)
+            }
+            MIDILearnButton(target: .cableLevel(cable.id))
+            Button {
+                model.removeCable(cable.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Disconnect \(title)")
+            .accessibilityLabel("Disconnect \(title)")
+        }
         .opacity(model.plan.idleCables.contains(cable.id) ? 0.6 : 1)
+    }
+}
+
+/// Which channels of two nodes connect: the source's channels down the side, the destination's along the top, a dot
+/// where a cable joins them. Clicking a square connects or disconnects those channels; pointing at one names them.
+private struct PatchGrid: View {
+    @Environment(AppModel.self) private var model
+    let group: ConnectionGroup
+    let source: Node, target: Node
+    let sourceLabels: [String], targetLabels: [String]
+    @State private var hovered: Square?
+    @State private var refusal: String?
+    @State private var refusalTask: Task<Void, Never>?
+
+    /// Up to this many channels a side the grid fits the inspector at its narrowest; with more, the canvas wires them.
+    static let mostChannels = 16
+    /// The width the grid may take, its channel names included, at the inspector's narrowest.
+    static let width: CGFloat = 190
+
+    struct Square: Hashable {
+        let row: Int, column: Int
+    }
+
+    var body: some View {
+        let rows = sourceLabels.count, columns = targetLabels.count
+        let info = model.info
+        let sourceTitle = info.title(source), targetTitle = info.title(target)
+        if rows == 0 || columns == 0 {
+            EmptyView()
+        } else if rows > Self.mostChannels || columns > Self.mostChannels {
+            Text("Too many channels to show here: drag cables on the canvas to change which channels connect.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            let cell = min(20, (Self.width / CGFloat(max(rows, columns) + 1)).rounded(.down))
+            let cables = Dictionary(group.cables.map { (Square(row: $0.from.channel, column: $0.to.channel), $0) },
+                                    uniquingKeysWith: { first, _ in first })
+            let tint = NodeStyle.tint(source.kind)
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: cell, height: cell)
+                        ForEach(0..<columns, id: \.self) { column in
+                            label(targetLabels, column, cell: cell, lit: hovered?.column == column)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                    ForEach(0..<rows, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            label(sourceLabels, row, cell: cell, lit: hovered?.row == row)
+                                .accessibilityHidden(true)
+                            ForEach(0..<columns, id: \.self) { column in
+                                square(Square(row: row, column: column), cable: cables[Square(row: row, column: column)],
+                                       cell: cell, tint: tint, sourceTitle: sourceTitle, targetTitle: targetTitle)
+                            }
+                        }
+                    }
+                }
+                caption(cables: cables, sourceTitle: sourceTitle, targetTitle: targetTitle)
+            }
+        }
+    }
+
+    /// A channel's name over its column or beside its row: L, R or a number (a longer name shows when pointing at it).
+    private func label(_ labels: [String], _ index: Int, cell: CGFloat, lit: Bool) -> some View {
+        let name = labels[index]
+        return Text(name.count <= 2 ? name : "\(index + 1)")
+            .font(.system(size: min(11, cell * 0.62)).monospacedDigit())
+            .foregroundStyle(lit ? .primary : .secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .frame(width: cell, height: cell)
+    }
+
+    private func square(_ square: Square, cable: Cable?, cell: CGFloat, tint: Color, sourceTitle: String,
+                        targetTitle: String) -> some View {
+        let lit = hovered == square
+        let idle = cable.map { model.plan.idleCables.contains($0.id) } ?? false
+        let silent = cable.map { (model.fader(AppModel.levelKey(cable: $0.id)).value ?? $0.gainDB) <= Gain.floorDB } ?? false
+        let name = "\(sourceTitle) \(sourceLabels[square.row]) to \(targetTitle) \(targetLabels[square.column])"
+        return Button { toggle(square) } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: 3)
+                    .fill(lit ? Color.primary.opacity(0.1) : (square.row + square.column).isMultiple(of: 2) ? Color.primary.opacity(0.03) : .clear)
+                if cable != nil {
+                    // A silenced cable is a ring: connected, but nothing plays through it.
+                    if silent {
+                        Circle().strokeBorder(tint, lineWidth: 1.5).frame(width: cell * 0.55, height: cell * 0.55)
+                    } else {
+                        Circle().fill(tint).frame(width: cell * 0.55, height: cell * 0.55)
+                    }
+                } else {
+                    Circle().fill(Color.secondary.opacity(lit ? 0.6 : 0.3)).frame(width: max(3, cell * 0.18), height: max(3, cell * 0.18))
+                }
+            }
+            .opacity(idle ? 0.5 : 1)
+            .frame(width: cell, height: cell)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = square } else if hovered == square { hovered = nil }
+        }
+        .accessibilityLabel(name)
+        .accessibilityValue(cable.map { "Connected, \(Gain.text($0.gainDB))" } ?? "Not connected")
+        .accessibilityHint(cable == nil ? "Connects these channels" : "Disconnects these channels")
+        .accessibilityAddTraits(cable == nil ? [] : .isSelected)
+    }
+
+    /// Under the grid: why a click couldn't connect, the channels pointed at, or which side is which.
+    private func caption(cables: [Square: Cable], sourceTitle: String, targetTitle: String) -> some View {
+        let text: String
+        var warning = false
+        if let refusal {
+            text = refusal
+            warning = true
+        } else if let hovered {
+            let pair = "\(sourceLabels[hovered.row]) → \(targetLabels[hovered.column])"
+            if let cable = cables[hovered] {
+                text = "\(pair): \(Gain.text(model.fader(AppModel.levelKey(cable: cable.id)).value ?? cable.gainDB)). Click to disconnect."
+            } else {
+                text = "\(pair): not connected. Click to connect."
+            }
+        } else {
+            text = "\(sourceTitle) down the side, \(targetTitle) along the top."
+        }
+        return Text(text)
+            .font(.caption)
+            .foregroundStyle(warning ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+            // The same height while pointing from square to square; a refusal may need more.
+            .lineLimit(refusal == nil ? 2 : 5, reservesSpace: true)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(refusal == nil)
+    }
+
+    private func toggle(_ square: Square) {
+        let from = PortRef(node: source.id, channel: square.row), to = PortRef(node: target.id, channel: square.column)
+        if let problem = model.toggleCable(from: from, to: to) { refuse(problem.message) } else { refusal = nil }
+    }
+
+    private func refuse(_ message: String) {
+        refusal = message
+        refusalTask?.cancel()
+        refusalTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            refusal = nil
+        }
     }
 }
 
@@ -998,38 +1247,64 @@ struct GainSlider: View {
     @Environment(AppModel.self) private var model
     let title: String?
     let dB: Double
-    /// What it moves (`AppModel.levelKey`): while it moves it shows that value, before the graph has it.
-    let fader: String
+    /// What it moves (`AppModel.levelKey`): while it moves it shows that value, before the graph has it. Nil when `dB`
+    /// already is the value to show (a connection row's fader, worked out from its cables' faders).
+    let fader: String?
+    /// Shown in place of the level ("−6.0 to 0 dB" for a connection row's cables).
+    var valueText: String? = nil
+    /// The title, slider and level on one line, for lists of cables.
+    var inline = false
     let onChange: (Double) -> Void
     /// Option or Command is held: a click on the fader resets it instead of moving it.
     @State private var resetArmed = false
 
     var body: some View {
-        let dB = model.fader(fader).value ?? dB
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                if let title { Text(title) }
-                Spacer()
-                Text(Gain.text(dB))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-            }
-            Slider(value: Binding(get: { dB }, set: { onChange(($0 * 2).rounded() / 2) }), in: Gain.floorDB...Gain.ceilingDB,
-                   onEditingChanged: { if !$0 { model.endEditing() } })
-                .controlSize(.small)
-                .onTapGesture(count: 2) { reset() }
-                .overlay {
-                    // The slider handles its own clicks, so while a modifier is down a clear layer takes them.
-                    if resetArmed {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { reset() }
-                    }
+        let dB = fader.flatMap { model.fader($0).value } ?? dB
+        let value = Text(valueText ?? Gain.text(dB))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .font(.callout)
+        if inline {
+            HStack(spacing: 6) {
+                if let title {
+                    Text(title)
+                        .font(.callout)
+                        .lineLimit(1)
+                        .frame(maxWidth: 70, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .onModifierKeysChanged(mask: [.option, .command]) { _, keys in resetArmed = !keys.isEmpty }
-                .help("Option-click or Command-click to reset to 0 dB")
+                slider(dB)
+                value.lineLimit(1).frame(minWidth: 46, alignment: .trailing)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    if let title { Text(title).lineLimit(1) }
+                    Spacer()
+                    value
+                }
+                slider(dB)
+            }
         }
+    }
+
+    private func slider(_ dB: Double) -> some View {
+        Slider(value: Binding(get: { dB }, set: { onChange(($0 * 2).rounded() / 2) }), in: Gain.floorDB...Gain.ceilingDB,
+               onEditingChanged: { if !$0 { model.endEditing() } })
+            .controlSize(.small)
+            .onTapGesture(count: 2) { reset() }
+            .overlay {
+                // The slider handles its own clicks, so while a modifier is down a clear layer takes them.
+                if resetArmed {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { reset() }
+                }
+            }
+            .onModifierKeysChanged(mask: [.option, .command]) { _, keys in resetArmed = !keys.isEmpty }
+            .help("Option-click or Command-click to reset to 0 dB")
+            .accessibilityLabel(title ?? "Level")
+            .accessibilityValue(valueText ?? Gain.text(dB))
     }
 
     private func reset() {

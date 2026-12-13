@@ -127,7 +127,13 @@ without your voice chat, step by step.
   into the device Sound settings play through (their output or sound effects) warns that apps or alerts would come
   out twice, unless it plays **Only through Junction**.
 - **Inspector**: level and mute per node and per cable (Option- or Command-click a fader to put it back to 0 dB), the
-  virtual device's settings, the apps a System Audio node leaves out, and any problem a node has. A cable shows its
+  virtual device's settings, the apps a System Audio node leaves out, and any problem a node has. A node's
+  **Connections** are one row per node it's wired to: the wiring in a few words ("1–8 → 1–8", "1 → L R"), Disconnect,
+  and one fader for all those cables (the loudest follows it, the others keep their distance, a cable turned all the
+  way down stays down). Opened, a row shows a patch grid of the two nodes' channels (up to 16 a side; click a square to
+  connect or disconnect them, a new cable at the loudest one's level) and each cable's fader, MIDI Learn and
+  Disconnect; closed, a tinted keyboard button says MIDI drives one of its cables. A row is open in both nodes'
+  inspectors; rows aren't saved. A cable shows its
   approximate delay; a receiving node (virtual device or output) has a buffer size (64–1024 frames, or automatic) and
   a sample-rate conversion setting.
 - **Sample-rate conversion**: a device running at another rate than the virtual device it feeds or plays is

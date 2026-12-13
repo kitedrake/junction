@@ -390,6 +390,51 @@ enum Snapshot {
                 model.selection = .node(effects.id)
             }
             await both("effects")
+            // An eight-channel band mix: a made-up stage box's channels 1–2 through a vocal Effects node, 3–8 straight
+            // into the device at different levels, the device on the headphones. The stage box selected, its row into
+            // the device opened on its patch grid (all of it taken out again afterwards).
+            if wanted("connections"), let first = model.canvas,
+               let headphones = model.inventory.device("demo.headphones") {
+                let saved = model.graph, savedInventory = model.inventory
+                let savedStatuses = model.statuses, savedMeters = model.meters
+                let band = VirtualDevice(name: "Band Mix", channels: 8, icon: .stream)
+                let stage = DeviceInfo(uid: "demo.stagebox", name: "Stage Box", inputChannels: 8, outputChannels: 0)
+                var inventory = model.inventory
+                inventory.devices += [stage, DeviceInfo(uid: band.uid, name: band.name, inputChannels: 8, outputChannels: 8,
+                                                        isJunction: true)]
+                let device = Node(kind: .virtualDevice(band.id), x: CanvasColumn.device, y: 60, canvas: band.id)
+                let box = Node(kind: .device(stage.ref), role: .source, x: 40, y: 60, canvas: band.id)
+                let vocals = Node(kind: .effects(channels: 2), x: 330, y: 60, canvas: band.id,
+                                  effects: [Effect(.highPass), Effect(.dynamics)], name: "Vocals")
+                let phones = Node(kind: .device(headphones.ref), role: .output, x: 910, y: 60, canvas: band.id)
+                func wire(_ a: Node, _ ac: Int, _ b: Node, _ bc: Int, _ dB: Double = 0) -> Cable {
+                    Cable(from: PortRef(node: a.id, channel: ac), to: PortRef(node: b.id, channel: bc), gainDB: dB)
+                }
+                var graph = model.graph
+                graph.virtualDevices.append(band)
+                graph.nodes += [device, box, vocals, phones]
+                graph.cables += [wire(box, 0, vocals, 0), wire(box, 1, vocals, 1), wire(vocals, 0, device, 0),
+                                 wire(vocals, 1, device, 1), wire(device, 0, phones, 0, -12), wire(device, 1, phones, 1, -12)]
+                graph.cables += zip(2..<8, [-3.0, -3, 0, 0, -6, -6]).map { wire(box, $0, device, $0, $1) }
+                Editing.tidyUp(&graph, canvas: band.id, inventory: inventory)
+                if let scene = graph.scenes.first {  // saved into the Streaming scene, so it doesn't show as changed
+                    graph.scenes[0] = RoutingScene(id: scene.id, name: scene.name, capturing: graph)
+                }
+                model.graph = graph
+                model.setDemoState(inventory: inventory, statuses: savedStatuses, meters: savedMeters)
+                model.showCanvas(band.id)
+                try? await Task.sleep(for: .milliseconds(300))
+                model.zoomToFit()
+                model.selection = .node(box.id)
+                model.expandedConnections = Set(ConnectionGroup.groups(of: box.id, in: graph).filter { $0.other == device.id }.map(\.id))
+                await both("connections")
+                model.expandedConnections = []
+                model.selection = nil
+                model.graph = saved
+                model.setDemoState(inventory: savedInventory, statuses: savedStatuses, meters: savedMeters)
+                model.showCanvas(first)
+                model.zoomToFit()
+            }
             // Calibrations on the made-up four-output interface: measured speakers on outputs 1–2 and a library
             // preset with a warm target and two filters of the user's own on the headphones on 3–4. The canvas with the
             // Headphones node selected (its inspector), then the Calibration view: the headphones, a filter selected
