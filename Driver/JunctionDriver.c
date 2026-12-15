@@ -10,6 +10,13 @@
 // plays its mixes into the output side; apps such as OBS or Discord record from the input side. Apps can also
 // play into a device (pick it as their output) and Junction can pick that audio up from the input side.
 //
+// The host runs a separate IO cycle for each client that plays or records (Junction's aggregate device, a DAW, a
+// browser), each with its own buffer size and timing, and every cycle reads and writes the device's ring on its
+// own. So each frame of the ring carries the sample time it was last written for: a write to a frame already
+// written for the same sample time adds to it (two apps playing at once are mixed), any other write replaces it,
+// and a read returns a frame only if it was written for the sample time being read (an older lap reads as
+// silence). Reads leave the ring as it is, so any number of apps can record the same audio.
+//
 // A device can show apps only one side: "input" (a microphone only) or "output" (a speaker only). The other side
 // then belongs to a hidden companion device ("<uid>.routing") that only Junction uses, so it can still feed or record
 // the device. Every device and companion runs on one shared clock: they report the same clock domain and derive
@@ -30,9 +37,10 @@
 // processes, signed by its team.
 //
 // Threading: gStateMutex guards the device list and each slot's name/uid/format/settings; a slot's ioMutex guards
-// its ring buffer and the gains being ramped. Lock order is always state, then io. gClientMutex guards the capture
-// slots' bookkeeping and is never held together with the others. The IO path (GetZeroTimeStamp, DoIOOperation) never
-// blocks: it only try-locks and reads atomics.
+// its ring buffer, stamps and the gains being ramped. Lock order is always state, then io. gClientMutex guards the
+// capture slots' bookkeeping and is never held together with the others. The IO path (GetZeroTimeStamp,
+// DoIOOperation) never blocks: it only try-locks (retrying for at most kIOLockWaitSeconds, while another client's
+// cycle copies its buffer) and reads atomics.
 
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <dispatch/dispatch.h>
@@ -52,7 +60,7 @@
 
 #pragma mark - Constants
 
-#define kDriverVersion "0.3.2"
+#define kDriverVersion "0.3.3"
 #define kBundleID "com.kitedrake.junction.driver"
 #define kManufacturer "omso"
 #define kModelUID "com.kitedrake.junction.virtual-device"
@@ -86,6 +94,12 @@ enum {
 enum { kDirectionBoth = 0, kDirectionInput = 1, kDirectionOutput = 2 };
 /// Index of a side in the per-side settings.
 enum { kSideOutput = 0, kSideInput = 1 };
+
+/// A ring frame's stamp before anything was written to it: matches no sample time.
+static const SInt64 kNoStamp = INT64_MIN;
+/// How long the IO path keeps trying for a slot's ioMutex while another client's IO cycle holds it (a copy of one
+/// buffer), before it gives up on this cycle.
+static const Float64 kIOLockWaitSeconds = 0.0002;
 
 static const Float64 kSampleRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 static const UInt32 kSampleRateCount = sizeof(kSampleRates) / sizeof(kSampleRates[0]);
@@ -126,6 +140,7 @@ typedef struct {
     pthread_mutex_t ioMutex;
     UInt32 ioClients;
     Float32 *ring;            // kRingFrames * ringChannels, interleaved
+    SInt64 *stamps;           // kRingFrames: the sample time each frame of the ring was written for (kNoStamp: none)
     UInt32 ringChannels;
     Float32 gain[2];          // the gain being applied per side, ramping towards targetGain
 } Slot;
@@ -137,6 +152,7 @@ static UInt64 gGeneration;
 static AudioServerPlugInHostRef gHost;
 static UInt32 gRefCount;
 static Float64 gHostTicksPerSecond;
+static UInt64 gIOLockWaitTicks;
 /// The one clock: every device's zero time stamps count periods from this host time.
 static UInt64 gAnchorHostTime;
 static dispatch_queue_t gNotifyQueue;
@@ -188,6 +204,7 @@ static void OneTimeSetup(void) {
     mach_timebase_info_data_t timebase;
     mach_timebase_info(&timebase);
     gHostTicksPerSecond = 1.0e9 * (Float64)timebase.denom / (Float64)timebase.numer;
+    gIOLockWaitTicks = (UInt64)(gHostTicksPerSecond * kIOLockWaitSeconds);
     gAnchorHostTime = mach_absolute_time();
     gNotifyQueue = dispatch_queue_create("com.kitedrake.junction.driver.notify", DISPATCH_QUEUE_SERIAL);
     gCaptureQueue = dispatch_queue_create("com.kitedrake.junction.driver.capture", DISPATCH_QUEUE_SERIAL);
@@ -332,10 +349,26 @@ static void RequestConfigurationChangeAsync(AudioObjectID deviceID) {
     });
 }
 
-static UInt64 RingPosition(Float64 sampleTime) {
-    SInt64 t = (SInt64)sampleTime;
+/// The whole sample time an IO cycle's buffer starts at.
+static inline SInt64 FrameTime(Float64 sampleTime) { return (SInt64)floor(sampleTime); }
+
+static inline UInt64 RingPosition(SInt64 t) {
     SInt64 m = t % kRingFrames;
     return (UInt64)(m < 0 ? m + kRingFrames : m);
+}
+
+/// Call with the slot's ioMutex held, while no IO runs on it: makes sure the ring has `channels` channels and the
+/// stamps exist, and forgets everything written (a new start, or a new rate: a new time line). False if out of memory.
+static bool ResetRing(Slot *s, UInt32 channels) {
+    if (!s->ring || s->ringChannels != channels) {
+        free(s->ring);
+        s->ring = calloc((size_t)kRingFrames * channels, sizeof(Float32));
+        s->ringChannels = s->ring ? channels : 0;
+    }
+    if (!s->stamps) s->stamps = malloc((size_t)kRingFrames * sizeof(SInt64));
+    if (s->stamps)
+        for (UInt32 i = 0; i < kRingFrames; i++) s->stamps[i] = kNoStamp;
+    return s->ring && s->stamps;
 }
 
 /// The URL of a bundled icon. Inside coreaudiod the driver is a loaded bundle; a test harness that loads only the
@@ -1104,16 +1137,16 @@ static OSStatus PerformDeviceConfigurationChange(AudioServerPlugInDriverRef d, A
     Float64 rate = s->sampleRate;
     pthread_mutex_lock(&s->ioMutex);
     // The host stops IO before a configuration change. If a client is still registered, resize now so the IO path
-    // never sees a ring of the wrong size; otherwise StartIO allocates.
+    // never sees a ring of the wrong size; otherwise StartIO allocates. Either way what was written is forgotten:
+    // a new rate is a new time line.
     if (s->ring && s->ringChannels != channels) {
         free(s->ring);
         s->ring = NULL;
         s->ringChannels = 0;
-        if (s->ioClients > 0) {
-            s->ring = calloc((size_t)kRingFrames * channels, sizeof(Float32));
-            s->ringChannels = s->ring ? channels : 0;
-        }
     }
+    if (s->ioClients > 0) ResetRing(s, channels);
+    else if (s->stamps)
+        for (UInt32 i = 0; i < kRingFrames; i++) s->stamps[i] = kNoStamp;
     for (int side = 0; side < 2; side++)
         s->gain[side] = atomic_load_explicit(&s->targetGain[side], memory_order_relaxed);
     atomic_store_explicit(&s->ticksPerFrame, gHostTicksPerSecond / rate, memory_order_relaxed);
@@ -1701,18 +1734,12 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UI
         status = kAudioHardwareBadDeviceError;
     } else {
         if (s->ioClients == 0) {
-            if (!s->ring || s->ringChannels != channels) {
-                free(s->ring);
-                s->ring = calloc((size_t)kRingFrames * channels, sizeof(Float32));
-                s->ringChannels = s->ring ? channels : 0;
-            } else {
-                memset(s->ring, 0, (size_t)kRingFrames * channels * sizeof(Float32));
-            }
+            ResetRing(s, channels);
             atomic_store_explicit(&s->ticksPerFrame, gHostTicksPerSecond / rate, memory_order_relaxed);
             for (int side = 0; side < 2; side++)  // start at the right level, without a ramp
                 s->gain[side] = atomic_load_explicit(&s->targetGain[side], memory_order_relaxed);
         }
-        if (!s->ring) status = kAudioHardwareUnspecifiedError;
+        if (!s->ring || !s->stamps) status = kAudioHardwareUnspecifiedError;
         else s->ioClients++;
     }
     pthread_mutex_unlock(&s->ioMutex);
@@ -1778,27 +1805,68 @@ static OSStatus EndIOOperation(AudioServerPlugInDriverRef d, AudioObjectID devic
     return noErr;
 }
 
-/// Scales interleaved samples by a gain that moves from `*gain` towards `target` by at most 1/kRampFrames per
-/// frame, and leaves `*gain` where it got to.
-static void ApplyGain(Float32 *samples, UInt32 frames, UInt32 channels, Float32 *gain, Float32 target) {
-    Float32 g = *gain;
-    if (g == target) {
-        if (g == 1) return;
-        if (g == 0) {
-            memset(samples, 0, (size_t)frames * channels * sizeof(Float32));
-            return;
-        }
-        for (size_t i = 0; i < (size_t)frames * channels; i++) samples[i] *= g;
-        return;
-    }
+/// The gain for the next frame: `g` moved towards `target` by at most 1/kRampFrames.
+static inline Float32 RampStep(Float32 g, Float32 target) {
     const Float32 step = 1.0f / kRampFrames;
-    for (UInt32 f = 0; f < frames; f++) {
-        if (g < target) g = g + step > target ? target : g + step;
-        else if (g > target) g = g - step < target ? target : g - step;
-        Float32 *frame = samples + (size_t)f * channels;
-        for (UInt32 c = 0; c < channels; c++) frame[c] *= g;
+    if (g < target) return g + step > target ? target : g + step;
+    if (g > target) return g - step < target ? target : g - step;
+    return g;
+}
+
+/// Takes a slot's ioMutex for the IO path. Other clients' IO cycles run on other threads and hold it only to copy one
+/// buffer, so this keeps trying for up to kIOLockWaitSeconds; a configuration change holds it longer, and then this
+/// gives up (false) and the cycle passes silence. Never blocks.
+static bool LockIO(Slot *s) {
+    if (pthread_mutex_trylock(&s->ioMutex) == 0) return true;
+    UInt64 start = mach_absolute_time();
+    for (;;) {
+#if defined(__arm64__)
+        __asm__ volatile("yield");
+#elif defined(__x86_64__)
+        __asm__ volatile("pause");
+#endif
+        if (pthread_mutex_trylock(&s->ioMutex) == 0) return true;
+        if (mach_absolute_time() - start > gIOLockWaitTicks) return false;
     }
-    *gain = g;
+}
+
+/// ReadInput: the frames written for these sample times, at the input volume; frames that weren't (nothing played
+/// them, or they are from an older lap of the ring) are silence. The ring is left as it is for other readers.
+static void ReadRing(Slot *s, Float32 *buffer, UInt32 frames, UInt32 channels, SInt64 start, Float32 target) {
+    Float32 g = s->gain[kSideInput];
+    for (UInt32 f = 0; f < frames; f++) {
+        SInt64 t = start + (SInt64)f;
+        UInt64 position = RingPosition(t);
+        if (g != target) g = RampStep(g, target);
+        Float32 *out = buffer + (size_t)f * channels;
+        if (s->stamps[position] != t || g == 0) {
+            memset(out, 0, (size_t)channels * sizeof(Float32));
+            continue;
+        }
+        const Float32 *in = s->ring + position * channels;
+        for (UInt32 c = 0; c < channels; c++) out[c] = in[c] * g;
+    }
+    s->gain[kSideInput] = g;
+}
+
+/// WriteMix: one client's IO cycle, at the output volume. A frame another cycle already wrote for the same sample
+/// time gets this one added to it; any other frame is replaced and stamped with its sample time.
+static void WriteRing(Slot *s, const Float32 *buffer, UInt32 frames, UInt32 channels, SInt64 start, Float32 target) {
+    Float32 g = s->gain[kSideOutput];
+    for (UInt32 f = 0; f < frames; f++) {
+        SInt64 t = start + (SInt64)f;
+        UInt64 position = RingPosition(t);
+        if (g != target) g = RampStep(g, target);
+        const Float32 *in = buffer + (size_t)f * channels;
+        Float32 *out = s->ring + position * channels;
+        if (s->stamps[position] == t) {
+            for (UInt32 c = 0; c < channels; c++) out[c] += in[c] * g;
+        } else {
+            for (UInt32 c = 0; c < channels; c++) out[c] = in[c] * g;
+            s->stamps[position] = t;
+        }
+    }
+    s->gain[kSideOutput] = g;
 }
 
 static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID deviceID, AudioObjectID streamID,
@@ -1814,14 +1882,13 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID device
     if ((!isRead && !isWrite && !isProcess) || !mainBuffer || !cycle || frames == 0) return noErr;
     Slot *s = &gSlots[slot];
     Float32 *buffer = mainBuffer;
-    if (pthread_mutex_trylock(&s->ioMutex) != 0) {
+    if (!LockIO(s)) {
         // A configuration change holds the ring; deliver silence for this cycle.
         if (isRead) memset(buffer, 0, (size_t)frames * s->channels * sizeof(Float32));
         return noErr;
     }
     UInt32 channels = s->ringChannels;
-    Float32 *ring = s->ring;
-    if (!ring || channels != s->channels) {
+    if (!s->ring || !s->stamps || channels != s->channels) {
         if (isRead) memset(buffer, 0, (size_t)frames * s->channels * sizeof(Float32));
         pthread_mutex_unlock(&s->ioMutex);
         return noErr;
@@ -1834,26 +1901,8 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID device
     }
     int side = isRead ? kSideInput : kSideOutput;
     Float32 target = atomic_load_explicit(&s->targetGain[side], memory_order_relaxed);
-    UInt64 position = RingPosition(isRead ? cycle->mInputTime.mSampleTime : cycle->mOutputTime.mSampleTime);
-    UInt32 done = 0;
-    while (done < frames) {
-        UInt32 chunk = frames - done;
-        UInt32 untilWrap = (UInt32)(kRingFrames - position);
-        if (chunk > untilWrap) chunk = untilWrap;
-        Float32 *ringPart = ring + position * channels;
-        Float32 *bufferPart = buffer + (size_t)done * channels;
-        size_t bytes = (size_t)chunk * channels * sizeof(Float32);
-        if (isRead) {
-            memcpy(bufferPart, ringPart, bytes);
-            memset(ringPart, 0, bytes);  // consumed: if nothing is written again, the next lap reads silence
-            ApplyGain(bufferPart, chunk, channels, &s->gain[side], target);
-        } else {
-            memcpy(ringPart, bufferPart, bytes);
-            ApplyGain(ringPart, chunk, channels, &s->gain[side], target);
-        }
-        done += chunk;
-        position = (position + chunk) % kRingFrames;
-    }
+    if (isRead) ReadRing(s, buffer, frames, channels, FrameTime(cycle->mInputTime.mSampleTime), target);
+    else WriteRing(s, buffer, frames, channels, FrameTime(cycle->mOutputTime.mSampleTime), target);
     pthread_mutex_unlock(&s->ioMutex);
     return noErr;
 }

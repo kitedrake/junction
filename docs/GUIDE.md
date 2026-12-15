@@ -1093,6 +1093,13 @@ Sending a device's sound back into itself would make it ring louder and louder. 
 If you change Sound settings later in a way that would close a loop, Junction stops using that cable (it turns
 dashed) and explains why on the node.
 
+Junction can't see loops that go through another app. A music app (a DAW) that records from one of your devices and
+also plays into it sends whatever it monitors straight back into its own input: with input monitoring on, or a track
+armed to record, that's a fast stuttering echo, or a loud noise that keeps going after you stop. With System Audio on
+that device's canvas it builds up faster, because System Audio brings the app's playback in a second time. Choose
+your speakers or headphones as the app's output, or turn its monitoring off, and put the app in System Audio's
+**Leave out** list.
+
 ## 17. Updating or removing the driver
 
 - When a new Junction comes with a newer driver, the sidebar and the menu bar show **Driver update available** with
@@ -1128,6 +1135,8 @@ there is one, is offered as above.
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari and other apps built on Safari share one process, so they can only be left out together. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
 | Apps or alert sounds come out twice in a device | System Audio is wired into the device Sound settings play through, so the sound arrives directly and through System Audio (the System Audio node says so). Choose another output or sound-effects device in Sound settings, remove System Audio from that canvas, or turn on **Only through Junction**. |
+| A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and put it in System Audio's **Leave out** list. |
+| Garbled sound when a DAW uses a device as input and output while Junction feeds it | Update the driver (**Update Driver…**): drivers before 0.3.3 let the last app to play into a device replace what the others played. |
 | Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
 | A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate in Audio MIDI Setup. |
 | Converted sound drops out for a moment | The device stopped delivering sound in time (a busy Mac, or a device that paused), so Junction faded it out and back in rather than click. A bigger **Buffer size** helps; the Routing Log shows rebuilds if the device stopped altogether. |

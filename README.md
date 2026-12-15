@@ -339,7 +339,12 @@ Three parts (five with the helpers):
    plug-in object (`jcfg`: uid, name, channels, sample rate); the driver adds, renames, reshapes (through the host's
    configuration-change path) and removes devices to match, and saves the list in Core Audio's own storage so the
    devices exist after a restart even when Junction isn't running. Audio written to a device's output lands in a ring
-   buffer indexed by sample time and is read back by its input. Before that mix, the driver copies each client's
+   buffer indexed by sample time and is read back by its input. Core Audio runs a separate IO cycle for every app
+   that plays or records (Junction's aggregate device, a DAW, a browser), each with its own buffer size, so every
+   frame of the ring is stamped with the sample time it was written for: cycles writing the same frames add up,
+   reads leave the ring as it is (any number of apps can record), and a frame from an older lap reads as silence
+   (driver 0.3.3; before, the last app to write replaced the others and the first to read took the audio away from
+   the rest, which garbled a device that a DAW used as both input and output while Junction fed it). Before that mix, the driver copies each client's
    output (`ProcessOutput`, keyed by the pid and bundle ID `AddDeviceClient` reported) into a ring of its own in one
    shared memory region (layout: `Sources/JunctionKernel/include/JunctionCaptureRing.h`): 32 client slots of 8192
    frames and up to 8 channels, indexed by the device's sample time, one writer and any number of readers, lock-free
@@ -883,6 +888,11 @@ system-audio permissions and **Install Driver…** with the first one.
   that the driver publishes only for Junction. Whether every app honours the hidden flag and the channel names
   hasn't been checked on a real Mac yet.
 - Virtual devices can't feed each other; to use the same source in two devices, add it to both canvases.
+- Several apps on one device at once (driver 0.3.3: stamped ring frames, writes mixed, reads non-destructive) is
+  tested only in the driver harness, with stand-in IO cycles of different sizes and two threads writing at once, not
+  yet with real apps. An IO cycle that can't take the device's lock within 0.2 ms (a configuration change holds it)
+  passes silence for that cycle. Loops through another app (a DAW recording from and playing into the same device
+  with monitoring on, worse with System Audio on that canvas) can't be seen by Junction; the guide explains them.
 - Per-app capture through a virtual device works end to end only with the driver installed and Junction Driver
   Installer installed and allowed (builds made with `DRIVER_DAEMON=1`): the daemon is the only way the region reaches
   Junction, and an ad-hoc signed daemon accepts nobody. It hasn't been tried on a real Mac yet: the driver reaching

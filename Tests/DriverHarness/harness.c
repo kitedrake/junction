@@ -392,12 +392,91 @@ static void TestLoopbackThrough(AudioObjectID writer, AudioObjectID reader, UInt
     memset(read, 0xff, sizeof(Float32) * frames * channels);
     CHECK(DoIO(reader, kAudioServerPlugInIOOperationReadInput, at, read, frames) == noErr, "ReadInput failed");
     CHECK(memcmp(written, read, sizeof(Float32) * frames * channels) == 0, "loopback at %.0f returned different samples", at);
+    // Another app recording the same frames gets them too: reading leaves the ring as it is.
+    memset(read, 0xff, sizeof(Float32) * frames * channels);
     DoIO(reader, kAudioServerPlugInIOOperationReadInput, at, read, frames);
+    CHECK(memcmp(written, read, sizeof(Float32) * frames * channels) == 0, "a second read at %.0f differed", at);
+    // A lap later nothing was played there: silence, not the old lap again.
+    DoIO(reader, kAudioServerPlugInIOOperationReadInput, at + kRingFrames, read, frames);
     bool silent = true;
     for (UInt32 i = 0; i < frames * channels; i++) if (read[i] != 0) silent = false;
-    CHECK(silent, "samples at %.0f were read twice (should be consumed)", at);
+    CHECK(silent, "samples at %.0f came back a lap later", at);
     free(written);
     free(read);
+}
+
+/// Fills a stereo buffer with one value.
+static void Fill(Float32 *buffer, UInt32 frames, Float32 value) {
+    for (UInt32 i = 0; i < frames * 2; i++) buffer[i] = value;
+}
+
+/// Whether frames [from, to) of a stereo buffer all hold `value`.
+static bool Holds(const Float32 *buffer, UInt32 from, UInt32 to, Float32 value) {
+    for (UInt32 i = from * 2; i < to * 2; i++) if (buffer[i] != value) return false;
+    return true;
+}
+
+typedef struct {
+    AudioObjectID device;
+    Float64 start;
+    UInt32 frames, chunk;
+    Float32 value;
+} ChunkWriter;
+
+static void *WriteChunks(void *context) {
+    ChunkWriter *w = context;
+    Float32 *buffer = malloc(sizeof(Float32) * w->chunk * 2);
+    Fill(buffer, w->chunk, w->value);
+    for (UInt32 done = 0; done < w->frames; done += w->chunk)
+        DoIO(w->device, kAudioServerPlugInIOOperationWriteMix, w->start + done, buffer, w->chunk);
+    free(buffer);
+    return NULL;
+}
+
+/// Several apps on one stereo device at unity gain, each in its own IO cycle with its own buffer size (the host runs
+/// one per client): what they play in the same frames is mixed, every reader gets it, and an older lap never comes
+/// back.
+static void TestSeveralClients(AudioObjectID device, Float64 at) {
+    enum { kFrames = 512 };
+    Float32 a[kFrames * 2], b[128 * 2], read[kFrames * 2];
+    // One client plays 512 frames of 0.25; another plays 0.5 in 128-frame cycles over frames 64…448 of them.
+    Fill(a, kFrames, 0.25f);
+    Fill(b, 128, 0.5f);
+    DoIO(device, kAudioServerPlugInIOOperationWriteMix, at, a, kFrames);
+    for (UInt32 f = 64; f < 448; f += 128) DoIO(device, kAudioServerPlugInIOOperationWriteMix, at + f, b, 128);
+    DoIO(device, kAudioServerPlugInIOOperationReadInput, at, read, kFrames);
+    CHECK(Holds(read, 0, 64, 0.25f) && Holds(read, 64, 448, 0.75f) && Holds(read, 448, kFrames, 0.25f),
+          "two clients playing into the same frames should be mixed");
+    // A client recording in smaller cycles gets the same mix.
+    for (UInt32 f = 0; f < kFrames; f += 128) DoIO(device, kAudioServerPlugInIOOperationReadInput, at + f, read + f * 2, 128);
+    CHECK(Holds(read, 0, 64, 0.25f) && Holds(read, 64, 448, 0.75f) && Holds(read, 448, kFrames, 0.25f),
+          "a second recording client should get the same mix");
+    // The next lap: one client plays 128 frames. They replace the old lap instead of adding to it, and the rest of
+    // the old lap reads as silence.
+    DoIO(device, kAudioServerPlugInIOOperationWriteMix, at + kRingFrames, a, 128);
+    DoIO(device, kAudioServerPlugInIOOperationReadInput, at + kRingFrames, read, kFrames);
+    CHECK(Holds(read, 0, 128, 0.25f) && Holds(read, 128, kFrames, 0),
+          "a new lap should replace the old one, and what wasn't played again should be silence");
+
+    // Two clients' IO threads writing at once: every frame ends up with both.
+    Float64 start = at + 3 * kRingFrames;
+    ChunkWriter first = {device, start, 8192, 512, 1}, second = {device, start, 8192, 128, 2};
+    pthread_t threads[2];
+    pthread_create(&threads[0], NULL, WriteChunks, &first);
+    pthread_create(&threads[1], NULL, WriteChunks, &second);
+    pthread_join(threads[0], NULL);
+    pthread_join(threads[1], NULL);
+    Float32 *mixed = malloc(sizeof(Float32) * 8192 * 2);
+    DoIO(device, kAudioServerPlugInIOOperationReadInput, start, mixed, 8192);
+    UInt32 both = 0, odd = 0;
+    for (UInt32 i = 0; i < 8192 * 2; i++) {
+        if (mixed[i] == 3) both++;
+        else if (mixed[i] != 1 && mixed[i] != 2) odd++;
+    }
+    // A cycle that waited too long for the lock passes silence instead; allow for one under a loaded machine.
+    CHECK(odd == 0 && both >= 8192 * 2 * 9 / 10, "concurrent clients: %u of %u samples mixed, %u wrong", both,
+          8192 * 2, odd);
+    free(mixed);
 }
 
 static void TestLoopback(AudioObjectID device, UInt32 channels, Float64 at, UInt32 frames) {
@@ -1137,6 +1216,7 @@ int main(int argc, char **argv) {
     TestLoopback(streamDevice, 2, 1000, 512);
     TestLoopback(streamDevice, 2, kRingFrames - 100, 512);
     TestLoopback(streamDevice, 2, 5 * kRingFrames + 7, 4096);
+    TestSeveralClients(streamDevice, 9 * kRingFrames + 300);
     CHECK((*gDriver)->StopIO(gDriver, streamDevice, 1) == noErr, "StopIO");
 
     // Rename: announced, no new device.
