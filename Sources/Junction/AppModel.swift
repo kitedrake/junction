@@ -802,9 +802,11 @@ final class AppModel {
         guard !isDemo else { return }
         let now = Date()
         var running: Set<UUID> = []
+        var taps: [TapPlan] = []
         if graph.isRoutingOn {
             for sink in plan.sinks where statuses[sink.sinkNode]?.state == .running {
                 running.formUnion(sink.taps.map(\.node))
+                taps += sink.taps
             }
         }
         heard = heard.filter { running.contains($0.key) }
@@ -817,7 +819,13 @@ final class AppModel {
             case .application(let app):
                 if playing.contains(where: { $0.bundleID == app.bundleID }) { silent.insert(id) }
             case .systemAudio(let excluded):
-                if playing.contains(where: { app in !excluded.contains { $0.bundleID == app.bundleID } }) { silent.insert(id) }
+                // An app on the tap's own device may be left out (see `TapPlan.leavesOutPlayersOf`): it doesn't count.
+                let mine = taps.filter { $0.node == id }
+                if playing.contains(where: { app in
+                    !excluded.contains { $0.bundleID == app.bundleID } && mine.contains {
+                        !$0.leavesOut(playingInto: app.outputDeviceUIDs, recordingFrom: app.inputDeviceUIDs)
+                    }
+                }) { silent.insert(id) }
             default:
                 break
             }

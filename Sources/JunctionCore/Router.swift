@@ -90,6 +90,10 @@ public final class Router: @unchecked Sendable {
     private var held: Set<UUID> = []
     /// Builds a sink's taps, aggregate and IOProc: `SinkRunner.start`, or a stand-in that opens nothing in tests.
     private let startSink: (SinkRunner, [HAL.AudioProcess]) throws -> Void
+    /// While a tap leaves out apps by the devices they use: told when a process switches devices or starts or stops
+    /// (`queue` only). A new process shows up through `processesChanged`.
+    private var processWatcher: HAL.ProcessWatcher?
+    private var processRefreshPending = false
 
     struct Failure {
         var key: String
@@ -155,6 +159,7 @@ public final class Router: @unchecked Sendable {
             self.statuses = [:]
             self.failures = [:]
             self.progress = [:]
+            self.processWatcher = nil  // process objects are gone too
             self.retry?.cancel()
             self.onStatus(self.statuses)
         }
@@ -217,14 +222,39 @@ public final class Router: @unchecked Sendable {
 
     /// Re-resolves which processes each tap includes or leaves out (an app started or quit).
     public func processesChanged() {
-        queue.async {
-            let processes = HAL.audioProcesses()
-            self.lock.lock()
-            let current = Array(self.runners.values)
-            self.lock.unlock()
-            for runner in current {
-            for change in runner.refreshTaps(processes: processes) { self.events.add(.info, change) }
+        queue.async { self.refreshProcesses() }
+    }
+
+    private func refreshProcesses() {
+        let processes = HAL.audioProcesses()
+        for runner in runners.values {
+            for change in runner.refreshTaps(processes: processes) { events.add(.info, change) }
         }
+        watchProcesses(processes)
+    }
+
+    /// Listens to the processes while a running tap leaves out apps by device, so an app that starts playing into
+    /// or recording from a tap's own device is left out at once.
+    private func watchProcesses(_ processes: [HAL.AudioProcess]?) {
+        let needed = runners.values.contains { runner in
+            runner.plan.taps.contains { !$0.leavesOutPlayersOf.isEmpty || !$0.leavesOutRecordersOf.isEmpty }
+        }
+        guard needed else { processWatcher = nil; return }
+        let own = getpid()  // Junction's own IO doesn't change what a tap leaves out
+        guard let ids = (processes ?? (processWatcher == nil ? HAL.audioProcesses() : nil))
+                .map({ Set($0.filter { $0.pid != own }.map(\.objectID)) }),
+              ids != processWatcher?.processes else { return }
+        processWatcher = HAL.ProcessWatcher(processes: ids, queue: queue) { [weak self] in self?.processUsageChanged() }
+    }
+
+    /// A process changed devices (`queue`): changes come in bursts, so refresh once they settle.
+    private func processUsageChanged() {
+        guard !processRefreshPending else { return }
+        processRefreshPending = true
+        queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            guard let self else { return }
+            processRefreshPending = false
+            refreshProcesses()
         }
     }
 
@@ -301,6 +331,7 @@ public final class Router: @unchecked Sendable {
                 recordFailure(sink, error.localizedDescription)
             }
         }
+        watchProcesses(processes)
         effects.keep(Set(plan.sinks.flatMap(\.effectKeys)))
         let live = effects.unitsByEffect
         DispatchQueue.main.async { MainActor.assumeIsolated { PluginWindows.shared.keep(live) } }
@@ -954,7 +985,8 @@ final class SinkRunner: @unchecked Sendable {
 
     /// The tap description for a plan, with the process objects it names right now. Apps are matched with their
     /// helper processes (browsers and Electron apps play sound from helpers). Junction itself is always excluded
-    /// from "all apps" taps, or it would hear its own output.
+    /// from "all apps" taps, or it would hear its own output, and so are processes on the tap's own device (see
+    /// `TapPlan.leavesOutPlayersOf`): by process only, not bundle ID, so the app's other processes stay in.
     static func describe(_ tap: TapPlan, processes: [HAL.AudioProcess], uuid: UUID) -> (CATapDescription, [AudioObjectID]) {
         let own = Bundle.main.bundleIdentifier
         let description: CATapDescription
@@ -972,7 +1004,10 @@ final class SinkRunner: @unchecked Sendable {
                 apps.contains($0.appBundleID) || apps.contains($0.bundleID) || $0.pid == getpid()
                     || HAL.ownBundleIDs.contains($0.appBundleID)
             }
-            members = matching.map(\.objectID)
+            let onDevice = processes.filter {
+                tap.leavesOut(playingInto: $0.outputDeviceUIDs, recordingFrom: $0.inputDeviceUIDs) && !matching.contains($0)
+            }
+            members = (matching + onDevice).map(\.objectID)
             bundleIDs = apps + matching.map(\.bundleID) + (own.map { [$0] } ?? [])
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: members)
         }

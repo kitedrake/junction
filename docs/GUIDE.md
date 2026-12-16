@@ -216,8 +216,9 @@ apps ──▶ speakers  (as before)
 | Permissions (section 15) | Microphone | Microphone and System Audio Recording |
 | When routing stops | Silence until you pick your speakers again in Sound settings | Apps play on your speakers as usual |
 
-**Never both into one device.** A device that is the Mac's output and also gets System Audio receives every app
-twice: once directly and once through System Audio. The System Audio item warns you when this happens.
+**Don't use both on one device.** When a device is the Mac's output, apps already play into it, so System Audio on
+its canvas leaves them out (it would bring them in a second time) and adds only apps you set to play through another
+device. The System Audio item says so.
 
 With B, if you also listen to the device on the speakers apps already play on, you hear everything twice there as
 well: the apps themselves, then the device. Turn on **Only through Junction** on System Audio (section 9) so the apps
@@ -833,10 +834,16 @@ too.
 **Only through Junction** (on System Audio and app nodes) takes that sound away from your speakers while Junction
 captures it, so you hear it only where you route it.
 
-Don't wire System Audio into the device the Mac itself plays through (its output, or **Play sound effects through**,
-in Sound settings): apps or alert sounds would reach that device twice, directly and through System Audio. The System
-Audio node warns you when it happens. Choose another device in Sound settings, remove System Audio from that canvas,
-or turn on **Only through Junction**. Section 5 ("Two ways to bring in your Mac's sound") explains when to use which.
+System Audio also leaves out, without being asked, apps that use its own device right now:
+
+- apps that already play straight into that device: they're there already, and would come out twice;
+- apps that record from it (a DAW, a voice chat): they would hear themselves, which makes an echo or a feedback loop.
+
+It goes by what each app is doing at that moment, so an app that switches devices is left out or brought back at
+once. With **Only through Junction** on, apps playing into the device stay in (System Audio takes away their direct
+sound, so they're heard once); apps recording from it are still left out. If the device is the Mac's output in Sound
+settings, every app already plays into it, so System Audio adds only apps set to play elsewhere, and its node says so.
+Section 5 ("Two ways to bring in your Mac's sound") explains when to use which.
 
 ## 10. Stream without your voice chat (OBS and Discord)
 
@@ -1093,12 +1100,12 @@ Sending a device's sound back into itself would make it ring louder and louder. 
 If you change Sound settings later in a way that would close a loop, Junction stops using that cable (it turns
 dashed) and explains why on the node.
 
-Junction can't see loops that go through another app. A music app (a DAW) that records from one of your devices and
-also plays into it sends whatever it monitors straight back into its own input: with input monitoring on, or a track
-armed to record, that's a fast stuttering echo, or a loud noise that keeps going after you stop. With System Audio on
-that device's canvas it builds up faster, because System Audio brings the app's playback in a second time. Choose
-your speakers or headphones as the app's output, or turn its monitoring off, and put the app in System Audio's
-**Leave out** list.
+Junction can't stop every loop that goes through another app. A music app (a DAW) that records from one of your
+devices and also plays into it sends whatever it monitors straight back into its own input: with input monitoring
+on, or a track armed to record, that's a fast stuttering echo, or a loud noise that keeps going after you stop.
+Choose your speakers or headphones as the app's output, or turn its monitoring off. System Audio on that device's
+canvas doesn't add to the loop: it leaves out apps that record from its own device (section 9). An App item for the
+DAW wired into that device does bring its playback back in, so remove it.
 
 ## 17. Updating or removing the driver
 
@@ -1134,8 +1141,9 @@ there is one, is offered as above.
 | OBS hears nothing from the device | Is routing on (power button)? Is the device switched on in the sidebar? Are its cables solid, not dashed? Check both permissions (section 15). |
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari and other apps built on Safari share one process, so they can only be left out together. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
-| Apps or alert sounds come out twice in a device | System Audio is wired into the device Sound settings play through, so the sound arrives directly and through System Audio (the System Audio node says so). Choose another output or sound-effects device in Sound settings, remove System Audio from that canvas, or turn on **Only through Junction**. |
-| A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and put it in System Audio's **Leave out** list. |
+| An app comes out twice in a device | An App item brings in an app that already plays into that device, so it arrives directly and through the item. Remove the item, choose another output in the app, or turn on **Only through Junction** on the item. (System Audio leaves such apps out by itself, section 9.) |
+| A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and remove any App item for it on that device's canvas. |
+| System Audio is quiet although apps are playing | It leaves out apps that play into its own device or record from it (section 9). Set the app to play through your speakers or headphones to bring it in. |
 | Garbled sound when a DAW uses a device as input and output while Junction feeds it | Update the driver (**Update Driver…**): drivers before 0.3.3 let the last app to play into a device replace what the others played. |
 | Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
 | A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate in Audio MIDI Setup. |

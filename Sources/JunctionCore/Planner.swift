@@ -105,7 +105,9 @@ public struct SinkPlan: Equatable, Sendable, Identifiable {
             devices.map { "\($0.uid):\($0.inputChannels):\($0.outputChannels)@\($0.sampleRate)\($0.sameClock ? "=" : "~")" }
                 .joined(separator: ",")
         }
-        let tapKeys = taps.map { "\($0.node.uuidString):\($0.mode):\($0.mutesOriginal)" }.joined(separator: ",")
+        let tapKeys = taps.map {
+            "\($0.node.uuidString):\($0.mode):\($0.mutesOriginal):\($0.leavesOutPlayersOf):\($0.leavesOutRecordersOf)"
+        }.joined(separator: ",")
         let routeKeys = routes.map {
             "\($0.fromBus.map { "b\($0)." } ?? "")\($0.input)>\($0.bus.map { "b\($0)." } ?? "")\($0.output)"
         }.joined(separator: ",")
@@ -219,6 +221,16 @@ public struct TapPlan: Equatable, Sendable {
     public var name: String
     public var mode: TapMode
     public var mutesOriginal: Bool
+    /// Devices (UIDs) whose apps an "all apps" tap feeding a Junction device leaves out, whatever their bundle IDs:
+    /// apps playing straight into them are already there (they'd be heard twice), and apps recording from them would
+    /// hear themselves (a feedback loop). Matched by process, so it follows apps as they switch devices.
+    public var leavesOutPlayersOf: [String] = []
+    public var leavesOutRecordersOf: [String] = []
+
+    /// Whether the tap leaves out a process (or an app: any of its processes) using these devices.
+    public func leavesOut(playingInto outputs: Set<String>, recordingFrom inputs: Set<String>) -> Bool {
+        !outputs.isDisjoint(with: leavesOutPlayersOf) || !inputs.isDisjoint(with: leavesOutRecordersOf)
+    }
 }
 
 public struct Route: Equatable, Sendable {
@@ -336,10 +348,17 @@ public enum Planner {
                 case .systemAudio(let excluded):
                     guard cable.from.channel < 2 else { plan.idleCables.insert(cable.id); continue }
                     let index = tapIndex(&taps, source, name: "System Audio", mode: .allExcept(excluded.map(\.bundleID)))
+                    if loopbacks.contains(sinkUID) {
+                        // An app on the device itself is left out: one playing into it is already there (unless the
+                        // tap mutes it: then the tap's copy is the one heard), one recording from it would hear itself.
+                        let own = Array(Set([sinkUID, loopback(sinkUID)])).sorted()
+                        taps[index].leavesOutPlayersOf = source.mutesOriginal ? [] : own
+                        taps[index].leavesOutRecordersOf = own
+                    }
                     pending.append((cable, .tap(index), gain, bus))
-                    if let warning = heardTwice(systemAudio: source, into: loopback(sinkUID), name: info.title(sink),
-                                                inventory: inventory) {
-                        plan.note(source.id, warning)
+                    if let note = alreadyPlaying(systemAudio: source, into: loopback(sinkUID), name: info.title(sink),
+                                                 inventory: inventory) {
+                        plan.note(source.id, note)
                     }
                 case .appThroughDevice(let app, let deviceID):
                     guard let virtual = graph.virtualDevice(deviceID), virtual.isEnabled,
@@ -595,17 +614,12 @@ public enum Planner {
         return taps.count - 1
     }
 
-    /// System Audio wired into the device that Sound settings play through: apps (or alert sounds) reach the device
-    /// directly and again through the tap, so they are heard twice. Only through Junction mutes the direct copy.
-    static func heardTwice(systemAudio node: Node, into uid: String, name: String, inventory: Inventory) -> String? {
-        guard !node.mutesOriginal, inventory.device(uid)?.isJunction == true else { return nil }
-        if uid == inventory.defaultOutputUID {
-            return "\(name) is the Mac's output in Sound settings, so apps already play into it, and System Audio adds them again: they're heard twice. Choose another output in Sound settings, or remove System Audio from this canvas."
-        }
-        if uid == inventory.defaultSystemOutputUID {
-            return "Alert sounds play into \(name) (Sound settings › Play sound effects through), and System Audio adds them again: they're heard twice. Choose another device for sound effects in Sound settings, or remove System Audio from this canvas."
-        }
-        return nil
+    /// System Audio wired into the device that Sound settings play through: apps already play into it, so the tap
+    /// leaves them out (see `TapPlan.leavesOutPlayersOf`) and adds only apps set to play elsewhere. Only through
+    /// Junction mutes the direct copy instead, so the tap keeps them.
+    static func alreadyPlaying(systemAudio node: Node, into uid: String, name: String, inventory: Inventory) -> String? {
+        guard !node.mutesOriginal, inventory.device(uid)?.isJunction == true, uid == inventory.defaultOutputUID else { return nil }
+        return "\(name) is the Mac's output in Sound settings, so apps already play into it. System Audio leaves them out here, and adds only apps set to play through another device."
     }
 
     static func unavailableReason(_ node: Node, graph: Graph, inventory: Inventory) -> String {

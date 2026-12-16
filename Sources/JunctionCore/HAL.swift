@@ -158,10 +158,22 @@ public enum HAL {
         /// The .app bundle the process lives in, if any.
         public var appPath: String?
         public var isPlaying: Bool
+        /// The devices it plays into and records from right now (UIDs).
+        public var outputDeviceUIDs: Set<String> = []
+        public var inputDeviceUIDs: Set<String> = []
     }
 
     public static func audioProcesses() -> [AudioProcess] {
         let system = AudioObjectID(kAudioObjectSystemObject)
+        var uids: [AudioObjectID: String] = [:]
+        func devices(_ process: AudioObjectID, _ scope: AudioObjectPropertyScope) -> Set<String> {
+            Set(array(process, kAudioProcessPropertyDevices, scope, of: AudioObjectID.self).compactMap { device in
+                if let uid = uids[device] { return uid }
+                let uid = string(device, kAudioDevicePropertyDeviceUID)
+                uids[device] = uid
+                return uid
+            })
+        }
         return array(system, kAudioHardwarePropertyProcessObjectList, of: AudioObjectID.self).compactMap { id in
             let pid = value(id, kAudioProcessPropertyPID, default: pid_t(-1))
             guard pid > 0 else { return nil }
@@ -171,7 +183,9 @@ public enum HAL {
             guard !appBundleID.isEmpty else { return nil }
             return AudioProcess(objectID: id, pid: pid, bundleID: bundleID, appBundleID: appBundleID,
                                 appName: owner?.name ?? displayName(forBundleID: appBundleID), appPath: owner?.path,
-                                isPlaying: value(id, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0)
+                                isPlaying: value(id, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0,
+                                outputDeviceUIDs: devices(id, kAudioObjectPropertyScopeOutput),
+                                inputDeviceUIDs: devices(id, kAudioObjectPropertyScopeInput))
         }
     }
 
@@ -182,6 +196,8 @@ public enum HAL {
             guard isOfferedApp(bundleID: process.bundleID, appPath: process.appPath) else { continue }
             var app = apps[process.appBundleID] ?? AudioApp(bundleID: process.appBundleID, name: process.appName)
             app.isPlaying = app.isPlaying || process.isPlaying
+            app.outputDeviceUIDs.formUnion(process.outputDeviceUIDs)
+            app.inputDeviceUIDs.formUnion(process.inputDeviceUIDs)
             apps[process.appBundleID] = app
         }
         return apps.values.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
@@ -256,6 +272,41 @@ public enum HAL {
             for (device, address) in registered {
                 var address = address
                 AudioObjectRemovePropertyListenerBlock(device, &address, queue, block)
+            }
+        }
+    }
+
+    /// Calls `handler` on `queue` when one of the given processes starts or stops playing or recording, or changes
+    /// the devices it uses. Keep the returned object alive; dropping it removes the listeners.
+    public final class ProcessWatcher: @unchecked Sendable {
+        public let processes: Set<AudioObjectID>
+        private let queue: DispatchQueue
+        private let block: AudioObjectPropertyListenerBlock
+        private var registered: [(AudioObjectID, AudioObjectPropertyAddress)] = []
+
+        public init(processes: Set<AudioObjectID>, queue: DispatchQueue, handler: @escaping @Sendable () -> Void) {
+            self.processes = processes
+            self.queue = queue
+            block = { _, _ in handler() }
+            let properties: [(AudioObjectPropertySelector, AudioObjectPropertyScope)] = [
+                (kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput),
+                (kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput),
+                (kAudioProcessPropertyIsRunning, kAudioObjectPropertyScopeGlobal),
+            ]
+            for process in processes.sorted() {
+                for (selector, scope) in properties {
+                    var address = HAL.address(selector, scope)
+                    if AudioObjectAddPropertyListenerBlock(process, &address, queue, block) == noErr {
+                        registered.append((process, address))
+                    }
+                }
+            }
+        }
+
+        deinit {
+            for (process, address) in registered {
+                var address = address
+                AudioObjectRemovePropertyListenerBlock(process, &address, queue, block)
             }
         }
     }

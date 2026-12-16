@@ -77,14 +77,20 @@ public struct AudioApp: Hashable, Sendable, Identifiable {
     public var name: String
     /// Whether any of its processes is playing audio right now.
     public var isPlaying: Bool
+    /// The devices its processes play into and record from right now (UIDs).
+    public var outputDeviceUIDs: Set<String>
+    public var inputDeviceUIDs: Set<String>
 
     public var id: String { bundleID }
     public var ref: AppRef { AppRef(bundleID: bundleID, name: name) }
 
-    public init(bundleID: String, name: String, isPlaying: Bool = false) {
+    public init(bundleID: String, name: String, isPlaying: Bool = false, outputDeviceUIDs: Set<String> = [],
+                inputDeviceUIDs: Set<String> = []) {
         self.bundleID = bundleID
         self.name = name
         self.isPlaying = isPlaying
+        self.outputDeviceUIDs = outputDeviceUIDs
+        self.inputDeviceUIDs = inputDeviceUIDs
     }
 }
 

@@ -123,9 +123,10 @@ without your voice chat, step by step.
   and virtual-device edit can be undone and redone (⌘Z, ⇧⌘Z).
 - **No feedback**: every cable runs into the canvas's virtual device or out of it, so devices never feed each other.
   Junction also refuses (or, if Sound settings change later, mutes) a device sent to Default Output while Sound
-  settings play through that same device, and Default Input into the device it stands for. A System Audio node wired
-  into the device Sound settings play through (their output or sound effects) warns that apps or alerts would come
-  out twice, unless it plays **Only through Junction**.
+  settings play through that same device, and Default Input into the device it stands for. A System Audio node
+  feeding one of Junction's devices leaves out the apps using that device right now: those playing straight into it
+  (they'd come out twice; unless it plays **Only through Junction**) and those recording from it (a DAW or voice chat
+  would hear itself). When the device is Sound settings' output, the node says why it adds little.
 - **Inspector**: level and mute per node and per cable (Option- or Command-click a fader to put it back to 0 dB), the
   virtual device's settings, the apps a System Audio node leaves out, and any problem a node has. A node's
   **Connections** are one row per node it's wired to: the wiring in a few words ("1–8 → 1–8", "1 → L R"), Disconnect,
@@ -389,6 +390,10 @@ Three parts (five with the helpers):
    after it), then the sink's routes with the master gain; a route can only read buses that already ran
    (`jk_renderer_create_buses` refuses anything else). A rebuilt sink is built next to the running one, then the two
    cross-fade over 25 ms, so edits don't leave a gap or click. When apps start or quit, taps are updated in place.
+   A System Audio tap feeding a Junction device also leaves out processes whose devices (`kAudioProcessPropertyDevices`)
+   include that device, output side unless it mutes them, input side always; the router listens to each process's
+   devices and IO state while such a tap runs, so a switch updates the tap at once. These go by process object only,
+   never bundle ID, so an app's other helpers stay in and nothing sticks after the app moves.
    **Effects** (`Effects.swift`, `JunctionEffects.c`): a chain is an ordered list of stages for a fixed number of
    non-interleaved channels. Gain, pan (a balance), mono, a noise gate and Calibration's correction (see below) are
    built into the kernel; the high-pass filter (AUHighPass), equalizer (AUNBandEQ, three bands), compressor
@@ -892,7 +897,11 @@ system-audio permissions and **Install Driver…** with the first one.
   tested only in the driver harness, with stand-in IO cycles of different sizes and two threads writing at once, not
   yet with real apps. An IO cycle that can't take the device's lock within 0.2 ms (a configuration change holds it)
   passes silence for that cycle. Loops through another app (a DAW recording from and playing into the same device
-  with monitoring on, worse with System Audio on that canvas) can't be seen by Junction; the guide explains them.
+  with monitoring on) can't be seen by Junction; the guide explains them.
+- System Audio leaving out apps on its own device relies on each process's device list. On a real Mac only a test
+  playback was checked (it listed its output device, and starting and stopping announced the change); a DAW, voice
+  chat apps and alert sounds (which no longer get a heard-twice warning) haven't been tried. An app playing into an
+  aggregate device that contains the Junction device isn't recognised.
 - Per-app capture through a virtual device works end to end only with the driver installed and Junction Driver
   Installer installed and allowed (builds made with `DRIVER_DAEMON=1`): the daemon is the only way the region reaches
   Junction, and an ad-hoc signed daemon accepts nobody. It hasn't been tried on a real Mac yet: the driver reaching

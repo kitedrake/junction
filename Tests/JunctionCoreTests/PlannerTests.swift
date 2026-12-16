@@ -629,53 +629,106 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(members, [10, 12])
     }
 
-    func testSystemAudioIntoTheMacsOwnDeviceWarnsOfHearingThingsTwice() throws {
+    func testSystemAudioLeavesOutAppsOnItsOwnDevice() throws {
         let mix = Demo.streamMix.id, chat = Demo.chat.id
         var graph = Graph(virtualDevices: [Demo.streamMix, Demo.chat])
         let device = Node(kind: .virtualDevice(mix), canvas: mix)
         let system = Node(kind: .systemAudio(excluding: [Demo.discord]), canvas: mix)
+        let speakers = Node(kind: .device(DeviceRef(uid: Demo.speakers.uid, name: Demo.speakers.name, inputChannels: 0,
+                                                         outputChannels: 2)), canvas: mix)
         let chatDevice = Node(kind: .virtualDevice(chat), canvas: chat)
         let chatSystem = Node(kind: .systemAudio(excluding: []), canvas: chat)
-        graph.nodes = [device, system, chatDevice, chatSystem]
+        graph.nodes = [device, system, speakers, chatDevice, chatSystem]
         graph.cables = (0..<2).flatMap { channel in
             [Cable(from: PortRef(node: system.id, channel: channel), to: PortRef(node: device.id, channel: channel)),
+             Cable(from: PortRef(node: system.id, channel: channel), to: PortRef(node: speakers.id, channel: channel)),
              Cable(from: PortRef(node: chatSystem.id, channel: channel), to: PortRef(node: chatDevice.id, channel: channel))]
         }
-        func issues(_ inventory: Inventory, _ graph: Graph = graph) -> [String] {
-            Planner.plan(graph, inventory: inventory).issues[system.id] ?? []
+        func tap(_ plan: RoutingPlan, into uid: String) throws -> TapPlan {
+            try XCTUnwrap(plan.sinks.first { $0.sinkUID == uid }?.taps.first)
         }
 
-        // Sound settings play through the speakers: nothing reaches Stream Mix twice.
-        XCTAssertEqual(issues(Demo.inventory), [])
+        // Into a Junction device: apps playing into it or recording from it are left out. Into real speakers: nothing is.
+        var plan = Planner.plan(graph, inventory: Demo.inventory)
+        let intoMix = try tap(plan, into: Demo.streamMix.uid)
+        XCTAssertEqual(intoMix.leavesOutPlayersOf, [Demo.streamMix.uid])
+        XCTAssertEqual(intoMix.leavesOutRecordersOf, [Demo.streamMix.uid])
+        XCTAssertEqual(try tap(plan, into: Demo.chat.uid).leavesOutPlayersOf, [Demo.chat.uid])
+        let intoSpeakers = try tap(plan, into: Demo.speakers.uid)
+        XCTAssertEqual(intoSpeakers.leavesOutPlayersOf, [])
+        XCTAssertEqual(intoSpeakers.leavesOutRecordersOf, [])
+        XCTAssertEqual(plan.issues[system.id] ?? [], [])
 
-        // Stream Mix is the Mac's output: apps play into it and System Audio adds them again. The cables still work.
-        var inventory = Demo.inventory
-        inventory.defaultOutputUID = Demo.streamMix.uid
-        XCTAssertEqual(issues(inventory).count, 1)
-        XCTAssertTrue(issues(inventory)[0].contains("Stream Mix is the Mac's output"))
-        let plan = Planner.plan(graph, inventory: inventory)
-        XCTAssertTrue(plan.idleCables.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(plan.sinks.first { $0.sinkUID == Demo.streamMix.uid }).taps.count, 1)
+        // Matched by process: a DAW playing into Stream Mix, a DAW recording from it and playing to the speakers, and a
+        // browser helper playing into Stream Mix are left out of the tap into Stream Mix; the browser's other helper
+        // (playing to the speakers) and Music stay in. Discord is left out by bundle ID as before.
+        func process(_ id: AudioObjectID, _ bundleID: String, app: String? = nil, out: Set<String> = [],
+                     in input: Set<String> = []) -> HAL.AudioProcess {
+            HAL.AudioProcess(objectID: id, pid: pid_t(90000 + id), bundleID: bundleID, appBundleID: app ?? bundleID,
+                             appName: bundleID, appPath: nil, isPlaying: !out.isEmpty,
+                             outputDeviceUIDs: out, inputDeviceUIDs: input)
+        }
+        let processes = [
+            process(10, "com.example.DAW", out: [Demo.streamMix.uid]),
+            process(11, "com.example.Recorder", out: [Demo.speakers.uid], in: [Demo.streamMix.uid]),
+            process(12, "com.example.Browser.helper", app: "com.example.Browser", out: [Demo.streamMix.uid]),
+            process(13, "com.example.Browser.helper", app: "com.example.Browser", out: [Demo.speakers.uid]),
+            process(14, "com.apple.Music", out: [Demo.speakers.uid]),
+            process(15, "com.hnc.Discord", out: [Demo.speakers.uid]),
+        ]
+        let (description, members) = SinkRunner.describe(intoMix, processes: processes, uuid: UUID())
+        XCTAssertEqual(members, [10, 11, 12, 15])
+        // Bundle IDs would leave out every process of the app, and keep it out after it moves: only Discord is named.
+        XCTAssertEqual(Set(description.bundleIDs).subtracting([Bundle.main.bundleIdentifier ?? ""]), ["com.hnc.Discord"])
+        XCTAssertEqual(SinkRunner.describe(intoSpeakers, processes: processes, uuid: UUID()).1, [15])
+        // An app tap is the user's own choice: it keeps the app wherever it plays.
+        let app = TapPlan(node: UUID(), name: "DAW", mode: .only(["com.example.DAW"]), mutesOriginal: false)
+        XCTAssertEqual(SinkRunner.describe(app, processes: processes, uuid: UUID()).1, [10])
 
-        // Only alert sounds play into Stream Mix: they are the ones heard twice.
-        inventory = Demo.inventory
-        inventory.defaultSystemOutputUID = Demo.streamMix.uid
-        XCTAssertEqual(issues(inventory).count, 1)
-        XCTAssertTrue(issues(inventory)[0].hasPrefix("Alert sounds play into Stream Mix"))
-        XCTAssertEqual(Planner.plan(graph, inventory: inventory).issues[chatSystem.id] ?? [], [],
-                       "System Audio into another device hears the alerts once")
-
-        // Only through Junction mutes the direct copy, so nothing is doubled.
+        // Only through Junction mutes the direct copy, so apps playing into Stream Mix stay in (the tap's copy is the one
+        // heard); apps recording from it are still left out.
         var muted = graph
         muted.nodes[1].mutesOriginal = true
-        XCTAssertEqual(issues(inventory, muted), [])
-        inventory.defaultOutputUID = Demo.streamMix.uid
-        XCTAssertEqual(issues(inventory, muted), [])
+        let mutedTap = try tap(Planner.plan(muted, inventory: Demo.inventory), into: Demo.streamMix.uid)
+        XCTAssertEqual(mutedTap.leavesOutPlayersOf, [])
+        XCTAssertEqual(mutedTap.leavesOutRecordersOf, [Demo.streamMix.uid])
+        XCTAssertEqual(SinkRunner.describe(mutedTap, processes: processes, uuid: UUID()).1, [11, 15])
 
-        // A real device chosen for sound effects is not Junction's to warn about.
-        inventory = Demo.inventory
-        inventory.defaultSystemOutputUID = Demo.speakers.uid
-        XCTAssertEqual(issues(inventory), [])
+        // Stream Mix is the Mac's output: apps already play into it, so System Audio adds only the others. The cables
+        // still work, and the node says why it may be quiet.
+        var inventory = Demo.inventory
+        inventory.defaultOutputUID = Demo.streamMix.uid
+        plan = Planner.plan(graph, inventory: inventory)
+        XCTAssertEqual(plan.issues[system.id]?.count, 1)
+        XCTAssertTrue(plan.issues[system.id]?[0].contains("System Audio leaves them out here") == true)
+        XCTAssertTrue(plan.idleCables.isEmpty)
+        XCTAssertEqual(plan.issues[chatSystem.id] ?? [], [], "System Audio into another device adds them")
+        XCTAssertEqual(Planner.plan(muted, inventory: inventory).issues[system.id] ?? [], [])
+
+        // Whether a tap leaves out an app, for the "no sound yet" hint: any of its processes on the device counts.
+        XCTAssertTrue(intoMix.leavesOut(playingInto: [Demo.speakers.uid, Demo.streamMix.uid], recordingFrom: []))
+        XCTAssertTrue(intoMix.leavesOut(playingInto: [], recordingFrom: [Demo.streamMix.uid]))
+        XCTAssertFalse(intoMix.leavesOut(playingInto: [Demo.speakers.uid], recordingFrom: [Demo.mic.uid]))
+    }
+
+    func testSystemAudioIntoAnInputOnlyDeviceLeavesOutItsRecorders() throws {
+        var mic = Demo.streamMix
+        mic.direction = .inputOnly
+        var graph = Graph(virtualDevices: [mic])
+        let device = Node(kind: .virtualDevice(mic.id), canvas: mic.id)
+        let system = Node(kind: .systemAudio(excluding: []), canvas: mic.id)
+        graph.nodes = [device, system]
+        graph.cables = (0..<2).map { Cable(from: PortRef(node: system.id, channel: $0), to: PortRef(node: device.id, channel: $0)) }
+        var inventory = Demo.inventory
+        inventory.devices.removeAll { $0.uid == mic.uid }
+        inventory.devices += [DeviceInfo(uid: mic.uid, name: mic.name, inputChannels: 2, outputChannels: 0, isJunction: true),
+                              DeviceInfo(uid: mic.companionUID, name: mic.name, inputChannels: 0, outputChannels: 2, isJunction: true)]
+        // Junction plays into the hidden companion; apps record from the device itself.
+        let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first)
+        XCTAssertEqual(sink.sinkUID, mic.companionUID)
+        let tap = try XCTUnwrap(sink.taps.first)
+        XCTAssertTrue(tap.leavesOut(playingInto: [], recordingFrom: [mic.uid]))
+        XCTAssertFalse(tap.leavesOut(playingInto: [Demo.speakers.uid], recordingFrom: [Demo.mic.uid]))
     }
 
     func testLoopsThroughSoundSettingsAreRefused() {
