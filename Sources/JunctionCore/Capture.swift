@@ -45,8 +45,10 @@ public struct AppThroughDevice: Hashable, Sendable, Identifiable {
 
 extension Inventory {
     /// The captured clients of one app playing into a virtual device.
+    /// Its processes playing into the device. A process's own bundle ID matches too, so an item made for the web
+    /// engine's helpers ("Safari & Web Views") keeps finding them now that they belong to the apps they work for.
     public func clients(of app: String, through device: VirtualDevice) -> [DeviceClient] {
-        deviceClients.filter { $0.app.bundleID == app && $0.deviceUID == device.uid }
+        deviceClients.filter { ($0.app.bundleID == app || $0.bundleID == app) && $0.deviceUID == device.uid }
     }
 
     /// Apps playing into Junction's devices right now, one entry per app and device, by device then app name.

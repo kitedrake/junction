@@ -139,7 +139,7 @@ public enum HAL {
             defaultSystemOutputUID: devices.first { $0.objectID == soundEffects }?.uid,
             driver: DriverClient.status(),
             deviceClients: DriverClient.deviceClients(from: DriverClient.capturedClients()) { pid, bundleID in
-                let owner = owningApp(pid: pid)
+                let owner = servedApp(pid: pid)?.app
                 guard isOfferedApp(bundleID: bundleID, appPath: owner?.path) else { return nil }
                 let appID = owner?.bundleID ?? bundleID
                 return AppRef(bundleID: appID, name: owner?.name ?? displayName(forBundleID: appID))
@@ -148,7 +148,8 @@ public enum HAL {
 
     // MARK: Processes
 
-    /// A process Core Audio knows about, with the app it belongs to (helpers belong to the app that contains them).
+    /// A process Core Audio knows about, with the app it belongs to (helpers belong to the app that contains them, and
+    /// the web engine's shared helpers to the app they work for: see `servedApp`).
     public struct AudioProcess: Hashable, Sendable {
         public var objectID: AudioObjectID
         public var pid: pid_t
@@ -161,6 +162,9 @@ public enum HAL {
         /// The devices it plays into and records from right now (UIDs).
         public var outputDeviceUIDs: Set<String> = []
         public var inputDeviceUIDs: Set<String> = []
+        /// A shared helper outside its app (the web engine's): other apps run the same executable, so it's matched by
+        /// process only, never by its own bundle ID.
+        public var isSharedHelper = false
     }
 
     public static func audioProcesses() -> [AudioProcess] {
@@ -178,14 +182,16 @@ public enum HAL {
             let pid = value(id, kAudioProcessPropertyPID, default: pid_t(-1))
             guard pid > 0 else { return nil }
             let bundleID = string(id, kAudioProcessPropertyBundleID) ?? ""
-            let owner = owningApp(pid: pid)
+            let served = servedApp(pid: pid)
+            let owner = served?.app
             let appBundleID = owner?.bundleID ?? bundleID
             guard !appBundleID.isEmpty else { return nil }
             return AudioProcess(objectID: id, pid: pid, bundleID: bundleID, appBundleID: appBundleID,
                                 appName: owner?.name ?? displayName(forBundleID: appBundleID), appPath: owner?.path,
                                 isPlaying: value(id, kAudioProcessPropertyIsRunningOutput, default: UInt32(0)) != 0,
                                 outputDeviceUIDs: devices(id, kAudioObjectPropertyScopeOutput),
-                                inputDeviceUIDs: devices(id, kAudioObjectPropertyScopeInput))
+                                inputDeviceUIDs: devices(id, kAudioObjectPropertyScopeInput),
+                                isSharedHelper: served?.isShared ?? false)
         }
     }
 
@@ -217,8 +223,37 @@ public enum HAL {
         Set([Bundle.main.bundleIdentifier, RoutingXPC.appBundleIdentifier, RoutingXPC.helperBundleIdentifier].compactMap { $0 })
     }
 
+    typealias OwningApp = (bundleID: String, name: String, path: String)
+
+    /// The app a process works for: the .app it lives in or, for a helper outside any app, the app macOS holds
+    /// responsible for it, when Junction offers that app. Safari never plays web audio itself: the web engine's helpers
+    /// (in WebKit.framework, one set per app that shows web content) do, so without this Safari's sound would belong to
+    /// no app. `isShared`: found through the responsible app.
+    static func servedApp(pid: pid_t, owner: (pid_t) -> OwningApp? = owningApp,
+                          responsible: (pid_t) -> pid_t? = responsiblePID) -> (app: OwningApp, isShared: Bool)? {
+        if let app = owner(pid) { return (app, false) }
+        guard let other = responsible(pid), other > 0, other != pid, let app = owner(other),
+              isOfferedApp(bundleID: app.bundleID, appPath: app.path) else { return nil }
+        return (app, true)
+    }
+
+    /// The process macOS holds responsible for `pid` (the app an XPC service was started for). Undocumented, looked up
+    /// when first used: if a macOS update removes it, helpers outside any app go back to being grouped by bundle ID.
+    /// Other users' processes answer -1.
+    static func responsiblePID(_ pid: pid_t) -> pid_t? {
+        guard let lookup = responsibleLookup else { return nil }
+        let result = lookup(pid)
+        return result > 0 ? result : nil
+    }
+
+    private static let responsibleLookup: (@convention(c) (pid_t) -> pid_t)? = {
+        guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")  // RTLD_DEFAULT
+        else { return nil }
+        return unsafeBitCast(symbol, to: (@convention(c) (pid_t) -> pid_t).self)
+    }()
+
     /// The outermost .app bundle containing the process's executable, if any.
-    static func owningApp(pid: pid_t) -> (bundleID: String, name: String, path: String)? {
+    static func owningApp(pid: pid_t) -> OwningApp? {
         var buffer = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         let path = String(cString: buffer)

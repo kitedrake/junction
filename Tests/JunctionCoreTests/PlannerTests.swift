@@ -711,6 +711,60 @@ final class PlannerTests: XCTestCase {
         XCTAssertFalse(intoMix.leavesOut(playingInto: [Demo.speakers.uid], recordingFrom: [Demo.mic.uid]))
     }
 
+    func testSafariIsMatchedThroughTheWebEngineHelpersItUses() throws {
+        // The web engine's helpers live outside any app; each belongs to the app macOS holds responsible for it, when
+        // Junction offers that app. Helpers of system apps, other users' (no answer) and apps' own helpers stay as before.
+        let apps: [pid_t: HAL.OwningApp] = [
+            1: ("com.apple.Safari", "Safari", "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"),
+            2: ("com.apple.mail", "Mail", "/System/Applications/Mail.app"),
+            3: ("com.apple.SoftwareUpdateNotificationManager", "Software Update",
+                "/System/Library/PrivateFrameworks/SoftwareUpdate.framework/Versions/A/Resources/SoftwareUpdateNotificationManager.app"),
+            40: ("com.google.Chrome", "Google Chrome", "/Applications/Google Chrome.app"),
+        ]
+        let responsible: [pid_t: pid_t] = [10: 1, 11: 2, 12: 3, 40: 40]
+        func served(_ pid: pid_t) -> (String, Bool)? {
+            HAL.servedApp(pid: pid, owner: { apps[$0] }, responsible: { responsible[$0] }).map { ($0.app.bundleID, $0.isShared) }
+        }
+        XCTAssertEqual(served(10)?.0, "com.apple.Safari")
+        XCTAssertEqual(served(10)?.1, true)
+        XCTAssertEqual(served(11)?.0, "com.apple.mail")
+        XCTAssertNil(served(12), "a system app's web content stays with Safari & Web Views")
+        XCTAssertNil(served(13), "no answer (another user's helper)")
+        XCTAssertEqual(served(40)?.0, "com.google.Chrome")
+        XCTAssertEqual(served(40)?.1, false, "an app's own process")
+
+        func process(_ id: AudioObjectID, _ bundleID: String, app: String, shared: Bool = false) -> HAL.AudioProcess {
+            HAL.AudioProcess(objectID: id, pid: pid_t(90000 + id), bundleID: bundleID, appBundleID: app, appName: app,
+                             appPath: nil, isPlaying: true, isSharedHelper: shared)
+        }
+        let gpu = "com.apple.WebKit.GPU"
+        let processes = [process(20, "com.apple.Safari", app: "com.apple.Safari"),
+                         process(21, gpu, app: "com.apple.Safari", shared: true),
+                         process(22, gpu, app: "com.apple.mail", shared: true),
+                         process(23, gpu, app: gpu)]
+        // The Safari item takes Safari's helpers, by process: naming their bundle ID would take in Mail's web content too.
+        let safari = TapPlan(node: UUID(), name: "Safari", mode: .only(["com.apple.Safari"]), mutesOriginal: false)
+        var (description, members) = SinkRunner.describe(safari, processes: processes, uuid: UUID())
+        XCTAssertEqual(members, [20, 21])
+        XCTAssertEqual(description.bundleIDs, ["com.apple.Safari"])
+        // An item made for Safari & Web Views before still takes every web helper.
+        let web = TapPlan(node: UUID(), name: "Safari & Web Views", mode: .only([gpu]), mutesOriginal: false)
+        XCTAssertEqual(SinkRunner.describe(web, processes: processes, uuid: UUID()).1, [21, 22, 23])
+        // Leaving Safari out of System Audio leaves out its helpers, and only them.
+        let system = TapPlan(node: UUID(), name: "System Audio", mode: .allExcept(["com.apple.Safari"]), mutesOriginal: false)
+        (description, members) = SinkRunner.describe(system, processes: processes, uuid: UUID())
+        XCTAssertEqual(members, [20, 21])
+        XCTAssertFalse(description.bundleIDs.contains(gpu))
+
+        // Through a virtual device: the helper now belongs to Safari; an older Safari & Web Views item still finds it.
+        var inventory = Demo.inventory
+        let safariApp = AppRef(bundleID: "com.apple.Safari", name: "Safari")
+        inventory.deviceClients = [DeviceClient(pid: 90021, bundleID: gpu, deviceUID: Demo.chat.uid, app: safariApp)]
+        XCTAssertEqual(inventory.clients(of: "com.apple.Safari", through: Demo.chat).map(\.pid), [90021])
+        XCTAssertEqual(inventory.clients(of: gpu, through: Demo.chat).map(\.pid), [90021])
+        XCTAssertEqual(inventory.clients(of: "com.apple.mail", through: Demo.chat).map(\.pid), [])
+    }
+
     func testSystemAudioIntoAnInputOnlyDeviceLeavesOutItsRecorders() throws {
         var mic = Demo.streamMix
         mic.direction = .inputOnly

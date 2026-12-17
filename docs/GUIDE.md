@@ -164,7 +164,8 @@ go; other virtual devices can't be dropped there, because devices never feed eac
 | Source | What it carries |
 | --- | --- |
 | System Audio | Everything apps play, except the apps you leave out (and Junction itself) |
-| An app | That one app's sound, including its helper processes |
+| An app | That one app's sound, including its helper processes (for Safari, the web pages it plays) |
+| Safari & Web Views | Web content macOS can't tie to an app you could pick, such as web views in macOS's own apps; an item made with an earlier version also carries Safari and every app's web content |
 | Default Input | The microphone chosen in System Settings › Sound, following any change you make there |
 | A microphone or interface | That device's input channels |
 | *App* through *device* | What one app plays into one of your other virtual devices, on its own (see below) |
@@ -1139,7 +1140,7 @@ there is one, is offered as above.
 | Problem | Try this |
 | --- | --- |
 | OBS hears nothing from the device | Is routing on (power button)? Is the device switched on in the sidebar? Are its cables solid, not dashed? Check both permissions (section 15). |
-| My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari and other apps built on Safari share one process, so they can only be left out together. |
+| My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari's web pages go with Safari: leaving out **Safari** leaves them out. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
 | An app comes out twice in a device | An App item brings in an app that already plays into that device, so it arrives directly and through the item. Remove the item, choose another output in the app, or turn on **Only through Junction** on the item. (System Audio leaves such apps out by itself, section 9.) |
 | A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and remove any App item for it on that device's canvas. |

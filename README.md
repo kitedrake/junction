@@ -816,8 +816,14 @@ system-audio permissions and **Install Driver…** with the first one.
   device adds under 1 ms of filter delay plus about one buffer of each device, and a device whose buffer is larger
   than 4096 frames (or whose sink's is) can't be converted. With conversion off, devices at different rates are
   flagged on the node; set them to the same rate.
-- Safari and other WebKit apps play through one shared process ("Safari & Web Views"), so they can only be captured
-  or left out together.
+- Web audio (Safari's, and web views in other apps) plays from the web engine's helper processes, which live in
+  WebKit.framework, outside any app. Junction gives each helper to the app macOS holds responsible for it, through an
+  undocumented call (`responsibility_get_pid_responsible_for_pid`, looked up at run time), so the Safari item carries
+  Safari's pages and Mail's web content goes with Mail. Helpers of apps Junction doesn't offer (macOS's own) and
+  other users' stay grouped as "Safari & Web Views"; so would every helper if a macOS update removes the call. Items
+  match helpers by process, not bundle ID (that would take in every app's web content); a "Safari & Web Views" item
+  still matches them all. Checked here with Safari open: its helpers traced back to Safari. Safari's sound through an
+  App item hasn't been listened to yet.
 - Cross-fading a rebuilt sink (when cables are added or removed) hasn't been tried with real audio yet.
 - Calibration has been heard through real devices; the other effects haven't yet, and Apple's units are rendered
   only in tests. Effects on the

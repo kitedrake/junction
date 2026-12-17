@@ -984,7 +984,8 @@ final class SinkRunner: @unchecked Sendable {
     }
 
     /// The tap description for a plan, with the process objects it names right now. Apps are matched with their
-    /// helper processes (browsers and Electron apps play sound from helpers). Junction itself is always excluded
+    /// helper processes (browsers and Electron apps play sound from helpers; Safari from the web engine's, which other
+    /// apps share, so those are named by process only: their bundle ID would take in every app's web content). Junction itself is always excluded
     /// from "all apps" taps, or it would hear its own output, and so are processes on the tap's own device (see
     /// `TapPlan.leavesOutPlayersOf`): by process only, not bundle ID, so the app's other processes stay in.
     static func describe(_ tap: TapPlan, processes: [HAL.AudioProcess], uuid: UUID) -> (CATapDescription, [AudioObjectID]) {
@@ -996,7 +997,7 @@ final class SinkRunner: @unchecked Sendable {
         case .only(let apps):
             let matching = processes.filter { apps.contains($0.appBundleID) || apps.contains($0.bundleID) }
             members = matching.map(\.objectID)
-            bundleIDs = apps + matching.map(\.bundleID)
+            bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID)
             description = CATapDescription(stereoMixdownOfProcesses: members)
         case .allExcept(let apps):
             // Junction's app and its routing helper are both left out, whichever of them opens the tap.
@@ -1008,7 +1009,7 @@ final class SinkRunner: @unchecked Sendable {
                 tap.leavesOut(playingInto: $0.outputDeviceUIDs, recordingFrom: $0.inputDeviceUIDs) && !matching.contains($0)
             }
             members = (matching + onDevice).map(\.objectID)
-            bundleIDs = apps + matching.map(\.bundleID) + (own.map { [$0] } ?? [])
+            bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID) + (own.map { [$0] } ?? [])
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: members)
         }
         description.name = "Junction · \(tap.name)"
