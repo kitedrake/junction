@@ -751,6 +751,14 @@ static Stamp ZeroStamp(AudioObjectID device) {
     return stamp;
 }
 
+/// The seed of a device's zero time stamps: it says which time line they are on.
+static UInt64 ZeroSeed(AudioObjectID device) {
+    Float64 sample = 0;
+    UInt64 host = 0, seed = 0;
+    (*gDriver)->GetZeroTimeStamp(gDriver, device, 1, &sample, &host, &seed);
+    return seed;
+}
+
 /// Over `seconds`, the two devices report the same zero time stamps (checked between two identical readings of
 /// `a`, so a period boundary between the calls doesn't count). Returns how many periods `a` moved on.
 static double CompareStamps(AudioObjectID a, AudioObjectID b, double seconds, const char *what) {
@@ -794,7 +802,12 @@ static void TestSharedClock(void) {
     CHECK((*gDriver)->StartIO(gDriver, deviceC, 1) == noErr, "StartIO for the later device");
     CompareStamps(deviceA, deviceC, 0.5, "a device added later");
 
-    // Reformatted to half the rate: half the frames per host tick, from the same anchor; then back.
+    // Reformatted to half the rate: half the frames per host tick, from the same anchor; then back. The sample times
+    // jump, so the seed changes and the host resynchronises clients that keep running.
+    UInt64 seedA = ZeroSeed(deviceA), seedB = ZeroSeed(deviceB);
+    CHECK(seedA != 0 && ZeroSeed(deviceA) == seedA, "the seed stays the same while the rate does");
+    CHECK((*gDriver)->StartIO(gDriver, deviceB, 2) == noErr && (*gDriver)->StopIO(gDriver, deviceB, 2) == noErr &&
+              ZeroSeed(deviceB) == seedB, "starting and stopping IO keeps the seed");
     int requests = gConfigRequests;
     CFDictionaryRef slower = DeviceEntry("junction.test.clock.b", "Clock B", 2, 96000);
     CFDictionaryRef reformatted[] = {a, slower, late};
@@ -812,10 +825,13 @@ static void TestSharedClock(void) {
     }
     CHECK(checked > 0 && consistent == checked, "a device at half the rate stays on the shared time line (%d of %d)",
           consistent, checked);
+    UInt64 slowerSeed = ZeroSeed(deviceB);
+    CHECK(slowerSeed != seedB && ZeroSeed(deviceA) == seedA, "a new rate changes the seed of that device only");
     requests = gConfigRequests;
     SetDevices(three, 3);
     WaitFor(&gConfigRequests, requests + 1);
     CompareStamps(deviceA, deviceB, 0.5, "a device reformatted and back");
+    CHECK(ZeroSeed(deviceB) != slowerSeed && ZeroSeed(deviceB) != seedB, "going back is another new time line");
     for (AudioObjectID device = deviceA; device; device = device == deviceA ? deviceB : device == deviceB ? deviceC : 0)
         (*gDriver)->StopIO(gDriver, device, 1);
     CFRelease(a);

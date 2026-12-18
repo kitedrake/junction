@@ -72,7 +72,7 @@
 
 #pragma mark - Constants
 
-#define kDriverVersion "0.3.5"
+#define kDriverVersion "0.3.6"
 #define kBundleID "com.kitedrake.junction.driver"
 #define kManufacturer "omso"
 #define kModelUID "com.kitedrake.junction.virtual-device"
@@ -185,7 +185,8 @@ typedef struct {
 
     // Written under gStateMutex, read by the IO path without locking.
     _Atomic(Float32) targetGain[2];  // linear gain per side, from volume, mute and direction
-    _Atomic(Float64) ticksPerFrame;  // host ticks per frame at the current rate
+    _Atomic(Float64) ticksPerFrame;  // host ticks per frame at the current rate (set by SetTimeline)
+    _Atomic(UInt64) timeline;        // even, +2 each time ticksPerFrame changes; odd while it does (see SetTimeline)
 
     // Guarded by ioMutex.
     pthread_mutex_t ioMutex;
@@ -255,6 +256,18 @@ static xpc_connection_t gBroker;   // gCaptureQueue only
 /// The IO path's requests for RunClaims (on gCaptureQueue): dispatch_source_merge_data neither blocks nor allocates.
 static dispatch_source_t gClaimSource;
 static void RunClaims(void);
+
+/// Puts a device on the shared clock at `rate`. A new rate changes the time line: sample times then count from the
+/// same anchor at another rate, a jump for every client. So the zero time stamps' seed changes with it, and the host
+/// resynchronises clients that keep running instead of letting them carry on at the old sample times (where readers
+/// never find what they write). `timeline` works as a sequence lock with GetZeroTimeStamp.
+static void SetTimeline(Slot *s, Float64 rate) {
+    Float64 ticks = gHostTicksPerSecond / rate;
+    if (atomic_load_explicit(&s->ticksPerFrame, memory_order_relaxed) == ticks) return;
+    atomic_fetch_add_explicit(&s->timeline, 1, memory_order_acq_rel);  // odd: changing
+    atomic_store_explicit(&s->ticksPerFrame, ticks, memory_order_relaxed);
+    atomic_fetch_add_explicit(&s->timeline, 1, memory_order_acq_rel);  // even again, and different
+}
 
 static void OneTimeSetup(void) {
     for (UInt32 i = 0; i < kMaxDevices; i++) pthread_mutex_init(&gSlots[i].ioMutex, NULL);
@@ -853,7 +866,7 @@ static void ApplyConfig(const Entry *entries, UInt32 count, bool notify) {
             s->mute[side] = e->mute[side];
         }
         UpdateTargetGains(s);
-        atomic_store_explicit(&s->ticksPerFrame, gHostTicksPerSecond / e->sampleRate, memory_order_relaxed);
+        SetTimeline(s, e->sampleRate);
         s->hasPending = false;
         s->active = true;
         s->everUsed = true;
@@ -1480,7 +1493,7 @@ static OSStatus PerformDeviceConfigurationChange(AudioServerPlugInDriverRef d, A
     }
     for (int side = 0; side < 2; side++)
         s->gain[side] = atomic_load_explicit(&s->targetGain[side], memory_order_relaxed);
-    atomic_store_explicit(&s->ticksPerFrame, gHostTicksPerSecond / rate, memory_order_relaxed);
+    SetTimeline(s, rate);
     pthread_mutex_unlock(&s->ioMutex);
     bool changed = RecordSlotState(s);
     pthread_mutex_unlock(&gStateMutex);
@@ -2080,7 +2093,7 @@ static OSStatus StartIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UI
     } else {
         if (s->ioClients == 0) {
             ResetRing(s, channels);
-            atomic_store_explicit(&s->ticksPerFrame, gHostTicksPerSecond / rate, memory_order_relaxed);
+            SetTimeline(s, rate);
             for (int side = 0; side < 2; side++)  // start at the right level, without a ramp
                 s->gain[side] = atomic_load_explicit(&s->targetGain[side], memory_order_relaxed);
         }
@@ -2107,21 +2120,34 @@ static OSStatus StopIO(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UIn
 }
 
 /// Every device counts whole periods from the same anchor on the host clock, so devices at the same rate have the
-/// same time stamps whenever they started, and devices at other rates stay in a fixed ratio: one clock domain.
+/// same time stamps whenever they started, and devices at other rates stay in a fixed ratio: one clock domain. The
+/// seed changes whenever the device's rate does (see SetTimeline; before driver 0.3.6 it never changed).
 static OSStatus GetZeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectID deviceID, UInt32 clientID,
                                  Float64 *outSampleTime, UInt64 *outHostTime, UInt64 *outSeed) {
     (void)clientID;
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
     UInt32 slot;
     if (!IODevice(deviceID, &slot)) return kAudioHardwareBadObjectError;
-    Float64 ticksPerFrame = atomic_load_explicit(&gSlots[slot].ticksPerFrame, memory_order_relaxed);
+    Slot *s = &gSlots[slot];
+    UInt64 timeline;
+    Float64 ticksPerFrame;
+    for (int tries = 0;; tries++) {  // a consistent rate and seed; SetTimeline takes nanoseconds
+        timeline = atomic_load_explicit(&s->timeline, memory_order_acquire);
+        ticksPerFrame = atomic_load_explicit(&s->ticksPerFrame, memory_order_relaxed);
+        atomic_thread_fence(memory_order_acquire);
+        if ((timeline & 1) == 0 && timeline == atomic_load_explicit(&s->timeline, memory_order_relaxed)) break;
+        if (tries > 1000) {
+            timeline &= ~(UInt64)1;
+            break;
+        }
+    }
     if (!(ticksPerFrame > 0)) ticksPerFrame = gHostTicksPerSecond / 48000;
     Float64 ticksPerPeriod = ticksPerFrame * kZeroTimeStampPeriod;
     UInt64 now = mach_absolute_time();
     UInt64 count = now > gAnchorHostTime ? (UInt64)((Float64)(now - gAnchorHostTime) / ticksPerPeriod) : 0;
     *outSampleTime = (Float64)count * kZeroTimeStampPeriod;
     *outHostTime = gAnchorHostTime + (UInt64)((Float64)count * ticksPerPeriod);
-    *outSeed = 1;
+    *outSeed = 1 + timeline / 2;
     return noErr;
 }
 
