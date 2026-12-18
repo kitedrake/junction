@@ -8,6 +8,7 @@ public enum DriverClient {
     static let configSelector: AudioObjectPropertySelector = 0x6A63_6667  // 'jcfg'
     static let versionSelector: AudioObjectPropertySelector = 0x6A76_6572 // 'jver'
     static let clientsSelector: AudioObjectPropertySelector = 0x6A63_6C69 // 'jcli'
+    static let reportSelector: AudioObjectPropertySelector = 0x6A64_6961  // 'jdia'
 
     /// The plug-in object, when coreaudiod has loaded the driver.
     static func plugIn() -> AudioObjectID? {
@@ -46,6 +47,45 @@ public enum DriverClient {
         var size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
         guard AudioObjectGetPropertyData(plugIn, &address, 0, nil, &size, &result) == noErr, let result else { return [] }
         return result.takeRetainedValue() as? [[String: Any]] ?? []
+    }
+
+    /// What the driver saw each device's clients do, as it reports it (driver 0.3.5 and later; empty otherwise): to
+    /// check how macOS runs apps on Junction's devices.
+    public static func clientReport() -> [[String: Any]] {
+        guard let plugIn = plugIn() else { return [] }
+        var address = HAL.address(reportSelector)
+        var result: Unmanaged<CFPropertyList>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
+        guard AudioObjectGetPropertyData(plugIn, &address, 0, nil, &size, &result) == noErr, let result else { return [] }
+        return result.takeRetainedValue() as? [[String: Any]] ?? []
+    }
+
+    /// The driver's client report as lines of text: per device, how often macOS started and stopped its IO, then per
+    /// client which IO it ran and how much of its own sound was kept and left out of what it recorded.
+    public static func describe(report: [[String: Any]]) -> [String] {
+        func number(_ entry: [String: Any], _ key: String) -> Int { (entry[key] as? NSNumber)?.intValue ?? 0 }
+        func flag(_ entry: [String: Any], _ key: String) -> Bool { (entry[key] as? NSNumber)?.boolValue ?? false }
+        var lines: [String] = []
+        for device in report {
+            let clients = device["clients"] as? [[String: Any]] ?? []
+            lines.append("\(device["deviceUID"] as? String ?? "?"): StartIO \(number(device, "startIO")), StopIO "
+                         + "\(number(device, "stopIO")), IO from unknown clients \(number(device, "unknownOperations"))")
+            for client in clients {
+                let bundleID = (client["bundleID"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "(no bundle ID)"
+                var line = "  \(bundleID) pid \(number(client, "pid")) client \(number(client, "clientID")): "
+                    + "reads \(number(client, "reads")), plays \(number(client, "outputs")), "
+                    + "writes \(number(client, "writes"))"
+                if !flag(client, "app") {
+                    line += "; Junction's own or unnamed: hears everything"
+                } else {
+                    line += "; own sound " + (flag(client, "ownRing") ? "kept" : "not kept")
+                        + ", \(number(client, "keptFrames")) frames in the mix, \(number(client, "takenOutFrames")) "
+                        + "recorded frames had it left out"
+                }
+                lines.append(line)
+            }
+        }
+        return lines
     }
 
     /// Reads the driver's client list, naming each client's app with `appOf` (pid and bundle ID to the app; nil leaves

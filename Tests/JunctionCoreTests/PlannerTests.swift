@@ -785,6 +785,104 @@ final class PlannerTests: XCTestCase {
         XCTAssertFalse(tap.leavesOut(playingInto: [Demo.speakers.uid], recordingFrom: [Demo.mic.uid]))
     }
 
+    func testAppsOnAMultichannelDeviceAreHeardFromItsOwnStream() throws {
+        // The Mac plays through a 16-channel Junction device; System Audio feeds a 2-channel one (Record). macOS's
+        // stereo mixdown would fold the 16 channels into 2 (2/16 of the level), so the tap also hears that device's
+        // stream and reads its stereo pair.
+        let main = VirtualDevice(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000B1")!, name: "Main", channels: 16)
+        let record = Demo.chat
+        var graph = Graph(virtualDevices: [main, record])
+        let device = Node(kind: .virtualDevice(record.id), canvas: record.id)
+        let system = Node(kind: .systemAudio(excluding: [Demo.discord]), canvas: record.id)
+        graph.nodes = [device, system]
+        graph.cables = (0..<2).map { Cable(from: PortRef(node: system.id, channel: $0), to: PortRef(node: device.id, channel: $0)) }
+        var inventory = Demo.inventory
+        inventory.devices += [
+            DeviceInfo(uid: main.uid, name: main.name, inputChannels: 16, outputChannels: 16, isJunction: true,
+                       outputStreams: [16], stereoPair: [1, 2]),
+            // A 6-channel interface whose stereo pair is 3-4 (not the Mac's output: apps rarely play there directly).
+            DeviceInfo(uid: "Interface6", name: "Interface", inputChannels: 0, outputChannels: 6, outputStreams: [6],
+                       stereoPair: [3, 4]),
+        ]
+        inventory.defaultOutputUID = main.uid
+        let sink = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first)
+        let tap = try XCTUnwrap(sink.taps.first)
+        XCTAssertEqual(tap.devices, [TapDevice(uid: main.uid, stream: 0, channels: 16, pair: [0, 1])])
+        XCTAssertEqual(tap.channels, 18)
+        XCTAssertEqual(sink.inputChannels, 2 + 18)  // Record's own inputs, then the mixdown and Main's stream
+        // Each cable reads the mixdown and Main's pair, on lanes of their own, at the cable's level.
+        XCTAssertEqual(sink.routes.map(\.input), [2, 4, 3, 5])
+        XCTAssertEqual(sink.routes.map(\.output), [0, 0, 1, 1])
+        XCTAssertEqual(Set(sink.routes.map(\.lane)).count, 4)
+        XCTAssertEqual(sink.slots.map(\.inputs), [[2, 4, 3, 5]])
+        XCTAssertTrue(sink.structureKey.contains(main.uid))
+
+        // The interface as the Mac's output instead: its pair is channels 3-4 of its one stream.
+        inventory.defaultOutputUID = "Interface6"
+        let onInterface = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first?.taps.first)
+        XCTAssertEqual(onInterface.devices.map(\.uid), ["Interface6", main.uid].sorted())
+        XCTAssertEqual(onInterface.devices.first { $0.uid == "Interface6" }?.pair, [2, 3])
+        // A pair split over two streams can't be read from one: those apps stay in the mixdown.
+        inventory.devices[inventory.devices.count - 1].outputStreams = [3, 3]
+        let split = try XCTUnwrap(Planner.plan(graph, inventory: inventory).sinks.first?.taps.first)
+        XCTAssertEqual(split.devices.map(\.uid), [main.uid])
+        // Without any multichannel device the tap is the stereo mixdown alone, as before.
+        XCTAssertEqual(try XCTUnwrap(Planner.plan(graph, inventory: Demo.inventory).sinks.first?.taps.first).devices, [])
+
+        // System Audio into Main itself leaves out apps playing into Main: no stream for Main. With Only through
+        // Junction it keeps them, from Main's stream.
+        var intoMain = graph
+        let mainDevice = Node(kind: .virtualDevice(main.id), canvas: main.id)
+        let mainSystem = Node(kind: .systemAudio(excluding: []), canvas: main.id)
+        intoMain.nodes = [mainDevice, mainSystem]
+        intoMain.cables = (0..<2).map {
+            Cable(from: PortRef(node: mainSystem.id, channel: $0), to: PortRef(node: mainDevice.id, channel: $0))
+        }
+        inventory.defaultOutputUID = main.uid
+        XCTAssertEqual(try XCTUnwrap(Planner.plan(intoMain, inventory: inventory).sinks.first?.taps.first).devices, [])
+        intoMain.nodes[1].mutesOriginal = true
+        XCTAssertEqual(try XCTUnwrap(Planner.plan(intoMain, inventory: inventory).sinks.first?.taps.first).devices.map(\.uid),
+                       [main.uid])
+
+        // The taps: the mixdown leaves out processes playing into Main (they come from Main's stream), and Main's
+        // stream leaves out what the tap leaves out anyway (Discord, apps recording from Record).
+        func process(_ id: AudioObjectID, _ bundleID: String, app: String? = nil, out: Set<String> = [],
+                     in input: Set<String> = []) -> HAL.AudioProcess {
+            HAL.AudioProcess(objectID: id, pid: pid_t(90000 + id), bundleID: bundleID, appBundleID: app ?? bundleID,
+                             appName: bundleID, appPath: nil, isPlaying: !out.isEmpty,
+                             outputDeviceUIDs: out, inputDeviceUIDs: input)
+        }
+        let processes = [
+            process(10, "com.apple.Safari", out: [main.uid]),
+            process(11, "com.apple.Music", out: [Demo.speakers.uid]),
+            process(12, "com.hnc.Discord", out: [main.uid]),
+            process(13, "com.apple.logic10", out: [main.uid], in: [record.uid]),
+        ]
+        let (mixdown, mixed) = SinkRunner.describe(tap, processes: processes, uuid: UUID())
+        XCTAssertTrue(mixdown.isMixdown)
+        XCTAssertNil(mixdown.deviceUID)
+        XCTAssertEqual(mixed, [10, 12, 13])
+        let (stream, left) = SinkRunner.describe(tap, part: 0, processes: processes, uuid: UUID())
+        XCTAssertFalse(stream.isMixdown)
+        XCTAssertTrue(stream.isExclusive)
+        XCTAssertEqual(stream.deviceUID, main.uid)
+        XCTAssertEqual(stream.stream, 0)
+        XCTAssertEqual(left, [12, 13])
+
+        // An app's tap: the app wherever it plays; the mixdown names only its processes elsewhere, and no bundle IDs
+        // (they would bring its processes on Main in again).
+        var app = TapPlan(node: UUID(), name: "Safari", mode: .only(["com.apple.Safari"]), mutesOriginal: false)
+        app.devices = tap.devices
+        let (appMixdown, appMixed) = SinkRunner.describe(app, processes: processes, uuid: UUID())
+        XCTAssertEqual(appMixed, [])
+        XCTAssertEqual(appMixdown.bundleIDs, [])
+        let (appStream, appOnMain) = SinkRunner.describe(app, part: 0, processes: processes, uuid: UUID())
+        XCTAssertFalse(appStream.isExclusive)
+        XCTAssertEqual(appStream.deviceUID, main.uid)
+        XCTAssertEqual(appOnMain, [10])
+        XCTAssertEqual(appStream.bundleIDs, ["com.apple.Safari"])
+    }
+
     func testLoopsThroughSoundSettingsAreRefused() {
         let mix = Demo.streamMix.id
         var graph = Graph(virtualDevices: [Demo.streamMix])

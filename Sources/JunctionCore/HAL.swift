@@ -99,13 +99,23 @@ public enum HAL {
     static let aggregateUIDPrefix = "com.kitedrake.junction.aggregate."
 
     static func deviceInfo(_ id: AudioObjectID, uid: String) -> DeviceInfo {
-        DeviceInfo(
+        let outputs = channelCount(id, kAudioObjectPropertyScopeOutput)
+        var streams: [Int] = [], pair: [Int] = []
+        if outputs > 2 {  // only needed to capture a device's own stream (see `TapPlan.devices`)
+            streams = array(id, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, of: AudioObjectID.self).map {
+                Int(value($0, kAudioStreamPropertyVirtualFormat, default: AudioStreamBasicDescription()).mChannelsPerFrame)
+            }
+            pair = array(id, kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput,
+                         of: UInt32.self).map(Int.init)
+        }
+        return DeviceInfo(
             uid: uid, objectID: id, name: string(id, kAudioObjectPropertyName) ?? uid,
             inputChannels: channelCount(id, kAudioObjectPropertyScopeInput),
-            outputChannels: channelCount(id, kAudioObjectPropertyScopeOutput),
+            outputChannels: outputs,
             sampleRate: value(id, kAudioDevicePropertyNominalSampleRate, default: Float64(0)),
             isJunction: string(id, kAudioDevicePropertyModelUID) == junctionModelUID,
-            clockDomain: value(id, kAudioDevicePropertyClockDomain, default: UInt32(0)))
+            clockDomain: value(id, kAudioDevicePropertyClockDomain, default: UInt32(0)),
+            outputStreams: streams, stereoPair: pair)
     }
 
     /// Reads devices, defaults and audio apps. Hidden devices are left out, except Junction's own (a virtual device

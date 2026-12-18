@@ -16,7 +16,8 @@ enum CommandLineTool {
         default:
             print("""
             Junction: virtual audio devices and an audio router.
-              --list            Driver status, audio devices, default devices and apps using audio.
+              --list            Driver status, audio devices, default devices, apps using audio, and what each app
+                                did on Junction's devices (as the driver saw it).
               --diagnose [file] A report for bug reports: versions, devices, apps, the routing plan, recent routing
                                 events and the saved setup (it names your devices and apps). No audio is opened.
               --self-test [dir] Checks the bundled driver, routing helper and driver installer, the planner, the mixing
@@ -84,10 +85,22 @@ enum CommandLineTool {
             if device.isJunction { marks.append("Junction") }
             let suffix = marks.isEmpty ? "" : "  [\(marks.joined(separator: ", "))]"
             print("  \(device.name): in \(device.inputChannels), out \(device.outputChannels), \(Int(device.sampleRate)) Hz  \(device.uid)\(suffix)")
+            if device.outputChannels > 2 {
+                // System Audio hears apps on this device from the stream that holds its stereo pair.
+                let streams = device.outputStreams.isEmpty ? "one" : device.outputStreams.map(String.init).joined(separator: " + ")
+                let pair = (device.stereoPair.count == 2 ? device.stereoPair : [1, 2]).map(String.init).joined(separator: "-")
+                let read = device.stereoStream.map { "stream \($0.stream + 1)" } ?? "none (the pair spans two streams)"
+                print("    output streams: \(streams); stereo pair \(pair), read from \(read)")
+            }
         }
         print("Apps using audio:")
         for app in inventory.apps {
             print("  \(app.name)\(app.isPlaying ? " (playing)" : "")  \(app.bundleID)")
+        }
+        let report = DriverClient.describe(report: DriverClient.clientReport())
+        if !report.isEmpty {
+            print("Apps on Junction's devices, as the driver saw them:")
+            for line in report { print("  " + line) }
         }
         return 0
     }

@@ -48,11 +48,16 @@ public struct DeviceInfo: Hashable, Sendable, Identifiable {
     public var isJunction: Bool
     /// Core Audio's clock domain (0: not known). Devices in the same nonzero domain share one clock and never drift.
     public var clockDomain: UInt32
+    /// The channels of each output stream, in order (empty: one stream of `outputChannels`).
+    public var outputStreams: [Int]
+    /// The output channels stereo apps play on, counted from 1 (empty: 1 and 2).
+    public var stereoPair: [Int]
 
     public var id: String { uid }
 
     public init(uid: String, objectID: AudioObjectID = 0, name: String, inputChannels: Int, outputChannels: Int,
-                sampleRate: Double = 48000, isJunction: Bool = false, clockDomain: UInt32 = 0) {
+                sampleRate: Double = 48000, isJunction: Bool = false, clockDomain: UInt32 = 0, outputStreams: [Int] = [],
+                stereoPair: [Int] = []) {
         self.uid = uid
         self.objectID = objectID
         self.name = name
@@ -61,6 +66,24 @@ public struct DeviceInfo: Hashable, Sendable, Identifiable {
         self.sampleRate = sampleRate
         self.isJunction = isJunction
         self.clockDomain = clockDomain
+        self.outputStreams = outputStreams
+        self.stereoPair = stereoPair
+    }
+
+    /// Where stereo apps play: the output stream holding the stereo pair, and the pair's channels in that stream
+    /// (from 0). Nil when the pair spans two streams.
+    public var stereoStream: (stream: Int, channels: Int, pair: [Int])? {
+        let streams = outputStreams.isEmpty ? [outputChannels] : outputStreams
+        let pair = stereoPair.count == 2 ? stereoPair : [1, 2]
+        var first = 1
+        for (index, count) in streams.enumerated() {
+            let range = first..<(first + count)
+            if range.contains(pair[0]) && range.contains(pair[1]) {
+                return (index, count, pair.map { $0 - first })
+            }
+            first += count
+        }
+        return nil
     }
 
     /// Whether this device runs on the same clock as `other`.

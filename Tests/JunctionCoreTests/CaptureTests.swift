@@ -173,6 +173,28 @@ final class CaptureTests: XCTestCase {
                        [AppThroughDevice(app: clients[0].app, device: Demo.streamMix.id)], "one entry per app and device")
     }
 
+    func testTheDriversClientReportReadsAsText() {
+        let report: [[String: Any]] = [[
+            "deviceUID": Demo.chat.uid, "startIO": 1, "stopIO": 0, "unknownOperations": 3,
+            "clients": [
+                ["clientID": 12, "pid": 700, "bundleID": "com.example.daw", "app": true, "ownRing": true, "reads": 40,
+                 "outputs": 40, "writes": 40, "keptFrames": 20480, "takenOutFrames": 19968],
+                ["clientID": 3, "pid": 600, "bundleID": "com.kitedrake.junction", "app": false, "ownRing": false,
+                 "reads": 80, "outputs": 80, "writes": 80, "keptFrames": 0, "takenOutFrames": 0],
+                ["clientID": 4, "pid": 601, "bundleID": "", "app": false],
+            ] as [[String: Any]],
+        ]]
+        XCTAssertEqual(DriverClient.describe(report: report), [
+            "\(Demo.chat.uid): StartIO 1, StopIO 0, IO from unknown clients 3",
+            "  com.example.daw pid 700 client 12: reads 40, plays 40, writes 40; own sound kept, 20480 frames in the mix, "
+                + "19968 recorded frames had it left out",
+            "  com.kitedrake.junction pid 600 client 3: reads 80, plays 80, writes 80; Junction's own or unnamed: hears "
+                + "everything",
+            "  (no bundle ID) pid 601 client 4: reads 0, plays 0, writes 0; Junction's own or unnamed: hears everything",
+        ])
+        XCTAssertEqual(DriverClient.describe(report: []), [], "an older driver reports nothing")
+    }
+
     func testOnlyRealAppsAreOfferedThroughADevice() {
         XCTAssertTrue(HAL.isOfferedApp(bundleID: "com.spotify.client", appPath: "/Applications/Spotify.app"))
         XCTAssertTrue(HAL.isOfferedApp(bundleID: "com.apple.Music", appPath: "/System/Applications/Music.app"))

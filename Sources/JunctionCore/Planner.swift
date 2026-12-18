@@ -48,7 +48,7 @@ public struct SinkPlan: Equatable, Sendable, Identifiable {
     public var masterGain: Float
     /// IO buffer size to ask for, in frames (nil: macOS's default).
     public var bufferFrames: Int? = nil
-    /// Input channels the aggregate should have: all sub-devices' inputs, then two per tap.
+    /// Input channels the aggregate should have: all sub-devices' inputs, then each tap's (see `TapPlan.channels`).
     public var inputChannels: Int
     /// Output channels the aggregate should have: the sink's first, then other sub-devices' outputs.
     public var outputChannels: Int
@@ -106,7 +106,7 @@ public struct SinkPlan: Equatable, Sendable, Identifiable {
                 .joined(separator: ",")
         }
         let tapKeys = taps.map {
-            "\($0.node.uuidString):\($0.mode):\($0.mutesOriginal):\($0.leavesOutPlayersOf):\($0.leavesOutRecordersOf)"
+            "\($0.node.uuidString):\($0.mode):\($0.mutesOriginal):\($0.leavesOutPlayersOf):\($0.leavesOutRecordersOf):\($0.devices)"
         }.joined(separator: ",")
         let routeKeys = routes.map {
             "\($0.fromBus.map { "b\($0)." } ?? "")\($0.input)>\($0.bus.map { "b\($0)." } ?? "")\($0.output)"
@@ -226,11 +226,46 @@ public struct TapPlan: Equatable, Sendable {
     /// hear themselves (a feedback loop). Matched by process, so it follows apps as they switch devices.
     public var leavesOutPlayersOf: [String] = []
     public var leavesOutRecordersOf: [String] = []
+    /// Devices with more than 2 output channels whose apps the tap hears from the device's own stream, at full level.
+    /// macOS's stereo mixdown folds all of a device's channels into two, so an app on a 16-channel device would come
+    /// out at 2/16 of its level. The stereo mixdown (the tap's first 2 channels) leaves out what plays into these.
+    public var devices: [TapDevice] = []
 
     /// Whether the tap leaves out a process (or an app: any of its processes) using these devices.
     public func leavesOut(playingInto outputs: Set<String>, recordingFrom inputs: Set<String>) -> Bool {
         !outputs.isDisjoint(with: leavesOutPlayersOf) || !inputs.isDisjoint(with: leavesOutRecordersOf)
     }
+
+    /// Channels in the aggregate: the stereo mixdown's 2, then each device stream's.
+    public var channels: Int { 2 + devices.reduce(0) { $0 + $1.channels } }
+
+    /// Where the tap's left (0) or right (1) channel is in each of its parts, counted from the tap's first channel.
+    public func inputs(_ channel: Int) -> [Int] {
+        var result = [channel], first = 2
+        for device in devices {
+            result.append(first + device.pair[channel])
+            first += device.channels
+        }
+        return result
+    }
+}
+
+/// A device stream a tap hears apps on (see `TapPlan.devices`).
+public struct TapDevice: Equatable, Sendable, CustomStringConvertible {
+    public var uid: String
+    /// The output stream's index on the device, its channels, and the stereo pair in it (from 0).
+    public var stream: Int
+    public var channels: Int
+    public var pair: [Int]
+
+    public init(uid: String, stream: Int, channels: Int, pair: [Int]) {
+        self.uid = uid
+        self.stream = stream
+        self.channels = channels
+        self.pair = pair
+    }
+
+    public var description: String { "\(uid)#\(stream)/\(channels)[\(pair.map(String.init).joined(separator: ","))]" }
 }
 
 public struct Route: Equatable, Sendable {
@@ -487,8 +522,18 @@ public enum Planner {
                 offsets[device.uid] = total
                 total += device.inputChannels
             }
-            let tapBase = total
-            let inputChannels = tapBase + taps.count * 2
+            // Apps on a device with more than 2 output channels are heard from that device's stream (see
+            // `TapPlan.devices`): the devices apps most likely play into, so the structure doesn't change whenever
+            // an app starts or stops.
+            for index in taps.indices {
+                taps[index].devices = tapDevices(taps[index], graph: graph, inventory: inventory)
+            }
+            var tapOffsets: [Int] = []
+            for tap in taps {
+                tapOffsets.append(total)
+                total += tap.channels
+            }
+            let inputChannels = total
             var convertedOffsets: [String: Int] = [:]
             total = inputChannels
             for device in converted {
@@ -500,29 +545,32 @@ public enum Planner {
                 captureOffsets.append(total)
                 total += capture.channels
             }
-            var routes = pending.map { item -> Route in
+            var routes = pending.flatMap { item -> [Route] in
                 var fromBus: Int?
-                let input: Int
+                let inputs: [Int]
                 switch item.origin {
-                case .device(let uid): input = offsets[uid]! + item.cable.from.channel
-                case .tap(let index): input = tapBase + index * 2 + item.cable.from.channel
-                case .converted(let uid): input = convertedOffsets[uid]! + item.cable.from.channel
-                case .capture(let index): input = captureOffsets[index] + item.cable.from.channel
+                case .device(let uid): inputs = [offsets[uid]! + item.cable.from.channel]
+                case .tap(let index): inputs = taps[index].inputs(item.cable.from.channel).map { tapOffsets[index] + $0 }
+                case .converted(let uid): inputs = [convertedOffsets[uid]! + item.cable.from.channel]
+                case .capture(let index): inputs = [captureOffsets[index] + item.cable.from.channel]
                 case .bus(let index):
                     fromBus = renumbered[index]
-                    input = item.cable.from.channel
+                    inputs = [item.cable.from.channel]
                 }
-                return Route(cable: item.cable.id, source: item.cable.from, input: input, output: item.cable.to.channel,
-                             gain: item.gain, bus: item.bus.flatMap { renumbered[$0] }, fromBus: fromBus)
+                return inputs.map {
+                    Route(cable: item.cable.id, source: item.cable.from, input: $0, output: item.cable.to.channel,
+                          gain: item.gain, bus: item.bus.flatMap { renumbered[$0] }, fromBus: fromBus)
+                }
             }
             guard routes.contains(where: { $0.bus == nil }) else {
                 plan.idleCables.formUnion(routes.map(\.cable))
                 return
             }
             played.formUnion(routes.map(\.cable))
-            // A slot per source node: a lane per channel its cables use.
+            // A slot per source node: a lane per input channel its cables read (one per channel its cables use; a
+            // tap's channel can be read from more than one part, see `TapPlan.devices`).
             var slots: [EffectSlot] = []
-            var laneOf: [PortRef: Int] = [:]
+            var laneOf: [Int: Int] = [:]
             var lane = total
             var sourceNodes: [UUID] = []
             for route in routes where route.fromBus == nil && !sourceNodes.contains(route.source.node) {
@@ -530,12 +578,13 @@ public enum Planner {
             }
             for node in sourceNodes {
                 let used = routes.filter { $0.fromBus == nil && $0.source.node == node }
-                let channels = Set(used.map(\.source.channel)).sorted()
                 var inputs: [Int] = []
-                for channel in channels {
-                    laneOf[PortRef(node: node, channel: channel)] = lane
-                    inputs.append(used.first { $0.source.channel == channel }!.input)
-                    lane += 1
+                for channel in Set(used.map(\.source.channel)).sorted() {
+                    for route in used where route.source.channel == channel && laneOf[route.input] == nil {
+                        laneOf[route.input] = lane
+                        inputs.append(route.input)
+                        lane += 1
+                    }
                 }
                 // Only Effects nodes hold effects (schema 12): a source's own, if any, are left out.
                 slots.append(EffectSlot(node: node, inputs: inputs, effects: []))
@@ -571,7 +620,7 @@ public enum Planner {
                 if let from = routes[index].fromBus {
                     routes[index].lane = busStart[from] + routes[index].input
                 } else {
-                    routes[index].lane = laneOf[routes[index].source]!
+                    routes[index].lane = laneOf[routes[index].input]!
                 }
             }
             plan.sinks.append(SinkPlan(
@@ -606,6 +655,20 @@ public enum Planner {
             plan.idleCables.subtract(cables.map(\.id))  // not the graph's cables
         }
         return plan
+    }
+
+    /// The devices with more than 2 output channels a tap hears from their own stream: Junction's devices apps can
+    /// play into, and the Mac's output and alert-sound output. Not one whose players the tap leaves out, nor one whose
+    /// stereo pair spans two streams (its apps stay in the stereo mixdown, quieter).
+    static func tapDevices(_ tap: TapPlan, graph: Graph, inventory: Inventory) -> [TapDevice] {
+        let defaults = Set([inventory.defaultOutputUID, inventory.defaultSystemOutputUID].compactMap { $0 })
+        let hidden = Set(graph.virtualDevices.filter(\.isHidden).map(\.uid))
+        return inventory.devices.compactMap { device -> TapDevice? in
+            guard device.outputChannels > 2, device.isJunction || defaults.contains(device.uid),
+                  !device.uid.hasSuffix(VirtualDevice.companionSuffix), !hidden.contains(device.uid) || defaults.contains(device.uid),
+                  !tap.leavesOutPlayersOf.contains(device.uid), let stream = device.stereoStream else { return nil }
+            return TapDevice(uid: device.uid, stream: stream.stream, channels: stream.channels, pair: stream.pair)
+        }.sorted { $0.uid < $1.uid }
     }
 
     private static func tapIndex(_ taps: inout [TapPlan], _ node: Node, name: String, mode: TapMode) -> Int {

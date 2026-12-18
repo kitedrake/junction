@@ -26,6 +26,7 @@ enum {
     kSelectorConfig = 'jcfg',
     kSelectorVersion = 'jver',
     kSelectorClients = 'jcli',
+    kSelectorDiagnostics = 'jdia',
     kRingFrames = 16384,
     kZeroTimeStampPeriod = 16384,
     kRampFrames = 256,
@@ -852,6 +853,66 @@ static OSStatus RemoveClient(AudioObjectID device, UInt32 client, pid_t pid) {
 static OSStatus StartClient(AudioObjectID device, UInt32 client) { return (*gDriver)->StartIO(gDriver, device, client); }
 static OSStatus StopClient(AudioObjectID device, UInt32 client) { return (*gDriver)->StopIO(gDriver, device, client); }
 
+/// Runs what the IO path asked the driver's queue for (own rings, capture slots) now, as that queue would.
+static void Settle(void) {
+    typedef void (*SettleFunction)(void);
+    SettleFunction settle = (SettleFunction)dlsym(gImage, "JunctionDriver_SettleClaims");
+    CHECK(settle != NULL, "the driver exports JunctionDriver_SettleClaims");
+    if (settle) settle();
+}
+
+/// The 'jdia' report of device `uid` (retained), or NULL.
+static CFDictionaryRef CopyDeviceReport(const char *uid) {
+    AudioObjectPropertyAddress address = Address(kSelectorDiagnostics, kAudioObjectPropertyScopeGlobal);
+    CFArrayRef list = NULL;
+    UInt32 size = 0;
+    (*gDriver)->GetPropertyData(gDriver, kAudioObjectPlugInObject, 0, &address, 0, NULL, sizeof list, &size, &list);
+    CFDictionaryRef found = NULL;
+    CFStringRef key = CFStringCreateWithCString(NULL, uid, kCFStringEncodingUTF8);
+    for (CFIndex i = 0; list && i < CFArrayGetCount(list); i++) {
+        CFDictionaryRef device = CFArrayGetValueAtIndex(list, i);
+        CFStringRef deviceUID = CFDictionaryGetValue(device, CFSTR("deviceUID"));
+        if (deviceUID && CFEqual(deviceUID, key)) found = CFRetain(device);
+    }
+    CFRelease(key);
+    if (list) CFRelease(list);
+    return found;
+}
+
+static SInt64 ReportNumber(CFDictionaryRef dictionary, const char *key) {
+    CFStringRef name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFNumberRef number = dictionary ? CFDictionaryGetValue(dictionary, name) : NULL;
+    CFRelease(name);
+    SInt64 value = -1;
+    if (number) CFNumberGetValue(number, kCFNumberSInt64Type, &value);
+    return value;
+}
+
+static bool ReportFlag(CFDictionaryRef dictionary, const char *key) {
+    CFStringRef name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+    CFTypeRef value = dictionary ? CFDictionaryGetValue(dictionary, name) : NULL;
+    CFRelease(name);
+    return value == kCFBooleanTrue;
+}
+
+/// Client `clientID`'s entry in a device report (not retained), or NULL.
+static CFDictionaryRef ClientReport(CFDictionaryRef device, UInt32 clientID) {
+    CFArrayRef clients = device ? CFDictionaryGetValue(device, CFSTR("clients")) : NULL;
+    for (CFIndex i = 0; clients && i < CFArrayGetCount(clients); i++) {
+        CFDictionaryRef client = CFArrayGetValueAtIndex(clients, i);
+        if (ReportNumber(client, "clientID") == clientID) return client;
+    }
+    return NULL;
+}
+
+/// Whether client `clientID` of device `uid` has an own ring (its sound is kept, to be left out of its reads).
+static bool HasOwnRing(const char *uid, UInt32 clientID) {
+    CFDictionaryRef device = CopyDeviceReport(uid);
+    bool has = ReportFlag(ClientReport(device, clientID), "ownRing");
+    if (device) CFRelease(device);
+    return has;
+}
+
 /// Each test client plays its own signal: a value for every sample time and channel, never zero, and different
 /// for every client (`which`), so a ring holding anyone else's audio shows.
 static Float32 Signal(int which, UInt64 time, UInt32 channel) {
@@ -928,6 +989,8 @@ static void TestPerAppCapture(void) {
     UInt32 channels = StreamFormat(Stream(device, kAudioObjectPropertyScopeOutput)).mChannelsPerFrame;
     CHECK(channels == 2, "the capture test device has 2 channels");
 
+    // The host calls StartIO only for a device's first client; the others just run IO.
+    CHECK(StartClient(device, 1) == noErr, "the first client starts IO");
     int clientNotes = Announced(kSelectorClients);
     CHECK(AddClient(device, 7, 1001, "com.example.music") == noErr, "add a client");
     CHECK(AddClient(device, 8, 1002, "com.example.call") == noErr, "add a second client");
@@ -935,15 +998,24 @@ static void TestPerAppCapture(void) {
     CHECK(AddClient(device, 13, 1007, "com.kitedrake.junction") == noErr, "add Junction itself as a client");
     CHECK(AddClient(device, 14, 1008, "com.kitedrake.junctionist") == noErr, "add a client whose ID only starts alike");
     CHECK(AddClient(device, 10, 1004, NULL) == noErr, "add a client without a bundle ID");
-    CHECK(AddClient(device, 15, 1009, "com.example.silent") == noErr, "add a client that never starts IO");
-    CHECK(CountClients() == 0, "clients that haven't started IO aren't captured, got %d", CountClients());
-    const UInt32 starting[] = {7, 8, 9, 13, 14, 10};
-    for (int i = 0; i < 6; i++) CHECK(StartClient(device, starting[i]) == noErr, "client %u starts IO", starting[i]);
-    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "clients starting IO are announced");
+    CHECK(AddClient(device, 15, 1009, "com.example.silent") == noErr, "add a client that never plays");
+    const UInt32 playing[] = {7, 8, 9, 13, 14, 10};
+    for (int i = 0; i < 6; i++) {
+        Float32 tone[64 * 2] = {0};
+        DoClientIO(device, 1, kAudioServerPlugInIOOperationReadInput, 1000, tone, 64);  // Junction records
+        DoClientIO(device, playing[i], kAudioServerPlugInIOOperationProcessOutput, 1000, tone, 64);
+    }
+    CHECK(CountClients() == 0, "clients get their slot off the IO path, got %d", CountClients());
+    Settle();
+    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "clients that play are announced");
     CHECK(CountClients() == 3, "three clients captured (not Junction's own, not one without a bundle ID, not one "
-          "that never started IO), got %d", CountClients());
-    CHECK(StartClient(device, 7) == noErr && StopClient(device, 7) == noErr && CountClients() == 3,
-          "starting IO again doesn't take a second slot");
+          "that never played), got %d", CountClients());
+    {
+        Float32 tone[64 * 2] = {0};
+        DoClientIO(device, 7, kAudioServerPlugInIOOperationProcessOutput, 1064, tone, 64);
+        Settle();
+        CHECK(CountClients() == 3, "playing again doesn't take a second slot");
+    }
     JCapClient music, call, own;
     UInt32 musicSlot = SlotOf(region, "com.example.music", &music);
     UInt32 callSlot = SlotOf(region, "com.example.call", &call);
@@ -952,15 +1024,12 @@ static void TestPerAppCapture(void) {
           && SlotOf(region, "com.kitedrake.junction", &own) == JCAP_SLOTS, "Junction's own processes aren't captured");
     CHECK(SlotOf(region, "com.kitedrake.junctionist", &own) < JCAP_SLOTS, "an app whose ID only starts alike is captured");
     CHECK(SlotOf(region, "com.example.silent", &own) == JCAP_SLOTS, "a client that never started IO has no slot");
-    StopClient(device, 13);
-    StopClient(device, 14);
     RemoveClient(device, 13, 1007);
     CHECK(RemoveClient(device, 14, 1008) == noErr && CountClients() == 2, "back to two captured clients, got %d",
           CountClients());
     CHECK(music.pid == 1001 && strcmp(music.deviceUID, "junction.test.capture") == 0 && music.channels == 2,
           "a slot names its client's pid, device and channels");
 
-    CHECK((*gDriver)->StartIO(gDriver, device, 1) == noErr, "StartIO for capture");
     Boolean willDo = false, inPlace = false;
     (*gDriver)->WillDoIOOperation(gDriver, device, 7, kAudioServerPlugInIOOperationProcessOutput, &willDo, &inPlace);
     CHECK(willDo, "the driver processes each client's output");
@@ -1038,8 +1107,8 @@ static void TestPerAppCapture(void) {
             reads++;
             if (i % 400 == 0) {  // other clients come, play and go meanwhile
                 AddClient(device, 20, 2000, "com.example.other");
-                StartClient(device, 20);
-                StopClient(device, 20);
+                Play(device, 20, 5, 500000 + (UInt64)i, 64, 2);
+                Settle();
                 RemoveClient(device, 20, 2000);
                 adds++;
             }
@@ -1051,17 +1120,14 @@ static void TestPerAppCapture(void) {
         CHECK(reads > 0 && adds > 0, "the race ran");
     }
 
-    // A client that stops IO keeps its slot: it may start again soon.
+    // A client that pauses keeps its slot: it may play again soon.
     UInt32 callSequence = call.sequence;
-    CHECK(StopClient(device, 8) == noErr && CountClients() == 2 && jcap_client(region, callSlot, &call) && call.live &&
-          call.sequence == callSequence, "a client that stopped IO keeps its slot");
-    CHECK(StartClient(device, 8) == noErr && SlotOf(region, "com.example.call", &call) == callSlot,
-          "starting again uses the same slot");
+    CHECK(CountClients() == 2 && jcap_client(region, callSlot, &call) && call.live && call.sequence == callSequence,
+          "a client that paused keeps its slot");
 
     // Clients come and go: a client that leaves frees its slot, readers see it's gone, and a new client's ring
     // carries only its own audio.
     clientNotes = Announced(kSelectorClients);
-    StopClient(device, 7);
     CHECK(RemoveClient(device, 7, 1001) == noErr, "remove a client");
     CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "a client leaving is announced");
     CHECK(CountClients() == 1, "one client left");
@@ -1069,8 +1135,9 @@ static void TestPerAppCapture(void) {
     CHECK(jcap_read(region, musicSlot, music.sequence, longEnd - 16, 16, scratch, 2) == JCAP_READ_GONE,
           "a reader of a client that left is told so");
     Play(device, 7, 1, longEnd + 20 * JCAP_FRAMES, 64, 2);  // a client that left isn't captured any more
-    CHECK(AddClient(device, 11, 1005, "com.example.game") == noErr && StartClient(device, 11) == noErr,
-          "add a third client, which starts IO");
+    CHECK(AddClient(device, 11, 1005, "com.example.game") == noErr, "add a third client");
+    Play(device, 11, 4, longEnd + 25 * JCAP_FRAMES, 64, 2);
+    Settle();
     JCapClient game;
     UInt32 gameSlot = SlotOf(region, "com.example.game", &game);
     CHECK(gameSlot < JCAP_SLOTS && (gameSlot != musicSlot || game.sequence != music.sequence),
@@ -1083,48 +1150,60 @@ static void TestPerAppCapture(void) {
     CHECK(CountClients() == 2, "two clients again");
 
     // More clients playing than slots: the extra ones aren't captured, and clients playing keep their slots.
-    for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) {
+    enum { kMany = JCAP_SLOTS + 4 };
+    UInt64 busy = later + 512;
+    for (UInt32 i = 0; i < kMany; i++) {
         char bundle[64];
         snprintf(bundle, sizeof bundle, "com.example.many%u", i);
         AddClient(device, 100 + i, (pid_t)(3000 + i), bundle);
-        StartClient(device, 100 + i);
+        Play(device, 100 + i, 6, busy, 64, 2);
     }
+    Settle();
     CHECK(CountClients() == JCAP_SLOTS, "at most %d clients captured, got %d", JCAP_SLOTS, CountClients());
     CHECK(SlotOf(region, "com.example.call", &call) == callSlot && SlotOf(region, "com.example.game", &game) == gameSlot,
           "clients playing keep their slots");
-    CHECK(SlotOf(region, "com.example.many35", &own) == JCAP_SLOTS, "a client past the slots isn't captured");
-
-    // With every slot taken, a client starting IO takes the slot of the one that stopped longest ago.
-    StopClient(device, 100);  // many0 stops first
-    StopClient(device, 101);  // then many1
-    UInt32 many0Slot = SlotOf(region, "com.example.many0", &own);
-    clientNotes = Announced(kSelectorClients);
-    CHECK(StartClient(device, 135) == noErr && SlotOf(region, "com.example.many35", &own) == many0Slot,
-          "a client starting IO takes the slot of the one stopped longest ago");
-    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "the change is announced");
-    CHECK(SlotOf(region, "com.example.many0", &own) == JCAP_SLOTS && SlotOf(region, "com.example.many1", &own) < JCAP_SLOTS,
-          "only the longest-stopped client gave its slot up");
-    CHECK(CountClients() == JCAP_SLOTS, "still %d clients captured, got %d", JCAP_SLOTS, CountClients());
-    CHECK(StartClient(device, 100) == noErr && SlotOf(region, "com.example.many0", &own) < JCAP_SLOTS &&
-          SlotOf(region, "com.example.many1", &own) == JCAP_SLOTS,
-          "a client that gave its slot up gets one back when it starts again");
-
-    for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) {
-        if (i != 1) StopClient(device, 100 + i);
-        RemoveClient(device, 100 + i, (pid_t)(3000 + i));
+    UInt32 left = kMany, kept = kMany;  // a client past the slots, and one with a slot
+    bool captured[kMany];
+    for (UInt32 i = 0; i < kMany; i++) {
+        char bundle[64];
+        snprintf(bundle, sizeof bundle, "com.example.many%u", i);
+        captured[i] = SlotOf(region, bundle, &own) < JCAP_SLOTS;
+        if (!captured[i]) left = left == kMany ? i : left;
+        else kept = kept == kMany ? i : kept;
     }
-    StopClient(device, 135);  // started twice
-    StopClient(device, 8);
-    StopClient(device, 9);
-    StopClient(device, 10);
-    StopClient(device, 11);
+    CHECK(left < kMany && kept < kMany, "some clients past the slots aren't captured");
+
+    // With every slot taken, a client that plays takes the slot of one that hasn't played for a while; a client
+    // playing keeps its slot. (A refused client asks again after a second.)
+    usleep(1100 * 1000);
+    busy += 64;
+    Play(device, 8, 2, busy, 64, 2);
+    Play(device, 11, 4, busy, 64, 2);
+    for (UInt32 i = 0; i < kMany; i++)
+        if (captured[i] && i != kept) Play(device, 100 + i, 6, busy, 64, 2);  // every captured client but one plays
+    Play(device, 100 + left, 6, busy, 64, 2);  // and one that wasn't captured
+    char leftBundle[64], keptBundle[64];
+    snprintf(leftBundle, sizeof leftBundle, "com.example.many%u", left);
+    snprintf(keptBundle, sizeof keptBundle, "com.example.many%u", kept);
+    UInt32 quietSlot = SlotOf(region, keptBundle, &own);
+    clientNotes = Announced(kSelectorClients);
+    Settle();
+    CHECK(SlotOf(region, leftBundle, &own) == quietSlot && SlotOf(region, keptBundle, &own) == JCAP_SLOTS,
+          "a client that plays takes the slot of the one that hasn't played for a while");
+    CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "the change is announced");
+    CHECK(CountClients() == JCAP_SLOTS, "still %d clients captured, got %d", JCAP_SLOTS, CountClients());
+    Play(device, 100 + kept, 6, busy + 64, 64, 2);
+    Settle();
+    CHECK(SlotOf(region, keptBundle, &own) == JCAP_SLOTS, "no slot is taken from a client that is playing");
+
+    for (UInt32 i = 0; i < kMany; i++) RemoveClient(device, 100 + i, (pid_t)(3000 + i));
     RemoveClient(device, 8, 1002);
     RemoveClient(device, 9, 1003);
     RemoveClient(device, 10, 1004);
     RemoveClient(device, 11, 1005);
     RemoveClient(device, 15, 1009);
     CHECK(CountClients() == 0, "every client gone");
-    (*gDriver)->StopIO(gDriver, device, 1);
+    StopClient(device, 1);
 }
 
 #pragma mark - An app's own sound
@@ -1150,25 +1229,45 @@ static bool Records(AudioObjectID device, UInt32 client, UInt64 time, UInt32 fra
     return same;
 }
 
-/// An app that records from the device it plays into gets everyone else, not itself; Junction's own processes and
-/// clients without a bundle ID still get the whole mix.
+/// An app that records from the device it plays into gets everyone else, not itself, whichever of its process's
+/// clients plays and records; Junction's own processes and clients without a bundle ID still get the whole mix. The
+/// host calls StartIO only for a device's first client, so nothing here depends on it.
 static void TestOwnSoundLeftOut(void) {
-    CFDictionaryRef entry = DeviceEntry("junction.test.own", "Own", 2, 48000);
+    const char *uid = "junction.test.own";
+    CFDictionaryRef entry = DeviceEntry(uid, "Own", 2, 48000);
     CHECK(SetDevices(&entry, 1) == noErr, "a device apps both play into and record from");
-    AudioObjectID device = DeviceForUID("junction.test.own");
-    enum { kDAW = 31, kPlayer = 32, kJunction = 33, kTool = 34, kLeaver = 35 };
+    AudioObjectID device = DeviceForUID(uid);
+    enum { kDAW = 31, kPlayer = 32, kJunction = 33, kTool = 34, kLeaver = 35, kDAWInput = 36 };
+    AddClient(device, kJunction, 3003, "com.kitedrake.junction.helper");
     AddClient(device, kDAW, 3001, "com.example.daw");
     AddClient(device, kPlayer, 3002, "com.example.player");
-    AddClient(device, kJunction, 3003, "com.kitedrake.junction.helper");
     AddClient(device, kTool, 3004, NULL);
-    const UInt32 everyone[] = {kDAW, kPlayer, kJunction, kTool};
-    for (int i = 0; i < 4; i++) CHECK(StartClient(device, everyone[i]) == noErr, "client %u starts IO", everyone[i]);
+    CHECK(StartClient(device, kJunction) == noErr, "the first client starts IO");
     Boolean willDo = false, inPlace = false;
     (*gDriver)->WillDoIOOperation(gDriver, device, kDAW, kAudioServerPlugInIOOperationProcessOutput, &willDo, &inPlace);
     CHECK(willDo, "the driver sees each client's output");
 
-    // The DAW plays its click, another app plays music, a tool plays a tone, all into the same frames.
+    // An app that only plays keeps no own sound; once it records too, its sound is kept from its next cycle on.
     UInt64 t = 4 * kRingFrames + 50;
+    PlayCycle(device, kDAW, t, 512, 2, 0.25f, true);
+    Settle();
+    CHECK(!HasOwnRing(uid, kDAW), "an app that only plays keeps no own sound");
+    CHECK(Records(device, kDAW, t, 512, 2, 0.25f), "until then it hears itself");
+    t += 512;
+    PlayCycle(device, kDAW, t, 512, 2, 0.25f, true);
+    CHECK(!HasOwnRing(uid, kDAW), "its own ring is made off the IO path");
+    Settle();
+    CHECK(HasOwnRing(uid, kDAW), "an app that plays and records gets an own ring");
+    Records(device, kPlayer, t, 512, 2, 0.25f);  // the player records too
+    PlayCycle(device, kPlayer, t, 512, 2, 0.5f, false);
+    PlayCycle(device, kJunction, t, 512, 2, 0.5f, false);
+    PlayCycle(device, kTool, t, 512, 2, 0.5f, false);
+    Settle();
+    CHECK(HasOwnRing(uid, kPlayer) && !HasOwnRing(uid, kJunction) && !HasOwnRing(uid, kTool),
+          "Junction's own processes and clients without a bundle ID keep no own sound");
+
+    // The DAW plays its click, another app plays music, a tool plays a tone, all into the same frames.
+    t += 512;
     PlayCycle(device, kDAW, t, 512, 2, 0.25f, true);
     PlayCycle(device, kPlayer, t, 512, 2, 0.5f, true);
     PlayCycle(device, kTool, t, 512, 2, 0.125f, true);
@@ -1177,6 +1276,8 @@ static void TestOwnSoundLeftOut(void) {
     CHECK(Records(device, kJunction, t, 512, 2, 0.875f), "Junction's own process records the whole mix");
     CHECK(Records(device, kTool, t, 512, 2, 0.875f), "a client without a bundle ID records the whole mix");
     CHECK(Records(device, kDAW, t, 512, 2, 0.625f), "reading again gives the same");
+    AddClient(device, kDAWInput, 3001, "com.example.daw");
+    CHECK(Records(device, kDAWInput, t, 512, 2, 0.625f), "another client of the DAW's process doesn't record it either");
 
     // A cycle whose WriteMix didn't happen: nothing reached the mix, so nothing is taken out.
     t += 512;
@@ -1210,9 +1311,27 @@ static void TestOwnSoundLeftOut(void) {
     PlayCycle(device, kDAW, t, 512, 2, 0, true);  // the ramp back up
     t += 512;
 
+    // What the driver reports: who ran which IO operations, and how much of the DAW's sound it left out.
+    {
+        CFDictionaryRef report = CopyDeviceReport(uid);
+        CFDictionaryRef daw = ClientReport(report, kDAW), junction = ClientReport(report, kJunction);
+        CHECK(report && ReportNumber(report, "startIO") == 1 && ReportNumber(report, "unknownOperations") == 0,
+              "the report counts StartIO and IO of clients the driver doesn't know");
+        CHECK(ReportFlag(daw, "app") && ReportFlag(daw, "ownRing") && ReportNumber(daw, "pid") == 3001 &&
+                  ReportNumber(daw, "reads") > 0 && ReportNumber(daw, "outputs") > 0 && ReportNumber(daw, "writes") > 0 &&
+                  ReportNumber(daw, "keptFrames") > 0 && ReportNumber(daw, "takenOutFrames") > 0,
+              "the report shows the DAW's IO and its own sound left out");
+        CHECK(junction && !ReportFlag(junction, "app") && !ReportFlag(junction, "ownRing") &&
+                  ReportNumber(junction, "takenOutFrames") == 0,
+              "the report shows Junction's own client, left alone");
+        CFStringRef bundleID = daw ? CFDictionaryGetValue(daw, CFSTR("bundleID")) : NULL;
+        CHECK(bundleID && CFEqual(bundleID, CFSTR("com.example.daw")), "the report names the DAW");
+        if (report) CFRelease(report);
+    }
+
     // More channels while apps run: each app's own sound follows the new format.
     int requests = gConfigRequests;
-    CFDictionaryRef wider = DeviceEntry("junction.test.own", "Own", 4, 48000);
+    CFDictionaryRef wider = DeviceEntry(uid, "Own", 4, 48000);
     CHECK(SetDevices(&wider, 1) == noErr, "widen the device");
     WaitFor(&gConfigRequests, requests + 1);
     CHECK(StreamFormat(Stream(device, kAudioObjectPropertyScopeOutput)).mChannelsPerFrame == 4, "4 channels now");
@@ -1221,71 +1340,102 @@ static void TestOwnSoundLeftOut(void) {
     CHECK(Records(device, kDAW, t, 512, 4, 0.5f) && Records(device, kPlayer, t, 512, 4, 0.25f),
           "after a channel change apps still don't record themselves");
 
-    // An app that starts IO twice keeps this until it stops both times.
+    // StartIO and StopIO (the host calls them for the first and last client) change nothing for the apps.
     t += 512;
     StartClient(device, kDAW);
     StopClient(device, kDAW);
     PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
     PlayCycle(device, kPlayer, t, 256, 4, 0.5f, true);
-    CHECK(Records(device, kDAW, t, 256, 4, 0.5f), "still left out while it runs");
-    StopClient(device, kDAW);
-    t += 256;
-    PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
-    PlayCycle(device, kPlayer, t, 256, 4, 0.5f, true);
-    CHECK(Records(device, kDAW, t, 256, 4, 0.75f), "after it stopped, its own ring is gone");
-    CHECK(StartClient(device, kDAW) == noErr, "the DAW starts again");
-    t += 256;
-    PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
-    CHECK(Records(device, kDAW, t, 256, 4, 0), "and is left out again");
+    CHECK(Records(device, kDAW, t, 256, 4, 0.5f), "still left out after a StartIO and StopIO");
 
-    // An app that leaves without stopping IO.
+    // An app that leaves: its own ring goes, and what it might still send is just mixed in.
     AddClient(device, kLeaver, 3005, "com.example.leaver");
-    StartClient(device, kLeaver);
+    t += 256;
+    Records(device, kLeaver, t, 256, 4, 0);
+    PlayCycle(device, kLeaver, t, 256, 4, 0.25f, true);
+    Settle();
+    CHECK(HasOwnRing(uid, kLeaver), "a new app that plays and records gets an own ring");
     RemoveClient(device, kLeaver, 3005);
     t += 256;
     PlayCycle(device, kLeaver, t, 256, 4, 0.25f, true);
-    CHECK(Records(device, kLeaver, t, 256, 4, 0.25f), "a client that left has no own ring");
-    CHECK(StopClient(device, kLeaver) == noErr, "its late StopIO is harmless");
+    Settle();
+    CHECK(!HasOwnRing(uid, kLeaver) && Records(device, kLeaver, t, 256, 4, 0.25f),
+          "a client that left has no own ring");
+    {
+        CFDictionaryRef report = CopyDeviceReport(uid);
+        CHECK(ReportNumber(report, "unknownOperations") == 3 && !ClientReport(report, kLeaver),
+              "the report counts IO from a client that left");
+        if (report) CFRelease(report);
+    }
 
-    // More apps than own rings: the ones past the limit hear themselves; nothing breaks.
-    enum { kMany = 10 };
+    // More apps than own rings: the ones past the limit hear themselves, and get one once a ring is free (they ask
+    // again after a second); nothing breaks.
+    enum { kMany = 20 };
+    t += 256;
     for (UInt32 i = 0; i < kMany; i++) {
         char bundleID[64];
         snprintf(bundleID, sizeof bundleID, "com.example.many%u", i);
         AddClient(device, 40 + i, 3100 + (pid_t)i, bundleID);
-        StartClient(device, 40 + i);
+        Records(device, 40 + i, t, 64, 4, 0);
+        PlayCycle(device, 40 + i, t, 64, 4, 0, true);
     }
-    t += 256;
-    PlayCycle(device, 40, t, 64, 4, 0.25f, true);
-    PlayCycle(device, 40 + kMany - 1, t, 64, 4, 0.5f, true);
-    CHECK(Records(device, 40, t, 64, 4, 0.5f), "an app within the limit is left out");
-    CHECK(Records(device, 40 + kMany - 1, t, 64, 4, 0.75f), "an app past the limit hears everything");
+    Settle();
+    UInt32 with = kMany, without = kMany, rings = HasOwnRing(uid, kDAW) + HasOwnRing(uid, kPlayer);
     for (UInt32 i = 0; i < kMany; i++) {
-        StopClient(device, 40 + i);
-        RemoveClient(device, 40 + i, 3100 + (pid_t)i);
+        bool has = HasOwnRing(uid, 40 + i);
+        rings += has;
+        if (has && with == kMany) with = i;
+        if (!has && without == kMany) without = i;
     }
+    CHECK(rings == 16 && with < kMany && without < kMany, "16 own rings at most on a device, got %u", rings);
+    t += 64;
+    PlayCycle(device, 40 + with, t, 64, 4, 0.25f, true);
+    PlayCycle(device, 40 + without, t, 64, 4, 0.5f, true);
+    CHECK(Records(device, 40 + with, t, 64, 4, 0.5f), "an app within the limit is left out");
+    CHECK(Records(device, 40 + without, t, 64, 4, 0.75f), "an app past the limit hears everything");
+    RemoveClient(device, 40 + with, 3100 + (pid_t)with);
+    usleep(1100 * 1000);
+    t += 64;
+    PlayCycle(device, 40 + without, t, 64, 4, 0.5f, true);
+    Settle();
+    CHECK(HasOwnRing(uid, 40 + without), "an app past the limit gets a ring once one is free");
+    for (UInt32 i = 0; i < kMany; i++) RemoveClient(device, 40 + i, 3100 + (pid_t)i);
 
-    for (int i = 0; i < 4; i++) {
-        StopClient(device, everyone[i]);
-        RemoveClient(device, everyone[i], 3001 + i);
-    }
+    StopClient(device, kJunction);
+    const UInt32 everyone[] = {kDAW, kPlayer, kJunction, kTool, kDAWInput};
+    const pid_t pids[] = {3001, 3002, 3003, 3004, 3001};
+    for (int i = 0; i < 5; i++) RemoveClient(device, everyone[i], pids[i]);
     // The device goes away while an app still runs (its ring is freed then); the app's late StopIO and leaving are
     // harmless, and the device added back starts clean.
     AddClient(device, kDAW, 3001, "com.example.daw");
     StartClient(device, kDAW);
+    t += 64;
+    Records(device, kDAW, t, 64, 4, 0);  // the device still has 4 channels
+    PlayCycle(device, kDAW, t, 64, 4, 0.25f, true);
+    Settle();
+    CHECK(HasOwnRing(uid, kDAW), "the DAW keeps its sound before the device goes");
     CFDictionaryRef other = DeviceEntry("junction.test.own2", "Own 2", 2, 48000);
-    CHECK(SetDevices(&other, 1) == noErr && DeviceForUID("junction.test.own") == kAudioObjectUnknown, "remove the device");
+    CHECK(SetDevices(&other, 1) == noErr && DeviceForUID(uid) == kAudioObjectUnknown, "remove the device");
     CHECK(StopClient(device, kDAW) == noErr && RemoveClient(device, kDAW, 3001) == noErr,
           "an app of a removed device stops and leaves");
-    CHECK(SetDevices(&entry, 1) == noErr && DeviceForUID("junction.test.own") == device, "add it back in its place");
-    AddClient(device, kDAW, 3001, "com.example.daw");
+    CHECK(SetDevices(&entry, 1) == noErr && DeviceForUID(uid) == device, "add it back in its place");
+    {
+        CFDictionaryRef report = CopyDeviceReport(uid);
+        CFArrayRef clients = report ? CFDictionaryGetValue(report, CFSTR("clients")) : NULL;
+        CHECK(clients && CFArrayGetCount(clients) == 0, "the device added back has no clients yet");
+        if (report) CFRelease(report);
+    }
     AddClient(device, kJunction, 3003, "com.kitedrake.junction.helper");
-    CHECK(StartClient(device, kDAW) == noErr && StartClient(device, kJunction) == noErr, "IO on the device added back");
+    AddClient(device, kDAW, 3001, "com.example.daw");
+    CHECK(StartClient(device, kJunction) == noErr, "IO on the device added back");
     t += 256;
+    Records(device, kDAW, t, 64, 2, 0);
+    PlayCycle(device, kDAW, t, 64, 2, 0.25f, true);
+    Settle();
+    t += 64;
     PlayCycle(device, kDAW, t, 64, 2, 0.25f, true);
     CHECK(Records(device, kDAW, t, 64, 2, 0) && Records(device, kJunction, t, 64, 2, 0.25f),
           "the device added back leaves the app out again");
-    StopClient(device, kDAW);
     StopClient(device, kJunction);
     RemoveClient(device, kDAW, 3001);
     RemoveClient(device, kJunction, 3003);
@@ -1310,13 +1460,15 @@ int main(int argc, char **argv) {
     // Plug-in advertises its custom properties so the HAL forwards them.
     {
         AudioObjectPropertyAddress address = Address(kAudioObjectPropertyCustomPropertyInfoList, kAudioObjectPropertyScopeGlobal);
-        AudioServerPlugInCustomPropertyInfo info[4];
+        AudioServerPlugInCustomPropertyInfo info[5];
         UInt32 size = 0;
         (*gDriver)->GetPropertyData(gDriver, kAudioObjectPlugInObject, 0, &address, 0, NULL, sizeof info, &size, info);
-        CHECK(size == 3 * sizeof info[0] && info[0].mSelector == kSelectorConfig &&
+        CHECK(size == 4 * sizeof info[0] && info[0].mSelector == kSelectorConfig &&
                   info[0].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList &&
                   info[2].mSelector == kSelectorClients &&
-                  info[2].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+                  info[2].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList &&
+                  info[3].mSelector == kSelectorDiagnostics &&
+                  info[3].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
               "custom property info list");
         Boolean settable = false;
         AudioObjectPropertyAddress config = Address(kSelectorConfig, kAudioObjectPropertyScopeGlobal);

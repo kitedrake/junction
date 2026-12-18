@@ -134,7 +134,7 @@ The setup is saved in `~/Library/Application Support/Junction/graph.json`.
 ```sh
 ./test.sh                                        # engine tests, kernel stress test + driver harness (sanitizers), installs nothing
 build/Junction.app/Contents/MacOS/Junction --self-test   # bundled driver, helper and installer, planning, kernel, XPC, saving, inspector and Calibration view sizes
-build/Junction.app/Contents/MacOS/Junction --list        # driver status, devices, apps using audio
+build/Junction.app/Contents/MacOS/Junction --list        # driver status, devices, apps using audio, apps on Junction's devices
 build/Junction.app/Contents/MacOS/Junction --diagnose [file]   # bug report: versions, devices, plan, events, setup
 build/Junction.app/Contents/MacOS/Junction --loopback-test   # with the driver installed: tone in, tone out
 build/Junction.app/Contents/MacOS/Junction --device-test     # with the driver installed: add, rename, reshape, remove

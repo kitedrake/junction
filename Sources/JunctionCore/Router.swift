@@ -234,10 +234,13 @@ public final class Router: @unchecked Sendable {
     }
 
     /// Listens to the processes while a running tap leaves out apps by device, so an app that starts playing into
-    /// or recording from a tap's own device is left out at once.
+    /// or recording from a tap's own device is left out at once, or hears apps on a device's own stream (one that
+    /// starts playing there moves out of the stereo mixdown at once: see `SinkRunner.describe`).
     private func watchProcesses(_ processes: [HAL.AudioProcess]?) {
         let needed = runners.values.contains { runner in
-            runner.plan.taps.contains { !$0.leavesOutPlayersOf.isEmpty || !$0.leavesOutRecordersOf.isEmpty }
+            runner.plan.taps.contains {
+                !$0.leavesOutPlayersOf.isEmpty || !$0.leavesOutRecordersOf.isEmpty || !$0.devices.isEmpty
+            }
         }
         guard needed else { processWatcher = nil; return }
         let own = getpid()  // Junction's own IO doesn't change what a tap leaves out
@@ -517,7 +520,9 @@ final class SinkRunner: @unchecked Sendable {
     private var converterProcs: [(device: AudioObjectID, proc: AudioDeviceIOProcID)] = []
     private var aggregate = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
-    private var taps: [(plan: TapPlan, id: AudioObjectID, uuid: UUID, processes: [AudioObjectID])] = []
+    /// One per macOS tap: a plan's stereo mixdown (`part` nil), then one per device stream it hears (see
+    /// `TapPlan.devices`), in the aggregate's order.
+    private var taps: [(plan: TapPlan, part: Int?, id: AudioObjectID, uuid: UUID, processes: [AudioObjectID])] = []
     private(set) var layoutWarning: String?
     /// Frames in one cross-fade at the aggregate's sample rate.
     private var fadeFrames = UInt32(Router.crossFadeSeconds * 48_000)
@@ -714,11 +719,13 @@ final class SinkRunner: @unchecked Sendable {
     /// Builds and starts the sink. With `fadingIn` it starts silent and fades in over one cross-fade.
     func start(processes: [HAL.AudioProcess], fadingIn: Bool = false) throws {
         for tap in plan.taps {
-            let (description, members) = Self.describe(tap, processes: processes, uuid: UUID())
-            var id = AudioObjectID(kAudioObjectUnknown)
-            let status = AudioHardwareCreateProcessTap(description, &id)
-            guard status == noErr, id != kAudioObjectUnknown else { throw RouterError.tap(tap.name, status) }
-            taps.append((tap, id, description.uuid, members))
+            for part in [nil] + tap.devices.indices.map(Optional.some) {
+                let (description, members) = Self.describe(tap, part: part, processes: processes, uuid: UUID())
+                var id = AudioObjectID(kAudioObjectUnknown)
+                let status = AudioHardwareCreateProcessTap(description, &id)
+                guard status == noErr, id != kAudioObjectUnknown else { throw RouterError.tap(tap.name, status) }
+                taps.append((tap, part, id, description.uuid, members))
+            }
         }
 
         let subDevices = Self.subDeviceList(plan)
@@ -921,18 +928,24 @@ final class SinkRunner: @unchecked Sendable {
         var changes: [String] = []
         for index in taps.indices {
             let tap = taps[index]
-            let (description, members) = Self.describe(tap.plan, processes: processes, uuid: tap.uuid)
+            let (description, members) = Self.describe(tap.plan, part: tap.part, processes: processes, uuid: tap.uuid)
             guard Set(members) != Set(tap.processes) else { continue }
             do {
                 try AudioHardwareTap(id: tap.id).setDescription(description)
                 taps[index].processes = members
-                changes.append("\(plan.name): \(tap.plan.name) \(Self.membership(tap.plan, members.count))")
+                changes.append("\(plan.name): \(Self.name(tap.plan, tap.part)) \(Self.membership(tap.plan, members.count))")
             } catch {
                 // Keep the old description; the next change tries again.
-                changes.append("\(plan.name): couldn't update \(tap.plan.name) (\(error.localizedDescription))")
+                changes.append("\(plan.name): couldn't update \(Self.name(tap.plan, tap.part)) (\(error.localizedDescription))")
             }
         }
         return changes
+    }
+
+    /// "System Audio", or "System Audio on <device uid>" for a device stream it hears.
+    static func name(_ tap: TapPlan, _ part: Int?) -> String {
+        guard let part, part < tap.devices.count else { return tap.name }
+        return "\(tap.name) on \(tap.devices[part].uid)"
     }
 
     static func membership(_ tap: TapPlan, _ count: Int) -> String {
@@ -950,7 +963,7 @@ final class SinkRunner: @unchecked Sendable {
         for device in plan.converted {
             parts.append("converts \(device.uid) from \(formatSampleRate(device.sampleRate)) to \(formatSampleRate(plan.sampleRate))")
         }
-        for tap in taps { parts.append("\(tap.plan.name) \(Self.membership(tap.plan, tap.processes.count))") }
+        for tap in taps { parts.append("\(Self.name(tap.plan, tap.part)) \(Self.membership(tap.plan, tap.processes.count))") }
         for capture in plan.captures { parts.append("captures \(capture.name)") }
         let effectCount = (slotChains + busChains + [mixChain]).compactMap { $0?.stages.compactMap { $0 }.count }.reduce(0, +)
         if effectCount > 0 { parts.append("\(effectCount) effect\(effectCount == 1 ? "" : "s")") }
@@ -988,17 +1001,38 @@ final class SinkRunner: @unchecked Sendable {
     /// apps share, so those are named by process only: their bundle ID would take in every app's web content). Junction itself is always excluded
     /// from "all apps" taps, or it would hear its own output, and so are processes on the tap's own device (see
     /// `TapPlan.leavesOutPlayersOf`): by process only, not bundle ID, so the app's other processes stay in.
-    static func describe(_ tap: TapPlan, processes: [HAL.AudioProcess], uuid: UUID) -> (CATapDescription, [AudioObjectID]) {
+    ///
+    /// `part` picks one of the tap's device streams (`TapPlan.devices`): the same apps, as they play into that device,
+    /// with all its channels. Without it, the stereo mixdown, which then leaves out processes playing into those
+    /// devices (by process only, so they aren't heard twice; an app that starts playing there is moved over when the
+    /// processes are refreshed).
+    static func describe(_ tap: TapPlan, part: Int? = nil, processes: [HAL.AudioProcess],
+                         uuid: UUID) -> (CATapDescription, [AudioObjectID]) {
         let own = Bundle.main.bundleIdentifier
+        let device = part.flatMap { $0 < tap.devices.count ? tap.devices[$0] : nil }
+        let streamed = Set(tap.devices.map(\.uid))
+        let elsewhere = { (process: HAL.AudioProcess) in !process.outputDeviceUIDs.isDisjoint(with: streamed) }
         let description: CATapDescription
         var bundleIDs: [String]
         var members: [AudioObjectID]
         switch tap.mode {
         case .only(let apps):
-            let matching = processes.filter { apps.contains($0.appBundleID) || apps.contains($0.bundleID) }
-            members = matching.map(\.objectID)
-            bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID)
-            description = CATapDescription(stereoMixdownOfProcesses: members)
+            var matching = processes.filter { apps.contains($0.appBundleID) || apps.contains($0.bundleID) }
+            if let device {
+                members = matching.map(\.objectID)
+                bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID)
+                description = CATapDescription(processes: members, deviceUID: device.uid, stream: UInt(device.stream))
+            } else if streamed.isEmpty {
+                members = matching.map(\.objectID)
+                bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID)
+                description = CATapDescription(stereoMixdownOfProcesses: members)
+            } else {
+                // By process only: bundle IDs would take in the app's processes on the streamed devices again.
+                matching.removeAll(where: elsewhere)
+                members = matching.map(\.objectID)
+                bundleIDs = []
+                description = CATapDescription(stereoMixdownOfProcesses: members)
+            }
         case .allExcept(let apps):
             // Junction's app and its routing helper are both left out, whichever of them opens the tap.
             let matching = processes.filter {
@@ -1008,9 +1042,13 @@ final class SinkRunner: @unchecked Sendable {
             let onDevice = processes.filter {
                 tap.leavesOut(playingInto: $0.outputDeviceUIDs, recordingFrom: $0.inputDeviceUIDs) && !matching.contains($0)
             }
-            members = (matching + onDevice).map(\.objectID)
+            var left = matching + onDevice
+            if device == nil { left += processes.filter { elsewhere($0) && !left.contains($0) } }
+            members = left.map(\.objectID)
             bundleIDs = apps + matching.filter { !$0.isSharedHelper }.map(\.bundleID) + (own.map { [$0] } ?? [])
-            description = CATapDescription(stereoGlobalTapButExcludeProcesses: members)
+            description = device.map {
+                CATapDescription(excludingProcesses: members, deviceUID: $0.uid, stream: UInt($0.stream))
+            } ?? CATapDescription(stereoGlobalTapButExcludeProcesses: members)
         }
         description.name = "Junction · \(tap.name)"
         description.uuid = uuid
