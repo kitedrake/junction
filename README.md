@@ -12,7 +12,9 @@ without your voice chat, step by step.
   from apps' device lists, name its channels, and pick an icon (shown in Junction and in Audio MIDI Setup). Its volume and mute per
   side are the ones Sound settings and the volume keys change; Junction shows and sets them in the inspector.
   Every app sees an enabled device as both a microphone and a speaker. Anything sent into it comes back out, so a
-  streaming, call or recording app can record what Junction (or another app) plays into it. A device apps see as a
+  streaming, call or recording app can record what Junction (or another app) plays into it. An app never gets its
+  own sound back: a DAW that uses one device as both input and output records what others play there, not its own
+  click or monitoring, so it can't feed itself. A device apps see as a
   speaker can also take the Mac's alert and interface sounds (Sound settings' **Play sound effects through**).
 - **A canvas per device**: pick a virtual device in the sidebar to see its canvas. Sources on the left feed it;
   outputs on the right (headphones, speakers) let you hear it. An audio interface with inputs and outputs is two
@@ -345,7 +347,15 @@ Three parts (five with the helpers):
    frame of the ring is stamped with the sample time it was written for: cycles writing the same frames add up,
    reads leave the ring as it is (any number of apps can record), and a frame from an older lap reads as silence
    (driver 0.3.3; before, the last app to write replaced the others and the first to read took the audio away from
-   the rest, which garbled a device that a DAW used as both input and output while Junction fed it). Before that mix, the driver copies each client's
+   the rest, which garbled a device that a DAW used as both input and output while Junction fed it). An app's reads
+   leave out its own sound (driver 0.3.4): for each app client (not Junction's own, with a bundle ID, up to 8 per
+   device) the driver keeps what it plays in a ring of its own, takes it as being in the mix once that app's own
+   `WriteMix` has added it (at the gain that `WriteMix` applied, ramp included), and subtracts it from that app's
+   `ReadInput`. Output that never reached the mix is never subtracted, so if a host mixed apps before `WriteMix`
+   the app would simply hear itself, as before. Every device labels channels 1-2 left and right in its preferred
+   channel layout and the rest discrete (before 0.3.4 only a 2-channel device did): macOS's stereo mixdown for a
+   System Audio tap spread an unlabelled device's channels over both sides, so it got quieter the more channels the
+   device had. Before that mix, the driver copies each client's
    output (`ProcessOutput`, keyed by the pid and bundle ID `AddDeviceClient` reported) into a ring of its own in one
    shared memory region (layout: `Sources/JunctionKernel/include/JunctionCaptureRing.h`): 32 client slots of 8192
    frames and up to 8 channels, indexed by the device's sample time, one writer and any number of readers, lock-free
@@ -618,7 +628,11 @@ per-app capture: two fake clients play different signals and each ring holds onl
 nameless clients get no ring, nor do clients that never start IO, a client keeps its ring while stopped, clients come
 and go (a reader of one that left is told, a new one gets a fresh ring), gaps read as silence, an overlong cycle and a
 reader that fell behind are handled, a reader racing the writer never sees a torn frame, clients past 32 aren't
-captured while all 32 play, and a client starting IO then takes the ring of the one stopped longest ago. The harness reaches the region through
+captured while all 32 play, and a client starting IO then takes the ring of the one stopped longest ago. It also
+checks that an app recording from the device it plays into gets everyone but itself (Junction's own and nameless
+clients get the whole mix), also during a volume ramp, after a channel change, when its `WriteMix` didn't happen,
+when it starts IO twice, leaves without stopping, or is past the 8 apps per device, and when its device is removed
+while it runs; and that channels 1-2 are labelled left and right. The harness reaches the region through
 `JunctionDriver_CaptureRegion`, an exported function coreaudiod never calls. The Swift tests read a fake region written
 with the driver's own functions, pump it through the kernel into a converter, hand it from the daemon's broker to
 Junction over XPC (in one process) and plan and loop-check the new source. The
@@ -902,8 +916,13 @@ system-audio permissions and **Install Driver…** with the first one.
 - Several apps on one device at once (driver 0.3.3: stamped ring frames, writes mixed, reads non-destructive) is
   tested only in the driver harness, with stand-in IO cycles of different sizes and two threads writing at once, not
   yet with real apps. An IO cycle that can't take the device's lock within 0.2 ms (a configuration change holds it)
-  passes silence for that cycle. Loops through another app (a DAW recording from and playing into the same device
-  with monitoring on) can't be seen by Junction; the guide explains them.
+  passes silence for that cycle. An app not hearing itself (driver 0.3.4) is likewise tested only in the harness,
+  not yet with a real DAW; it relies on Core Audio giving each app's output its own `ProcessOutput` and `WriteMix`
+  calls with that app's client ID, and an app that plays and records through two separate connections still hears
+  itself. Loops through another app that go through Junction (an App item for a DAW wired into the device it records
+  from) can't be seen by Junction; the guide explains them.
+- Channels 1-2 labelled left and right on devices with more than 2 channels (driver 0.3.4) should keep System Audio
+  at full level from such a device; the harness checks the labels, but the level hasn't been measured on a real Mac.
 - System Audio leaving out apps on its own device relies on each process's device list. On a real Mac only a test
   playback was checked (it listed its output device, and starting and stopping announced the change); a DAW, voice
   chat apps and alert sounds (which no longer get a heard-twice warning) haven't been tried. An app playing into an

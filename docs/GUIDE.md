@@ -1101,12 +1101,15 @@ Sending a device's sound back into itself would make it ring louder and louder. 
 If you change Sound settings later in a way that would close a loop, Junction stops using that cable (it turns
 dashed) and explains why on the node.
 
-Junction can't stop every loop that goes through another app. A music app (a DAW) that records from one of your
-devices and also plays into it sends whatever it monitors straight back into its own input: with input monitoring
-on, or a track armed to record, that's a fast stuttering echo, or a loud noise that keeps going after you stop.
-Choose your speakers or headphones as the app's output, or turn its monitoring off. System Audio on that device's
-canvas doesn't add to the loop: it leaves out apps that record from its own device (section 9). An App item for the
-DAW wired into that device does bring its playback back in, so remove it.
+An app never hears its own sound back through one of your devices. A music app (a DAW) that records from a device
+and also plays into it records what other apps and Junction play there, but not its own click, playback or
+monitoring, so it can't feed itself. (Drivers before 0.3.4 let it: with input monitoring on, or a track armed to
+record, that made a fast stuttering echo, or a loud noise that kept going after you stopped. **Update Driver…**,
+section 17.) System Audio on that device's canvas doesn't add to a loop either: it leaves out apps that record from
+its own device (section 9).
+
+Junction can't stop a loop that goes through Junction itself: an App item for the DAW wired into the device the DAW
+records from brings its playback back in, so remove it.
 
 ## 17. Updating or removing the driver
 
@@ -1143,8 +1146,9 @@ there is one, is offered as above.
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari's web pages go with Safari: leaving out **Safari** leaves them out. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
 | An app comes out twice in a device | An App item brings in an app that already plays into that device, so it arrives directly and through the item. Remove the item, choose another output in the app, or turn on **Only through Junction** on the item. (System Audio leaves such apps out by itself, section 9.) |
-| A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and remove any App item for it on that device's canvas. |
+| A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Update the driver (**Update Driver…**): from 0.3.4 an app no longer hears itself through a device. If it still happens, remove any App item for that app on that device's canvas. |
 | System Audio is quiet although apps are playing | It leaves out apps that play into its own device or record from it (section 9). Set the app to play through your speakers or headphones to bring it in. |
+| System Audio is quieter than the apps, more so the more channels their device has | Update the driver (**Update Driver…**): before 0.3.4, a device with more than 2 channels didn't say which ones are left and right, so macOS spread an app's sound over all of them when System Audio mixed it down to stereo. |
 | Garbled sound when a DAW uses a device as input and output while Junction feeds it | Update the driver (**Update Driver…**): drivers before 0.3.3 let the last app to play into a device replace what the others played. |
 | Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
 | A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate in Audio MIDI Setup. |

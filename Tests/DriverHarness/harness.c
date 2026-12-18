@@ -1127,6 +1127,173 @@ static void TestPerAppCapture(void) {
     (*gDriver)->StopIO(gDriver, device, 1);
 }
 
+#pragma mark - An app's own sound
+
+/// One client's output cycle as the host runs it: ProcessOutput, then WriteMix, of `value` on every channel.
+static void PlayCycle(AudioObjectID device, UInt32 client, UInt64 time, UInt32 frames, UInt32 channels, Float32 value,
+                      bool reachesMix) {
+    Float32 *buffer = malloc(sizeof(Float32) * frames * channels);
+    for (UInt32 i = 0; i < frames * channels; i++) buffer[i] = value;
+    DoClientIO(device, client, kAudioServerPlugInIOOperationProcessOutput, (Float64)time, buffer, frames);
+    if (reachesMix) DoClientIO(device, client, kAudioServerPlugInIOOperationWriteMix, (Float64)time, buffer, frames);
+    free(buffer);
+}
+
+/// What a client records: whether every sample is within 1e-6 of `value`.
+static bool Records(AudioObjectID device, UInt32 client, UInt64 time, UInt32 frames, UInt32 channels, Float32 value) {
+    Float32 *read = malloc(sizeof(Float32) * frames * channels);
+    memset(read, 0xff, sizeof(Float32) * frames * channels);
+    DoClientIO(device, client, kAudioServerPlugInIOOperationReadInput, (Float64)time, read, frames);
+    bool same = true;
+    for (UInt32 i = 0; i < frames * channels; i++) same = same && fabsf(read[i] - value) < 1e-6f;
+    free(read);
+    return same;
+}
+
+/// An app that records from the device it plays into gets everyone else, not itself; Junction's own processes and
+/// clients without a bundle ID still get the whole mix.
+static void TestOwnSoundLeftOut(void) {
+    CFDictionaryRef entry = DeviceEntry("junction.test.own", "Own", 2, 48000);
+    CHECK(SetDevices(&entry, 1) == noErr, "a device apps both play into and record from");
+    AudioObjectID device = DeviceForUID("junction.test.own");
+    enum { kDAW = 31, kPlayer = 32, kJunction = 33, kTool = 34, kLeaver = 35 };
+    AddClient(device, kDAW, 3001, "com.example.daw");
+    AddClient(device, kPlayer, 3002, "com.example.player");
+    AddClient(device, kJunction, 3003, "com.kitedrake.junction.helper");
+    AddClient(device, kTool, 3004, NULL);
+    const UInt32 everyone[] = {kDAW, kPlayer, kJunction, kTool};
+    for (int i = 0; i < 4; i++) CHECK(StartClient(device, everyone[i]) == noErr, "client %u starts IO", everyone[i]);
+    Boolean willDo = false, inPlace = false;
+    (*gDriver)->WillDoIOOperation(gDriver, device, kDAW, kAudioServerPlugInIOOperationProcessOutput, &willDo, &inPlace);
+    CHECK(willDo, "the driver sees each client's output");
+
+    // The DAW plays its click, another app plays music, a tool plays a tone, all into the same frames.
+    UInt64 t = 4 * kRingFrames + 50;
+    PlayCycle(device, kDAW, t, 512, 2, 0.25f, true);
+    PlayCycle(device, kPlayer, t, 512, 2, 0.5f, true);
+    PlayCycle(device, kTool, t, 512, 2, 0.125f, true);
+    CHECK(Records(device, kDAW, t, 512, 2, 0.625f), "the DAW records the others, not its own click");
+    CHECK(Records(device, kPlayer, t, 512, 2, 0.375f), "the other app records the others, not itself");
+    CHECK(Records(device, kJunction, t, 512, 2, 0.875f), "Junction's own process records the whole mix");
+    CHECK(Records(device, kTool, t, 512, 2, 0.875f), "a client without a bundle ID records the whole mix");
+    CHECK(Records(device, kDAW, t, 512, 2, 0.625f), "reading again gives the same");
+
+    // A cycle whose WriteMix didn't happen: nothing reached the mix, so nothing is taken out.
+    t += 512;
+    PlayCycle(device, kDAW, t, 256, 2, 0.25f, false);
+    PlayCycle(device, kPlayer, t, 256, 2, 0.5f, true);
+    CHECK(Records(device, kDAW, t, 256, 2, 0.5f), "output that never reached the mix isn't taken out");
+    // Frames the DAW didn't play at all.
+    t += 256;
+    PlayCycle(device, kPlayer, t, 256, 2, 0.5f, true);
+    CHECK(Records(device, kDAW, t, 256, 2, 0.5f), "frames the app didn't play are left as they are");
+    // Only the DAW plays: it records silence, Junction its click.
+    t += 256;
+    PlayCycle(device, kDAW, t, 256, 2, 0.25f, true);
+    CHECK(Records(device, kDAW, t, 256, 2, 0) && Records(device, kJunction, t, 256, 2, 0.25f),
+          "an app alone on the device records silence, Junction hears it");
+
+    // During a volume ramp the app's own sound is taken out at the gain the mix got.
+    AudioObjectID volume = Control(device, kAudioVolumeControlClassID, kAudioObjectPropertyScopeOutput);
+    Float32 half = 0.5f, full = 1;
+    CHECK(SetValue(volume, kAudioLevelControlPropertyScalarValue, &half, sizeof half) == noErr, "turn the device down");
+    t += 256;
+    PlayCycle(device, kDAW, t, 1024, 2, 0.25f, true);  // the ramp happens in this one
+    PlayCycle(device, kPlayer, t, 1024, 2, 0.5f, true);
+    PlayCycle(device, kPlayer, t + 1024, 256, 2, 0.5f, true);
+    Float32 steady[2];
+    DoClientIO(device, kJunction, kAudioServerPlugInIOOperationReadInput, (Float64)(t + 1024), steady, 1);
+    CHECK(steady[0] > 0 && steady[0] < 0.5f, "the music is quieter at a lower volume");
+    CHECK(Records(device, kDAW, t, 1024, 2, steady[0]), "during a ramp the DAW still records only the music");
+    SetValue(volume, kAudioLevelControlPropertyScalarValue, &full, sizeof full);
+    t += 1024 + 256;
+    PlayCycle(device, kDAW, t, 512, 2, 0, true);  // the ramp back up
+    t += 512;
+
+    // More channels while apps run: each app's own sound follows the new format.
+    int requests = gConfigRequests;
+    CFDictionaryRef wider = DeviceEntry("junction.test.own", "Own", 4, 48000);
+    CHECK(SetDevices(&wider, 1) == noErr, "widen the device");
+    WaitFor(&gConfigRequests, requests + 1);
+    CHECK(StreamFormat(Stream(device, kAudioObjectPropertyScopeOutput)).mChannelsPerFrame == 4, "4 channels now");
+    PlayCycle(device, kDAW, t, 512, 4, 0.25f, true);
+    PlayCycle(device, kPlayer, t, 512, 4, 0.5f, true);
+    CHECK(Records(device, kDAW, t, 512, 4, 0.5f) && Records(device, kPlayer, t, 512, 4, 0.25f),
+          "after a channel change apps still don't record themselves");
+
+    // An app that starts IO twice keeps this until it stops both times.
+    t += 512;
+    StartClient(device, kDAW);
+    StopClient(device, kDAW);
+    PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
+    PlayCycle(device, kPlayer, t, 256, 4, 0.5f, true);
+    CHECK(Records(device, kDAW, t, 256, 4, 0.5f), "still left out while it runs");
+    StopClient(device, kDAW);
+    t += 256;
+    PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
+    PlayCycle(device, kPlayer, t, 256, 4, 0.5f, true);
+    CHECK(Records(device, kDAW, t, 256, 4, 0.75f), "after it stopped, its own ring is gone");
+    CHECK(StartClient(device, kDAW) == noErr, "the DAW starts again");
+    t += 256;
+    PlayCycle(device, kDAW, t, 256, 4, 0.25f, true);
+    CHECK(Records(device, kDAW, t, 256, 4, 0), "and is left out again");
+
+    // An app that leaves without stopping IO.
+    AddClient(device, kLeaver, 3005, "com.example.leaver");
+    StartClient(device, kLeaver);
+    RemoveClient(device, kLeaver, 3005);
+    t += 256;
+    PlayCycle(device, kLeaver, t, 256, 4, 0.25f, true);
+    CHECK(Records(device, kLeaver, t, 256, 4, 0.25f), "a client that left has no own ring");
+    CHECK(StopClient(device, kLeaver) == noErr, "its late StopIO is harmless");
+
+    // More apps than own rings: the ones past the limit hear themselves; nothing breaks.
+    enum { kMany = 10 };
+    for (UInt32 i = 0; i < kMany; i++) {
+        char bundleID[64];
+        snprintf(bundleID, sizeof bundleID, "com.example.many%u", i);
+        AddClient(device, 40 + i, 3100 + (pid_t)i, bundleID);
+        StartClient(device, 40 + i);
+    }
+    t += 256;
+    PlayCycle(device, 40, t, 64, 4, 0.25f, true);
+    PlayCycle(device, 40 + kMany - 1, t, 64, 4, 0.5f, true);
+    CHECK(Records(device, 40, t, 64, 4, 0.5f), "an app within the limit is left out");
+    CHECK(Records(device, 40 + kMany - 1, t, 64, 4, 0.75f), "an app past the limit hears everything");
+    for (UInt32 i = 0; i < kMany; i++) {
+        StopClient(device, 40 + i);
+        RemoveClient(device, 40 + i, 3100 + (pid_t)i);
+    }
+
+    for (int i = 0; i < 4; i++) {
+        StopClient(device, everyone[i]);
+        RemoveClient(device, everyone[i], 3001 + i);
+    }
+    // The device goes away while an app still runs (its ring is freed then); the app's late StopIO and leaving are
+    // harmless, and the device added back starts clean.
+    AddClient(device, kDAW, 3001, "com.example.daw");
+    StartClient(device, kDAW);
+    CFDictionaryRef other = DeviceEntry("junction.test.own2", "Own 2", 2, 48000);
+    CHECK(SetDevices(&other, 1) == noErr && DeviceForUID("junction.test.own") == kAudioObjectUnknown, "remove the device");
+    CHECK(StopClient(device, kDAW) == noErr && RemoveClient(device, kDAW, 3001) == noErr,
+          "an app of a removed device stops and leaves");
+    CHECK(SetDevices(&entry, 1) == noErr && DeviceForUID("junction.test.own") == device, "add it back in its place");
+    AddClient(device, kDAW, 3001, "com.example.daw");
+    AddClient(device, kJunction, 3003, "com.kitedrake.junction.helper");
+    CHECK(StartClient(device, kDAW) == noErr && StartClient(device, kJunction) == noErr, "IO on the device added back");
+    t += 256;
+    PlayCycle(device, kDAW, t, 64, 2, 0.25f, true);
+    CHECK(Records(device, kDAW, t, 64, 2, 0) && Records(device, kJunction, t, 64, 2, 0.25f),
+          "the device added back leaves the app out again");
+    StopClient(device, kDAW);
+    StopClient(device, kJunction);
+    RemoveClient(device, kDAW, 3001);
+    RemoveClient(device, kJunction, 3003);
+    CFRelease(entry);
+    CFRelease(wider);
+    CFRelease(other);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s JunctionDriver.driver [version]\n", argv[0]);
@@ -1191,6 +1358,28 @@ int main(int argc, char **argv) {
         (*gDriver)->GetPropertyDataSize(gDriver, chatDevice, 0, &layout, 0, NULL, &size);
         CHECK(size == offsetof(AudioChannelLayout, mChannelDescriptions) + 8 * sizeof(AudioChannelDescription),
               "channel layout size for 8 channels");
+        // Channels 1-2 are left and right on every device, so a stereo mixdown (a System Audio tap) keeps their
+        // level whatever the channel count; the rest are discrete.
+        AudioChannelLayout *labels = calloc(1, size);
+        UInt32 got = 0;
+        (*gDriver)->GetPropertyData(gDriver, chatDevice, 0, &layout, 0, NULL, size, &got, labels);
+        CHECK(labels->mChannelLayoutTag == kAudioChannelLayoutTag_UseChannelDescriptions &&
+                  labels->mNumberChannelDescriptions == 8 &&
+                  labels->mChannelDescriptions[0].mChannelLabel == kAudioChannelLabel_Left &&
+                  labels->mChannelDescriptions[1].mChannelLabel == kAudioChannelLabel_Right &&
+                  labels->mChannelDescriptions[2].mChannelLabel == kAudioChannelLabel_Discrete_2 &&
+                  labels->mChannelDescriptions[7].mChannelLabel == kAudioChannelLabel_Discrete_7,
+              "an 8-channel device labels channels 1-2 left and right, the rest discrete");
+        (*gDriver)->GetPropertyData(gDriver, streamDevice, 0, &layout, 0, NULL, size, &got, labels);
+        CHECK(labels->mNumberChannelDescriptions == 2 &&
+                  labels->mChannelDescriptions[0].mChannelLabel == kAudioChannelLabel_Left &&
+                  labels->mChannelDescriptions[1].mChannelLabel == kAudioChannelLabel_Right,
+              "a stereo device is left and right");
+        free(labels);
+        UInt32 stereo[2] = {0, 0};
+        AudioObjectPropertyAddress pair = Address(kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput);
+        (*gDriver)->GetPropertyData(gDriver, chatDevice, 0, &pair, 0, NULL, sizeof stereo, &got, stereo);
+        CHECK(stereo[0] == 1 && stereo[1] == 2, "channels 1-2 are the stereo pair");
     }
     // The stored copy reads back.
     {
@@ -1329,6 +1518,7 @@ int main(int argc, char **argv) {
     TestDirections(DeviceForUID("junction.test.chat"), wider, renamed, 4);
     TestSharedClock();
     TestPerAppCapture();
+    TestOwnSoundLeftOut();
 
     // A list saved by driver 0.1 (uid, name, channels and sample rate only) still loads; the rest takes defaults.
     {
