@@ -1082,6 +1082,21 @@ static void TestPerAppCapture(void) {
     CHECK(RingHolds(region, callSlot, call.sequence, 2, later, 512, 2), "the remaining client is unaffected");
     CHECK(CountClients() == 2, "two clients again");
 
+    // A client that joins after the device's first client gets no StartIO from the host: it gets a free slot from its
+    // first output, on the IO path, captured from its next cycle; that isn't announced (Junction rereads the list).
+    usleep(50000);  // announcements of earlier changes arrive first
+    clientNotes = Announced(kSelectorClients);
+    CHECK(AddClient(device, 16, 1010, "com.example.late") == noErr, "add a client that never gets StartIO");
+    UInt64 lateTime = later + 512;
+    Play(device, 16, 5, lateTime, 512, 2);
+    JCapClient late;
+    UInt32 lateSlot = SlotOf(region, "com.example.late", &late);
+    CHECK(lateSlot < JCAP_SLOTS && CountClients() == 3, "a client that plays without StartIO gets a slot");
+    Play(device, 16, 5, lateTime + 512, 512, 2);
+    CHECK(RingHolds(region, lateSlot, late.sequence, 5, lateTime + 512, 512, 2), "its next cycle is captured");
+    usleep(50000);
+    CHECK(Announced(kSelectorClients) == clientNotes, "a slot given on the IO path isn't announced");
+
     // More clients playing than slots: the extra ones aren't captured, and clients playing keep their slots.
     for (UInt32 i = 0; i < JCAP_SLOTS + 4; i++) {
         char bundle[64];
@@ -1093,10 +1108,16 @@ static void TestPerAppCapture(void) {
     CHECK(SlotOf(region, "com.example.call", &call) == callSlot && SlotOf(region, "com.example.game", &game) == gameSlot,
           "clients playing keep their slots");
     CHECK(SlotOf(region, "com.example.many35", &own) == JCAP_SLOTS, "a client past the slots isn't captured");
+    Play(device, 135, 6, lateTime + 1024, 64, 2);
+    CHECK(SlotOf(region, "com.example.many35", &own) == JCAP_SLOTS && CountClients() == JCAP_SLOTS,
+          "a client that plays while every slot is taken doesn't take one");
 
-    // With every slot taken, a client starting IO takes the slot of the one that stopped longest ago.
+    // With every slot taken, a client starting IO takes the slot of the one that stopped longest ago, once it hasn't
+    // played for a second; a client playing keeps its slot, also one that never got StartIO.
     StopClient(device, 100);  // many0 stops first
     StopClient(device, 101);  // then many1
+    usleep(1100 * 1000);
+    Play(device, 16, 5, lateTime + 2048, 64, 2);
     UInt32 many0Slot = SlotOf(region, "com.example.many0", &own);
     clientNotes = Announced(kSelectorClients);
     CHECK(StartClient(device, 135) == noErr && SlotOf(region, "com.example.many35", &own) == many0Slot,
@@ -1104,6 +1125,7 @@ static void TestPerAppCapture(void) {
     CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "the change is announced");
     CHECK(SlotOf(region, "com.example.many0", &own) == JCAP_SLOTS && SlotOf(region, "com.example.many1", &own) < JCAP_SLOTS,
           "only the longest-stopped client gave its slot up");
+    CHECK(SlotOf(region, "com.example.late", &late) == lateSlot, "a client playing without StartIO keeps its slot");
     CHECK(CountClients() == JCAP_SLOTS, "still %d clients captured, got %d", JCAP_SLOTS, CountClients());
     CHECK(StartClient(device, 100) == noErr && SlotOf(region, "com.example.many0", &own) < JCAP_SLOTS &&
           SlotOf(region, "com.example.many1", &own) == JCAP_SLOTS,
@@ -1123,6 +1145,7 @@ static void TestPerAppCapture(void) {
     RemoveClient(device, 10, 1004);
     RemoveClient(device, 11, 1005);
     RemoveClient(device, 15, 1009);
+    RemoveClient(device, 16, 1010);
     CHECK(CountClients() == 0, "every client gone");
     (*gDriver)->StopIO(gDriver, device, 1);
 }

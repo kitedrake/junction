@@ -28,10 +28,12 @@
 // Per-app capture: what each app plays into a device is also kept on its own, before the device mixes it with
 // everything else, in a ring per client in one shared memory region (layout: JunctionCaptureRing.h). AddDeviceClient
 // notes each client (Junction's own processes aside), StartIO gives it a slot the first time it starts IO,
-// DoIOOperation's ProcessOutput copies the client's output into it, and RemoveDeviceClient frees it. Clients that
-// open a device without ever starting IO (macOS's own services do, on the default output) take no slot; when every
-// slot is taken, the client that stopped longest ago gives its slot up. The plug-in's 'jcli' property lists the
-// clients being captured.
+// DoIOOperation's ProcessOutput copies the client's output into it, and RemoveDeviceClient frees it. The host calls
+// StartIO only for a device's first client, so a client that joins later gets a free slot from its first
+// ProcessOutput instead (ClaimFreeCapture). Clients that open a device without ever playing or starting IO (macOS's
+// own services do, on the default output) take no slot; when every slot is taken, StartIO takes the slot of the
+// client that stopped longest ago, if it hasn't played for kCaptureIdleSeconds. The plug-in's 'jcli' property lists
+// the clients being captured.
 // The driver hands the region to Junction Driver Installer (the privileged daemon, Mach service
 // kCaptureService, allowed by AudioServerPlugIn_MachServices in Info.plist), which gives it only to Junction's own
 // processes, signed by its team.
@@ -60,7 +62,7 @@
 
 #pragma mark - Constants
 
-#define kDriverVersion "0.3.7"
+#define kDriverVersion "0.3.8"
 #define kBundleID "com.kitedrake.junction.driver"
 #define kManufacturer "omso"
 #define kModelUID "com.kitedrake.junction.virtual-device"
@@ -100,6 +102,8 @@ static const SInt64 kNoStamp = INT64_MIN;
 /// How long the IO path keeps trying for a slot's ioMutex while another client's IO cycle holds it (a copy of one
 /// buffer), before it gives up on this cycle.
 static const Float64 kIOLockWaitSeconds = 0.0002;
+/// A capture slot whose client hasn't played for this long can go to another client when every slot is taken.
+static const Float64 kCaptureIdleSeconds = 1.0;
 
 static const Float64 kSampleRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 static const UInt32 kSampleRateCount = sizeof(kSampleRates) / sizeof(kSampleRates[0]);
@@ -166,6 +170,7 @@ typedef struct {
     UInt32 device;            // the device's slot in gSlots
     pid_t pid;
     char bundleID[JCAP_TEXT];
+    char deviceUID[JCAP_TEXT]; // its device's UID, for ClaimFreeCapture on the IO path
     UInt32 running;           // StartIO calls not yet matched by StopIO
     UInt64 stoppedAt;         // generation counter at its last StopIO, to give up the longest-stopped slot first
     UInt32 capture;           // its capture slot, or JCAP_SLOTS
@@ -188,6 +193,7 @@ typedef struct {
     _Atomic(UInt32) ioClientID;
     _Atomic(UInt32) ioDevice;
     _Atomic(UInt32) writers;  // IO threads writing the ring right now
+    _Atomic(UInt64) lastIO;   // host time its client last played (or got the slot)
 } Capture;
 
 static pthread_mutex_t gClientMutex = PTHREAD_MUTEX_INITIALIZER;
@@ -925,8 +931,8 @@ static bool CStringFrom(CFStringRef string, char *out, size_t size) {
     return string && CFStringGetCString(string, out, (CFIndex)size, kCFStringEncodingUTF8);
 }
 
-/// Notes a new client of a device, to capture it once it starts IO. Clients without a bundle ID, Junction's own
-/// processes and clients past kMaxClients aren't captured.
+/// Notes a new client of a device, to capture it once it starts IO or plays. Clients without a bundle ID, Junction's
+/// own processes and clients past kMaxClients aren't captured.
 static OSStatus AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID device, const AudioServerPlugInClientInfo *c) {
     if (d != gDriverRef) return kAudioHardwareBadObjectError;
     UInt32 slot;
@@ -935,6 +941,10 @@ static OSStatus AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID devi
     if (!CStringFrom(c->mBundleID, bundleID, sizeof bundleID) || bundleID[0] == 0) return noErr;
     size_t own = strlen(kOwnBundleID);
     if (strncmp(bundleID, kOwnBundleID, own) == 0 && (bundleID[own] == 0 || bundleID[own] == '.')) return noErr;
+    char deviceUID[JCAP_TEXT];
+    pthread_mutex_lock(&gStateMutex);  // the capture slots' lock is never held with the others
+    CStringFrom(gSlots[slot].uid, deviceUID, sizeof deviceUID);
+    pthread_mutex_unlock(&gStateMutex);
 
     pthread_mutex_lock(&gClientMutex);
     UInt32 empty = kMaxClients;
@@ -952,6 +962,7 @@ static OSStatus AddDeviceClient(AudioServerPlugInDriverRef d, AudioObjectID devi
         client->device = slot;
         client->pid = c->mProcessID;
         memcpy(client->bundleID, bundleID, sizeof bundleID);
+        memcpy(client->deviceUID, deviceUID, sizeof deviceUID);
         client->capture = JCAP_SLOTS;
     }
     pthread_mutex_unlock(&gClientMutex);
@@ -979,9 +990,28 @@ static void ReleaseCapture(UInt32 index) {
     capture->releasedAt = ++gCaptureGeneration;
 }
 
+/// Gives capture slot `index` (free, and no IO thread writing it) to `client` of device `slot`. Only writes memory:
+/// safe on the IO path. Call with gClientMutex held.
+static void GiveCapture(UInt32 index, Client *client, UInt32 slot, const char *deviceUID, UInt32 channels) {
+    Capture *capture = &gCaptures[index];
+    capture->used = true;
+    capture->client = (UInt32)(client - gClients);
+    capture->clientID = client->clientID;
+    capture->device = slot;
+    capture->pid = client->pid;
+    memcpy(capture->bundleID, client->bundleID, sizeof capture->bundleID);
+    jcap_copy_text(capture->deviceUID, deviceUID);
+    jcap_claim(gCaptureRegion, index, client->pid, client->bundleID, deviceUID, channels);
+    atomic_store(&capture->lastIO, mach_absolute_time());
+    atomic_store(&capture->ioClientID, client->clientID);
+    atomic_store(&capture->ioDevice, slot);
+    atomic_store(&capture->live, true);
+    client->capture = index;
+}
+
 /// Gives a client that starts IO a capture slot if it has none: the longest-free one, or else the slot of the client
-/// that stopped IO longest ago (a client running IO keeps its slot). Called by StartIO, not on the IO path. Returns
-/// whether the list of captured clients changed.
+/// that stopped IO longest ago, if it hasn't played for kCaptureIdleSeconds (a client running IO or playing keeps its
+/// slot). Called by StartIO, not on the IO path. Returns whether the list of captured clients changed.
 static bool CaptureStartedIO(UInt32 slot, UInt32 clientID, const char *deviceUID, UInt32 channels) {
     if (!gCaptureRegion) return false;
     bool changed = false;
@@ -991,11 +1021,14 @@ static bool CaptureStartedIO(UInt32 slot, UInt32 clientID, const char *deviceUID
         client->running++;
         if (client->capture == JCAP_SLOTS && deviceUID[0] != 0) {
             UInt32 best = JCAP_SLOTS, stopped = JCAP_SLOTS;
+            UInt64 now = mach_absolute_time(), idle = (UInt64)(gHostTicksPerSecond * kCaptureIdleSeconds);
             for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
                 Capture *capture = &gCaptures[i];
+                UInt64 last = atomic_load(&capture->lastIO);
                 if (!capture->used) {
                     if (best == JCAP_SLOTS || capture->releasedAt < gCaptures[best].releasedAt) best = i;
                 } else if (capture->client < kMaxClients && gClients[capture->client].running == 0 &&
+                           last < now && now - last > idle &&
                            (stopped == JCAP_SLOTS ||
                             gClients[capture->client].stoppedAt < gClients[gCaptures[stopped].client].stoppedAt)) {
                     stopped = i;
@@ -1006,20 +1039,8 @@ static bool CaptureStartedIO(UInt32 slot, UInt32 clientID, const char *deviceUID
                 best = stopped;
             }
             if (best < JCAP_SLOTS) {
-                Capture *capture = &gCaptures[best];
-                WaitForCaptureWriters(capture);
-                capture->used = true;
-                capture->client = (UInt32)(client - gClients);
-                capture->clientID = clientID;
-                capture->device = slot;
-                capture->pid = client->pid;
-                memcpy(capture->bundleID, client->bundleID, sizeof capture->bundleID);
-                jcap_copy_text(capture->deviceUID, deviceUID);
-                jcap_claim(gCaptureRegion, best, client->pid, client->bundleID, deviceUID, channels);
-                atomic_store(&capture->ioClientID, clientID);
-                atomic_store(&capture->ioDevice, slot);
-                atomic_store(&capture->live, true);
-                client->capture = best;
+                WaitForCaptureWriters(&gCaptures[best]);
+                GiveCapture(best, client, slot, deviceUID, channels);
                 changed = true;
             }
         }
@@ -1093,10 +1114,11 @@ static CFArrayRef CopyCapturedClients(void) {
 }
 
 /// ProcessOutput: copies one client's output into its ring. Lock-free: finds the slot by scanning the atomics, and
-/// counts itself as a writer so RemoveDeviceClient never frees a ring being written.
-static void CaptureClientOutput(UInt32 device, UInt32 clientID, const Float32 *samples, UInt32 channels, UInt32 frames,
+/// counts itself as a writer so RemoveDeviceClient never frees a ring being written. Returns false if the client has
+/// no slot.
+static bool CaptureClientOutput(UInt32 device, UInt32 clientID, const Float32 *samples, UInt32 channels, UInt32 frames,
                                 Float64 sampleTime) {
-    if (!gCaptureRegion || !(sampleTime >= 0)) return;
+    if (!gCaptureRegion || !(sampleTime >= 0)) return true;
     for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
         Capture *capture = &gCaptures[i];
         if (!atomic_load(&capture->live) || atomic_load(&capture->ioClientID) != clientID ||
@@ -1104,11 +1126,34 @@ static void CaptureClientOutput(UInt32 device, UInt32 clientID, const Float32 *s
             continue;
         atomic_fetch_add(&capture->writers, 1);
         // Checked again now that RemoveDeviceClient would wait for this writer.
-        if (atomic_load(&capture->live) && atomic_load(&capture->ioClientID) == clientID)
+        if (atomic_load(&capture->live) && atomic_load(&capture->ioClientID) == clientID) {
             jcap_write(gCaptureRegion, i, samples, channels, frames, (UInt64)sampleTime);
+            atomic_store(&capture->lastIO, mach_absolute_time());
+        }
         atomic_fetch_sub(&capture->writers, 1);
-        return;
+        return true;
     }
+    return false;
+}
+
+/// ProcessOutput of a noted client without a capture slot (one that joined a device another client already started:
+/// the host calls StartIO only for the first): gives it a free slot, on the IO path. Never waits (if another thread
+/// holds gClientMutex it tries again next cycle), never takes a slot another client holds or an IO thread still
+/// writes, allocates nothing, and doesn't announce the change (that would allocate): Junction rereads 'jcli' every few
+/// seconds. Its output is captured from its next cycle.
+static void ClaimFreeCapture(UInt32 slot, UInt32 clientID, UInt32 channels) {
+    if (pthread_mutex_trylock(&gClientMutex) != 0) return;
+    Client *client = FindClient(clientID, slot);
+    if (client && client->capture == JCAP_SLOTS && client->deviceUID[0] != 0) {
+        UInt32 best = JCAP_SLOTS;
+        for (UInt32 i = 0; i < JCAP_SLOTS; i++) {
+            const Capture *capture = &gCaptures[i];
+            if (capture->used || atomic_load(&capture->writers) != 0) continue;
+            if (best == JCAP_SLOTS || capture->releasedAt < gCaptures[best].releasedAt) best = i;
+        }
+        if (best < JCAP_SLOTS) GiveCapture(best, client, slot, client->deviceUID, channels);
+    }
+    pthread_mutex_unlock(&gClientMutex);
 }
 
 /// For the driver harness, which has no daemon to ask: the capture region and its size. coreaudiod never calls it.
@@ -1895,8 +1940,9 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID device
     }
     if (isProcess) {
         // One client's output before the mix, as it played it (the device's output volume isn't applied).
-        CaptureClientOutput(slot, clientID, buffer, channels, frames, cycle->mOutputTime.mSampleTime);
+        bool captured = CaptureClientOutput(slot, clientID, buffer, channels, frames, cycle->mOutputTime.mSampleTime);
         pthread_mutex_unlock(&s->ioMutex);
+        if (!captured) ClaimFreeCapture(slot, clientID, channels);  // the capture slots' lock is never held with others
         return noErr;
     }
     int side = isRead ? kSideInput : kSideOutput;

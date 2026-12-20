@@ -41,9 +41,12 @@ Three parts (five with the helpers):
    shared memory region (layout: `Sources/JunctionKernel/include/JunctionCaptureRing.h`): 32 client slots of 8192
    frames and up to 8 channels, indexed by the device's sample time, one writer and any number of readers, lock-free
    (a seqlock on the frames: readers get silence, never a mix of two laps, for frames overwritten while they read; a
-   cycle longer than the ring keeps its end). A client gets its slot when it starts IO, which Core Audio calls only
-   for a device's first client (checked on a real Mac), so an app that joins a device another app already uses isn't
-   captured; when every slot is taken, the client that stopped longest ago gives its slot up. Junction's own
+   cycle longer than the ring keeps its end). A client gets its slot when it starts IO; Core Audio calls `StartIO`
+   only for a device's first client (checked on a real Mac), so from driver 0.3.8 a client that joins a device
+   another client already uses gets a free slot from its first `ProcessOutput`, on the IO path (`ClaimFreeCapture`:
+   a try-lock, no waiting, no allocation, no announcement; Junction rereads `jcli` every 3 s). Before, on a device
+   Junction already used, no app was captured. When every slot is taken, `StartIO` takes the slot of the client
+   that stopped longest ago, once it hasn't played for a second; the IO path never takes a slot. Junction's own
    processes and clients without a bundle ID aren't captured.
    The plug-in's `jcli` property lists the captured clients and announces changes. The region reaches
    Junction only through Junction Driver Installer: the driver sends it (an XPC shared memory object) to the daemon's
@@ -533,10 +536,13 @@ The commands are listed in the README's "Development" section. `./test.sh` insta
   reformatted), several clients writing and reading one device (stamped frames mixed, reads that leave the ring as
   it is, two threads writing at once), channels 1-2 labelled left and right, and per-app capture: two fake clients
   play different signals and each ring holds only its own, Junction's own and nameless clients get no ring, nor do
-  clients that never start IO, a client keeps its ring while stopped, clients come and go (a reader of one that left
+  clients that never start IO or play, a client that joins without `StartIO` gets a ring from its first output (not
+  announced), a client keeps its ring while stopped, clients come and go (a reader of one that left
   is told, a new one gets a fresh ring), gaps read as silence, an overlong cycle and a reader that fell behind are
   handled, a reader racing the writer never sees a torn frame, clients past 32 aren't captured while all 32 play, and
-  a client starting IO then takes the ring of the one stopped longest ago. The harness
+  a client starting IO then takes the ring of the one stopped longest ago once it hasn't played for a second, never
+  the ring of a client playing without `StartIO`, and a client that plays while every ring is taken gets none. The
+  harness
   reaches the region through `JunctionDriver_CaptureRegion`, an exported function coreaudiod never calls.
 - **Capture tests** (Swift): read a fake region written with the driver's own functions, pump it through the kernel
   into a converter, hand it from the daemon's broker to Junction over XPC (in one process) and plan and loop-check
@@ -669,11 +675,12 @@ keeps a short list of the limits users meet.
   `com.apple.audio.coreaudiod` and `com.apple.audio.Core-Audio-Driver-Service`, user `_coreaudiod`), the HAL calling
   `ProcessOutput` for every client and the audio itself are unverified. While it holds a region the daemon stays
   running. At most 32 clients and 8 channels per client are captured. A client takes one of the 32 slots when it
-  first starts IO on a device, not when it opens it (macOS's services open the default output without playing), and
-  keeps it until it closes the device; when every slot is taken, the client that stopped longest ago gives its slot
-  up. Core Audio calls `StartIO` only for a device's first client, so an app that joins a device another app already
-  uses isn't captured (driver 0.3.5 captured every app that played, and was dropped with the rest of 0.3.5). A
-  client that records from a device also takes a slot. The device's own volume isn't applied to it.
+  first starts IO on or plays into a device, not when it opens it (macOS's services open the default output without
+  playing), and keeps it until it closes the device; when every slot is taken, the client that stopped longest ago
+  gives its slot up once it hasn't played for a second. A client that got its slot from its first output (driver
+  0.3.8; one that joins a device another client already uses) shows in Junction within 3 s, and isn't captured if
+  every slot is taken when it starts playing. The first client that records from a device also takes a slot. The
+  device's own volume isn't applied to it.
   Junction Helper notices apps starting or stopping on a device within 3 s (the app at once).
 - A virtual device's sample rate can also be set by other apps (Audio MIDI Setup, a DAW), and macOS puts back the rate
   it remembers for a device when it appears. Junction insists on its own rate for a few seconds after you create, turn
