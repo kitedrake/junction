@@ -298,4 +298,14 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(NodeInfo(graph: deleted, inventory: Demo.inventory).title(source), "Spotify through Deleted Device")
         XCTAssertEqual(Planner.unavailableReason(source, graph: deleted, inventory: Demo.inventory), "This virtual device was deleted.")
     }
+
+    /// Per-app audio reaches Junction only through Junction Driver Installer, which a build must use and which answers
+    /// only a developer-signed Junction: other builds don't offer "<app> through <device>" items.
+    func testOnlyBuildsWithASignedDriverInstallerCaptureApps() {
+        XCTAssertTrue(CaptureBrokerClient.isAvailable(buildUsesDaemon: true, teamID: "ABCDE12345"))
+        XCTAssertFalse(CaptureBrokerClient.isAvailable(buildUsesDaemon: false, teamID: "ABCDE12345"), "installer not used")
+        XCTAssertFalse(CaptureBrokerClient.isAvailable(buildUsesDaemon: true, teamID: nil), "ad-hoc signed")
+        XCTAssertFalse(CaptureBrokerClient.isAvailable(buildUsesDaemon: true, teamID: ""), "ad-hoc signed")
+        XCTAssertFalse(CaptureBrokerClient.isAvailable(buildUsesDaemon: false, teamID: nil), "a plain build")
+    }
 }

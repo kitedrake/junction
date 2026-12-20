@@ -237,7 +237,9 @@ Center, the login window and the like) aren't offered.
 
 This needs the Junction driver and **Junction Driver Installer** (allowed in System Settings › General › Login Items &
 Extensions; see section 17): the driver keeps each app's sound in a buffer of its own and the installer hands it to
-Junction only. The standard Junction doesn't use the installer yet, so there the node shows why it hears nothing.
+Junction only. The installer only works in a Junction signed with a developer account and built with it turned on.
+Other builds (the standard Junction, for now) don't offer these items; one added before stays on its canvas, silent,
+and the device says why.
 
 You don't need an output for a device that another app records (like OBS): add one only when you want to listen
 to it yourself. If apps already play on those headphones, you may hear some sounds twice.
@@ -1149,7 +1151,8 @@ there is one, is offered as above.
 | My voice chat is still on stream | Select System Audio and check that the chat app is in its **Leave out** list. Safari's web pages go with Safari: leaving out **Safari** leaves them out. |
 | I hear things twice | An output on the device's canvas plays the device on top of what apps already play there. Remove the output, or use headphones that apps don't play on. |
 | An app comes out twice in a device | An App item brings in an app that already plays into that device, so it arrives directly and through the item. Remove the item, choose another output in the app, or turn on **Only through Junction** on the item. (System Audio leaves such apps out by itself, section 9.) |
-| An item like "Music through DJ Deck" says "Not playing into DJ Deck" while the app plays there, or never shows up | Update the driver (**Update Driver…**): before 0.3.8 the driver captured only the first app to use a device, which is usually Junction itself. A new app shows up within a few seconds of starting to play. |
+| An item like "Music through DJ Deck" says "Not playing into DJ Deck" while the app plays there, or never shows up | Update the driver (**Update Driver…**): before 0.3.8 the driver captured only the first app to use a device, which is usually Junction itself. A new app shows up within a few seconds of starting to play. Builds without Junction Driver Installer don't offer these items at all (section 5). |
+| A device says it can't capture an app through another device | This Junction can't get per-app audio: it needs a Junction signed with a developer account and built with Junction Driver Installer, allowed in Login Items. Remove the item and add the app itself from **Apps** instead. |
 | A loud noise that keeps going after playback stops, or a fast stuttering echo | An app records from a device and plays into the same one with monitoring on, so its sound goes round (section 16). Choose another output in that app or turn its monitoring off, and remove any App item for it on that device's canvas. |
 | System Audio is quiet although apps are playing | It leaves out apps that play into its own device or record from it (section 9). Set the app to play through your speakers or headphones to bring it in. |
 | System Audio is quieter than the apps, more so the more channels their device has | Update Junction. macOS's stereo mixdown folded every channel of the device the apps play into down to two; Junction now hears apps on a device with more than 2 channels from that device's own stream, at full level. A device whose left and right channels (Audio MIDI Setup's **Configure Speakers**) are in two different streams is still mixed down. |

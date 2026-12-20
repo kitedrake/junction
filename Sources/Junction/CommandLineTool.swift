@@ -199,6 +199,9 @@ enum CommandLineTool {
         check(usesDaemon != nil, "this build installs the driver "
               + (usesDaemon == true ? "with the driver installer once approved" : "with an administrator password"))
         check(daemonRoundTrip(), "driver installer answers over XPC and installs only the bundled copy (stand-in, nothing installed)")
+        let capturesApps = CaptureBrokerClient.isAvailable(buildUsesDaemon: usesDaemon == true, teamID: RoutingXPC.ownTeamID())
+        check(true, "this build " + (capturesApps ? "offers" : "doesn't offer (no driver installer or developer signature)")
+              + " apps through other virtual devices")
 
         // Per-app capture: the driver may reach the daemon from coreaudiod's sandbox, and a ring written the driver's
         // way reads back through the kernel's capture reader.

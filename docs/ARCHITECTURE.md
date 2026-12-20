@@ -670,7 +670,9 @@ keeps a short list of the limits users meet.
   aggregate device that contains the Junction device isn't recognised.
 - Per-app capture through a virtual device works end to end only with the driver installed and Junction Driver
   Installer installed and allowed (builds made with `DRIVER_DAEMON=1`): the daemon is the only way the region reaches
-  Junction, and an ad-hoc signed daemon accepts nobody. It hasn't been tried on a real Mac yet: the driver reaching
+  Junction, and an ad-hoc signed daemon accepts nobody. Builds that can't use it (`DRIVER_DAEMON=0`, or no team ID in
+  the app's signature) don't offer "<app> through <device>" items; items already in a setup stay and their device
+  says why they're silent. It hasn't been tried on a real Mac yet: the driver reaching
   the daemon from coreaudiod's sandbox, the daemon recognising coreaudiod's processes (identifiers
   `com.apple.audio.coreaudiod` and `com.apple.audio.Core-Audio-Driver-Service`, user `_coreaudiod`), the HAL calling
   `ProcessOutput` for every client and the audio itself are unverified. While it holds a region the daemon stays

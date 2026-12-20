@@ -793,7 +793,7 @@ final class SinkRunner: @unchecked Sendable {
     private func connectCaptures() {
         guard !plan.captures.isEmpty else { return }
         guard let region = CaptureRegion.source() else {
-            layoutWarning = "Can't capture \(plan.captures.map(\.name).joined(separator: ", ")): Junction Driver Installer doesn't share the driver's per-app audio. It needs the driver and Junction Driver Installer installed and allowed in Login Items."
+            layoutWarning = "Can't capture \(plan.captures.map(\.name).joined(separator: ", ")): per-app audio from the driver reaches Junction only through Junction Driver Installer. That needs a Junction signed with a developer account and built with the installer turned on, and the installer allowed in Login Items."
             return
         }
         self.region = region

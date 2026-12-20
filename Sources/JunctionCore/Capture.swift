@@ -265,6 +265,12 @@ public final class CaptureBroker: @unchecked Sendable {
 
 /// Junction's side: asks the daemon for the region and maps it.
 public enum CaptureBrokerClient {
+    /// Whether a build can get per-app audio at all: only through Junction Driver Installer, which the build must use
+    /// (build.sh's DRIVER_DAEMON) and which answers only a Junction signed by a developer team, never an ad-hoc one.
+    public static func isAvailable(buildUsesDaemon: Bool, teamID: String?) -> Bool {
+        buildUsesDaemon && !(teamID ?? "").isEmpty
+    }
+
     /// Fetches and maps the region from the daemon's Mach service. Nil when the daemon isn't installed or allowed,
     /// hasn't got a region (no driver loaded yet), or doesn't answer in time.
     public static func fetchRegion(timeout: TimeInterval = 2) -> CaptureRegion? {

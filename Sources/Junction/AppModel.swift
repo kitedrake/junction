@@ -1140,10 +1140,17 @@ final class AppModel {
 
     var canvasDevice: VirtualDevice? { canvas.flatMap(graph.virtualDevice) }
 
-    /// "<app> through <device>" sources the shown canvas can use: apps playing into Junction's other devices.
+    /// "<app> through <device>" sources the shown canvas can use: apps playing into Junction's other devices. None in
+    /// a build that can't get per-app audio (see `buildCapturesApps`); the made-up setup always has them.
     var appsThroughOtherDevices: [AppThroughDevice] {
-        inventory.appsThroughDevices(graph.virtualDevices.filter { $0.id != canvas && $0.isEnabled })
+        guard isDemo || Self.buildCapturesApps else { return [] }
+        return inventory.appsThroughDevices(graph.virtualDevices.filter { $0.id != canvas && $0.isEnabled })
     }
+
+    /// Whether this build can hear "<app> through <device>" items. Builds without Junction Driver Installer, or signed
+    /// ad hoc (omso Builder's and plain build.sh builds), can't, so they don't offer them.
+    static let buildCapturesApps = CaptureBrokerClient.isAvailable(buildUsesDaemon: DriverInstaller.buildUsesDaemon,
+                                                                   teamID: RoutingXPC.ownTeamID())
     var canvasNodes: [Node] { canvas.map(graph.nodes(on:)) ?? [] }
     var canvasCables: [Cable] { canvas.map(graph.cables(on:)) ?? [] }
 
