@@ -4,8 +4,13 @@ import Foundation
 import JunctionCore
 import JunctionKernel
 
-/// `Junction --list | --diagnose [file] | --self-test [folder] | --loopback-test | --device-test | --help`
+/// `Junction --list | --diagnose [file] | --self-test [folder] | --loopback-test | --device-test |
+/// --driver-delay [frames] | --help`
 enum CommandLineTool {
+    /// The flags that run a command instead of the app (`run` handles each; a new one goes in both).
+    static let commands: Set<String> = ["--list", "--diagnose", "--self-test", "--loopback-test", "--device-test",
+                                        "--driver-delay", "--help"]
+
     static func run(_ arguments: [String]) -> Int32 {
         switch arguments.first {
         case "--list": return list()
@@ -13,6 +18,7 @@ enum CommandLineTool {
         case "--self-test": return selfTest(folder: arguments.dropFirst().first)
         case "--loopback-test": return loopbackTest()
         case "--device-test": return deviceTest()
+        case "--driver-delay": return driverDelay(arguments.dropFirst().first)
         default:
             print("""
             Junction: virtual audio devices and an audio router.
@@ -27,6 +33,9 @@ enum CommandLineTool {
                                 it comes back out. Needs microphone permission for the calling app (e.g. Terminal).
               --device-test     With the driver installed: adds a temporary virtual device, renames it, changes its
                                 channels and sample rate, turns it off and on, and checks Core Audio follows each step.
+              --driver-delay [frames]
+                                How many frames reads from Junction's devices lag behind writes (driver 0.3.6 and
+                                later), so an app at a small buffer is heard; with a number, sets it (0-8192, kept).
             """)
             return 0
         }
@@ -55,6 +64,29 @@ enum CommandLineTool {
             print("Couldn't write \(path): \(error.localizedDescription)")
             return 1
         }
+    }
+
+    // MARK: --driver-delay
+
+    static func driverDelay(_ value: String?) -> Int32 {
+        guard let current = DriverClient.readDelay() else {
+            print("The driver isn't loaded, or is older than 0.3.6.")
+            return 1
+        }
+        guard let value else {
+            print("Reads lag \(current) frames.")
+            return 0
+        }
+        guard let frames = Int(value), (0...DriverClient.maxReadDelay).contains(frames) else {
+            print("Give a number of frames from 0 to \(DriverClient.maxReadDelay).")
+            return 1
+        }
+        guard DriverClient.setReadDelay(frames) else {
+            print("The driver refused \(frames) frames.")
+            return 1
+        }
+        print("Reads lag \(frames) frames now (was \(current)). Apps that line recordings up should restart their audio.")
+        return 0
     }
 
     // MARK: --list

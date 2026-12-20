@@ -17,6 +17,11 @@
 // and a read returns a frame only if it was written for the sample time being read (an older lap reads as
 // silence). Reads leave the ring as it is, so any number of apps can record the same audio.
 //
+// Reads lag gReadDelay frames behind the sample time the host asks for (512 by default; the plug-in's 'jdly'
+// property, kept in the host's storage), reported as the input streams' latency. An app writes each IO cycle's output
+// just ahead of the device's present position, a DAW at a small buffer only just, and without that margin another
+// app's cycle can read those frames before they are written: the DAW is then heard crackling or not at all.
+//
 // A device can show apps only one side: "input" (a microphone only) or "output" (a speaker only). The other side
 // then belongs to a hidden companion device ("<uid>.routing") that only Junction uses, so it can still feed or record
 // the device. Every device and companion runs on one shared clock: they report the same clock domain and derive
@@ -78,6 +83,7 @@
 #define kModelUID "com.kitedrake.junction.virtual-device"
 #define kConfigurationApp "com.kitedrake.junction"
 #define kStorageKey "devices"
+#define kReadDelayKey "readDelay"
 #define kCompanionSuffix ".routing"
 #define kDefaultIcon "junction"
 /// Junction Driver Installer's service that takes the capture region (see the daemon's launchd plist).
@@ -102,6 +108,9 @@ enum {
     kSelectorVersion = 'jver',
     kSelectorClients = 'jcli',
     kSelectorDiagnostics = 'jdia',
+    kSelectorReadDelay = 'jdly',
+    kDefaultReadDelay = 512, // frames every read lags behind the sample time it asks for (see gReadDelay)
+    kMaxReadDelay = 8192,
     kClockDomain = 'jnct',   // shared by every device: one clock, no drift between them
     kRampFrames = 256,       // a volume or mute change glides over this many frames
 };
@@ -120,6 +129,8 @@ static const Float64 kIOLockWaitSeconds = 0.0002;
 static const Float64 kCaptureIdleSeconds = 1.0;
 /// A client refused an own ring or a capture slot (none free, out of memory) asks again after this long.
 static const Float64 kClaimRetrySeconds = 1.0;
+/// The span over which 'jdia' reports each client's timing.
+static const Float64 kTimingWindowSeconds = 1.0;
 
 static const Float64 kSampleRates[] = {44100, 48000, 88200, 96000, 176400, 192000};
 static const UInt32 kSampleRateCount = sizeof(kSampleRates) / sizeof(kSampleRates[0]);
@@ -160,6 +171,13 @@ typedef struct {
     char bundleID[JCAP_TEXT];
     UInt64 reads, outputs, writes;     // its ReadInput, ProcessOutput and WriteMix operations
     UInt64 keptFrames, takenOutFrames; // frames of its own sound put in the mix, and frames of its reads they left
+    // Timing (see NoteTiming): how far ahead of the device's present position, in frames (negative: behind), its
+    // writes began and its reads ended, lowest and highest over the last whole kTimingWindowSeconds; and the frames
+    // it read that nobody had written for their sample time (silence, or a writer too late for this reader).
+    UInt64 windowStart;
+    SInt64 writeLead[2], readLead[2], lastWriteLead[2], lastReadLead[2];
+    bool wroteNow, readNow, wroteLast, readLast;
+    UInt64 framesRead, missedFrames;
 } DeviceClient;
 
 typedef struct {
@@ -212,6 +230,12 @@ static UInt64 gIOLockWaitTicks;
 /// The one clock: every device's zero time stamps count periods from this host time.
 static UInt64 gAnchorHostTime;
 static dispatch_queue_t gNotifyQueue;
+/// How many frames every read lags behind the sample time the host asks for. Apps write each IO cycle's output just
+/// ahead of the device's present position, a DAW at a small buffer only just, while another app's cycle may read the
+/// same frames at nearly the same moment; this margin makes sure what one app writes is there before another reads
+/// it. Reported as the input streams' latency, so apps can line recordings up. Set through the plug-in's 'jdly'
+/// property and kept in the host's storage.
+static _Atomic(UInt32) gReadDelay = kDefaultReadDelay;
 static pthread_once_t gOnce = PTHREAD_ONCE_INIT;
 
 /// An app's client of a device (it has a bundle ID and isn't Junction's own), from AddDeviceClient to
@@ -518,6 +542,37 @@ static UInt32 OwnRingsOf(Slot *s, const DeviceClient *reader, UInt32 channels, c
             mine[count++] = own;
     }
     return count;
+}
+
+/// The device's present position on the shared clock, in frames, at host time `host`.
+static inline SInt64 PresentFrame(const Slot *s, UInt64 host) {
+    Float64 ticksPerFrame = atomic_load_explicit(&s->ticksPerFrame, memory_order_relaxed);
+    if (!(ticksPerFrame > 0) || host <= gAnchorHostTime) return 0;
+    return (SInt64)floor((Float64)(host - gAnchorHostTime) / ticksPerFrame);
+}
+
+/// Notes, for 'jdia', how far ahead of the present a client's write began (`frame`: its first frame) or its read
+/// ended (`frame`: one past its last frame, as the host asked, before gReadDelay). Call with the slot's ioMutex held.
+static void NoteTiming(const Slot *s, DeviceClient *client, bool isRead, SInt64 frame) {
+    UInt64 host = mach_absolute_time();
+    if (host - client->windowStart > (UInt64)(gHostTicksPerSecond * kTimingWindowSeconds)) {
+        memcpy(client->lastWriteLead, client->writeLead, sizeof client->writeLead);
+        memcpy(client->lastReadLead, client->readLead, sizeof client->readLead);
+        client->wroteLast = client->wroteNow;
+        client->readLast = client->readNow;
+        client->wroteNow = client->readNow = false;
+        client->windowStart = host;
+    }
+    SInt64 lead = frame - PresentFrame(s, host);
+    SInt64 *range = isRead ? client->readLead : client->writeLead;
+    bool *seen = isRead ? &client->readNow : &client->wroteNow;
+    if (!*seen) {
+        range[0] = range[1] = lead;
+        *seen = true;
+    } else {
+        if (lead < range[0]) range[0] = lead;
+        if (lead > range[1]) range[1] = lead;
+    }
 }
 
 /// Notes a client of a device for the IO path: whose it is, and whether it is an app's. Not on the IO path.
@@ -1034,6 +1089,13 @@ static OSStatus Initialize(AudioServerPlugInDriverRef inDriver, AudioServerPlugI
     if (inDriver != gDriverRef) return kAudioHardwareBadObjectError;
     pthread_once(&gOnce, OneTimeSetup);
     gHost = inHost;
+    CFPropertyListRef delay = NULL;
+    if (inHost->CopyFromStorage(inHost, CFSTR(kReadDelayKey), &delay) == noErr && delay) {
+        SInt64 frames = kDefaultReadDelay;
+        if (CFGetTypeID(delay) == CFNumberGetTypeID() && CFNumberGetValue(delay, kCFNumberSInt64Type, &frames))
+            atomic_store(&gReadDelay, (UInt32)(frames < 0 ? 0 : frames > kMaxReadDelay ? kMaxReadDelay : frames));
+        CFRelease(delay);
+    }
     CFPropertyListRef stored = NULL;
     if (inHost->CopyFromStorage(inHost, CFSTR(kStorageKey), &stored) == noErr && stored) {
         Entry entries[kMaxDevices];
@@ -1378,8 +1440,10 @@ static void SetNumber(CFMutableDictionaryRef dictionary, CFStringRef key, SInt64
 }
 
 /// The 'jdia' property: each device's clients and the IO operations they ran, to check how the host runs them. An
-/// array of dictionaries ("deviceUID", "startIO", "stopIO", "unknownOperations", "clients": dictionaries with
-/// "clientID", "pid", "bundleID", "app", "ownRing", "reads", "outputs", "writes", "keptFrames", "takenOutFrames").
+/// array of dictionaries ("deviceUID", "startIO", "stopIO", "unknownOperations", "readDelay", "clients": dictionaries
+/// with "clientID", "pid", "bundleID", "app", "ownRing", "reads", "outputs", "writes", "keptFrames",
+/// "takenOutFrames", "framesRead", "missedFrames", and over the last whole second, when it wrote or read,
+/// "writeLeadMin"/"writeLeadMax" and "readLeadMin"/"readLeadMax": see NoteTiming).
 static CFArrayRef CopyDiagnostics(void) {
     CFMutableArrayRef list = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     DeviceClient *clients = malloc(sizeof(DeviceClient) * kMaxDeviceClients);
@@ -1408,6 +1472,7 @@ static CFArrayRef CopyDiagnostics(void) {
         SetNumber(device, CFSTR("startIO"), (SInt64)starts);
         SetNumber(device, CFSTR("stopIO"), (SInt64)stops);
         SetNumber(device, CFSTR("unknownOperations"), (SInt64)unknown);
+        SetNumber(device, CFSTR("readDelay"), atomic_load(&gReadDelay));
         for (UInt32 i = 0; i < kMaxDeviceClients; i++) {
             const DeviceClient *client = &clients[i];
             if (!client->used) continue;
@@ -1427,6 +1492,16 @@ static CFArrayRef CopyDiagnostics(void) {
             SetNumber(entry, CFSTR("writes"), (SInt64)client->writes);
             SetNumber(entry, CFSTR("keptFrames"), (SInt64)client->keptFrames);
             SetNumber(entry, CFSTR("takenOutFrames"), (SInt64)client->takenOutFrames);
+            SetNumber(entry, CFSTR("framesRead"), (SInt64)client->framesRead);
+            SetNumber(entry, CFSTR("missedFrames"), (SInt64)client->missedFrames);
+            if (client->wroteLast) {
+                SetNumber(entry, CFSTR("writeLeadMin"), client->lastWriteLead[0]);
+                SetNumber(entry, CFSTR("writeLeadMax"), client->lastWriteLead[1]);
+            }
+            if (client->readLast) {
+                SetNumber(entry, CFSTR("readLeadMin"), client->lastReadLead[0]);
+                SetNumber(entry, CFSTR("readLeadMax"), client->lastReadLead[1]);
+            }
             CFArrayAppendValue(entries, entry);
             CFRelease(entry);
         }
@@ -1591,7 +1666,7 @@ static OSStatus PlugInProperty(const AudioObjectPropertyAddress *address, UInt32
         return noErr;
     }
     case kAudioObjectPropertyCustomPropertyInfoList: {
-        AudioServerPlugInCustomPropertyInfo info[4] = {
+        AudioServerPlugInCustomPropertyInfo info[5] = {
             {kSelectorConfig, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
              kAudioServerPlugInCustomPropertyDataTypeNone},
             {kSelectorVersion, kAudioServerPlugInCustomPropertyDataTypeCFString,
@@ -1600,13 +1675,15 @@ static OSStatus PlugInProperty(const AudioObjectPropertyAddress *address, UInt32
              kAudioServerPlugInCustomPropertyDataTypeNone},
             {kSelectorDiagnostics, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
              kAudioServerPlugInCustomPropertyDataTypeNone},
+            {kSelectorReadDelay, kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+             kAudioServerPlugInCustomPropertyDataTypeNone},
         };
         if (!outData) {
             *outDataSize = sizeof(info);
             return noErr;
         }
         UInt32 fit = inDataSize / (UInt32)sizeof(info[0]);
-        if (fit > 4) fit = 4;
+        if (fit > 5) fit = 5;
         memcpy(outData, info, fit * sizeof(info[0]));
         *outDataSize = fit * (UInt32)sizeof(info[0]);
         return noErr;
@@ -1635,6 +1712,15 @@ static OSStatus PlugInProperty(const AudioObjectPropertyAddress *address, UInt32
         if (outData) {
             if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
             *(CFPropertyListRef *)outData = CopyDiagnostics();
+        }
+        *outDataSize = sizeof(CFPropertyListRef);
+        return noErr;
+    }
+    case kSelectorReadDelay: {
+        if (outData) {
+            if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+            SInt64 frames = atomic_load(&gReadDelay);
+            *(CFPropertyListRef *)outData = CFNumberCreate(NULL, kCFNumberSInt64Type, &frames);
         }
         *outDataSize = sizeof(CFPropertyListRef);
         return noErr;
@@ -1814,7 +1900,7 @@ static OSStatus StreamProperty(UInt32 slot, bool isInput, const AudioObjectPrope
     case kAudioStreamPropertyDirection: RETURN_SCALAR(UInt32, isInput ? 1 : 0);
     case kAudioStreamPropertyTerminalType: RETURN_SCALAR(UInt32, kAudioStreamTerminalTypeLine);
     case kAudioStreamPropertyStartingChannel: RETURN_SCALAR(UInt32, 1);
-    case kAudioStreamPropertyLatency: RETURN_SCALAR(UInt32, 0);
+    case kAudioStreamPropertyLatency: RETURN_SCALAR(UInt32, isInput ? atomic_load(&gReadDelay) : 0);
     case kAudioStreamPropertyVirtualFormat:
     case kAudioStreamPropertyPhysicalFormat: RETURN_SCALAR(AudioStreamBasicDescription, Format(s->sampleRate, s->channels));
     case kAudioStreamPropertyAvailableVirtualFormats:
@@ -1930,7 +2016,8 @@ static OSStatus IsPropertySettable(AudioServerPlugInDriverRef d, AudioObjectID o
     UInt32 slot;
     ObjectKind kind = objectID == kAudioObjectPlugInObject ? kKindNone : Resolve(objectID, &slot);
     switch (address->mSelector) {
-    case kSelectorConfig: *outIsSettable = objectID == kAudioObjectPlugInObject; break;
+    case kSelectorConfig:
+    case kSelectorReadDelay: *outIsSettable = objectID == kAudioObjectPlugInObject; break;
     case kAudioDevicePropertyNominalSampleRate: *outIsSettable = IsDeviceKind(kind); break;
     case kAudioStreamPropertyVirtualFormat:
     case kAudioStreamPropertyPhysicalFormat: *outIsSettable = kind == kKindInputStream || kind == kKindOutputStream; break;
@@ -2019,11 +2106,38 @@ static OSStatus SetControl(UInt32 slot, int side, bool isVolume, const AudioObje
     return noErr;
 }
 
+/// Changes how far every read lags (see gReadDelay), keeps it in the host's storage, and announces the input streams'
+/// new latency. Reads move at once (a jump in what apps record); apps that line recordings up should restart IO.
+static void SetReadDelay(UInt32 frames) {
+    if (atomic_exchange(&gReadDelay, frames) == frames) return;
+    SInt64 value = frames;
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &value);
+    if (number && gHost) gHost->WriteToStorage(gHost, CFSTR(kReadDelayKey), number);
+    if (number) CFRelease(number);
+    NotifyOne(kAudioObjectPlugInObject, kSelectorReadDelay, kAudioObjectPropertyScopeGlobal);
+    pthread_mutex_lock(&gStateMutex);
+    bool active[kMaxDevices];
+    for (UInt32 i = 0; i < kMaxDevices; i++) active[i] = gSlots[i].active;
+    pthread_mutex_unlock(&gStateMutex);
+    for (UInt32 i = 0; i < kMaxDevices; i++)
+        if (active[i]) NotifyOne(InputStreamID(i), kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+}
+
 static OSStatus SetPropertyData(AudioServerPlugInDriverRef d, AudioObjectID objectID, pid_t pid,
                                 const AudioObjectPropertyAddress *address, UInt32 qualifierSize, const void *qualifier,
                                 UInt32 inDataSize, const void *inData) {
     (void)pid; (void)qualifierSize; (void)qualifier;
     if (d != gDriverRef || !address || !inData) return kAudioHardwareBadObjectError;
+    if (objectID == kAudioObjectPlugInObject && address->mSelector == kSelectorReadDelay) {
+        if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
+        CFPropertyListRef value = *(const CFPropertyListRef *)inData;
+        SInt64 frames = 0;
+        if (!value || CFGetTypeID(value) != CFNumberGetTypeID() || !CFNumberGetValue(value, kCFNumberSInt64Type, &frames) ||
+            frames < 0 || frames > kMaxReadDelay)
+            return kAudioHardwareIllegalOperationError;
+        SetReadDelay((UInt32)frames);
+        return noErr;
+    }
     if (objectID == kAudioObjectPlugInObject) {
         if (address->mSelector != kSelectorConfig) return kAudioHardwareUnknownPropertyError;
         if (inDataSize < sizeof(CFPropertyListRef)) return kAudioHardwareBadPropertySizeError;
@@ -2203,9 +2317,9 @@ static bool LockIO(Slot *s) {
 /// ReadInput: the frames written for these sample times, at the input volume; frames that weren't (nothing played
 /// them, or they are from an older lap of the ring) are silence. `mine`: the own rings of the reading app's process,
 /// whose sound is taken out again. The ring is left as it is for other readers. Returns how many frames had some of
-/// the app's own sound taken out.
+/// the app's own sound taken out; `*missed` counts the frames nothing was written for.
 static UInt64 ReadRing(Slot *s, const OwnRing *const *mine, UInt32 count, Float32 *buffer, UInt32 frames,
-                       UInt32 channels, SInt64 start, Float32 target) {
+                       UInt32 channels, SInt64 start, Float32 target, UInt64 *missed) {
     Float32 g = s->gain[kSideInput];
     UInt64 taken = 0;
     for (UInt32 f = 0; f < frames; f++) {
@@ -2213,6 +2327,7 @@ static UInt64 ReadRing(Slot *s, const OwnRing *const *mine, UInt32 count, Float3
         UInt64 position = RingPosition(t);
         if (g != target) g = RampStep(g, target);
         Float32 *out = buffer + (size_t)f * channels;
+        if (s->stamps[position] != t) (*missed)++;
         if (s->stamps[position] != t || g == 0) {
             memset(out, 0, (size_t)channels * sizeof(Float32));
             continue;
@@ -2331,18 +2446,26 @@ static OSStatus DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID device
     if (isRead) {
         const OwnRing *mine[kMaxOwnRings];
         UInt32 count = client && client->app ? OwnRingsOf(s, client, channels, mine) : 0;
-        UInt64 taken = ReadRing(s, mine, count, buffer, frames, channels, FrameTime(cycle->mInputTime.mSampleTime), target);
+        SInt64 start = FrameTime(cycle->mInputTime.mSampleTime);
+        UInt64 missed = 0;
+        SInt64 delay = atomic_load_explicit(&gReadDelay, memory_order_relaxed);
+        UInt64 taken = ReadRing(s, mine, count, buffer, frames, channels, start - delay, target, &missed);
         if (client) {
             client->reads++;
             client->takenOutFrames += taken;
+            client->framesRead += frames;
+            client->missedFrames += missed;
+            NoteTiming(s, client, true, start + (SInt64)frames);
         }
     } else {
         OwnRing *own = client && client->app ? FindOwnRing(s, clientID) : NULL;
         if (own && own->channels != channels) own = NULL;
-        UInt64 kept = WriteRing(s, own, buffer, frames, channels, FrameTime(cycle->mOutputTime.mSampleTime), target);
+        SInt64 start = FrameTime(cycle->mOutputTime.mSampleTime);
+        UInt64 kept = WriteRing(s, own, buffer, frames, channels, start, target);
         if (client) {
             client->writes++;
             client->keptFrames += kept;
+            NoteTiming(s, client, false, start);
         }
     }
     pthread_mutex_unlock(&s->ioMutex);

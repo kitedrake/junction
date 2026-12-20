@@ -138,6 +138,7 @@ build/Junction.app/Contents/MacOS/Junction --list        # driver status, device
 build/Junction.app/Contents/MacOS/Junction --diagnose [file]   # bug report: versions, devices, plan, events, setup
 build/Junction.app/Contents/MacOS/Junction --loopback-test   # with the driver installed: tone in, tone out
 build/Junction.app/Contents/MacOS/Junction --device-test     # with the driver installed: add, rename, reshape, remove
+build/Junction.app/Contents/MacOS/Junction --driver-delay [frames]   # how far reads from the devices lag writes; set it
 ```
 
 `--loopback-test` plays through a temporary device and needs microphone permission for the app running it

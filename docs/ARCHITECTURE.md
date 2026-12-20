@@ -26,7 +26,15 @@ Three parts (five with the helpers):
    configuration-change path) and removes devices to match, and saves the list in Core Audio's own storage so the
    devices exist after a restart even when Junction isn't running. Every device counts sample time from one anchor
    on the host clock at its own rate (one clock domain). A new rate makes that count jump, so from driver 0.3.6 the
-   zero time stamps' seed changes with the rate, as Core Audio expects (before, it never changed). Audio written to a device's output lands in a ring
+   zero time stamps' seed changes with the rate, as Core Audio expects (before, it never changed). Reads lag a read
+   delay behind the sample time Core Audio asks for (driver 0.3.6; 512 frames by default, reported as the input
+   streams' latency; the plug-in's `jdly` property, kept in Core Audio's storage; `Junction --driver-delay [frames]`
+   reads or sets it). Before, a DAW at a small buffer playing into a device wasn't heard through Junction: silent at
+   128 frames, crackly at other small sizes, fine at 1024, whatever Junction's own buffer. An app writes each cycle
+   just ahead of the device's present position, and another app's cycle could read those frames first. The `jdia`
+   report gives each client's timing over the last second (how far ahead of the present its writes began and its
+   reads ended) and how many frames it read that nothing was written for, so the margin can be checked and tuned on
+   a real Mac. Audio written to a device's output lands in a ring
    buffer indexed by sample time and is read back by its input. Core Audio runs a separate IO cycle for every app
    that plays or records (Junction's aggregate device, a DAW, a browser), each with its own buffer size, so every
    frame of the ring is stamped with the sample time it was written for: cycles writing the same frames add up,
@@ -543,9 +551,10 @@ The commands are listed in the README's "Development" section. `./test.sh` insta
   (also a list saved by driver 0.1), bit-exact loopback, the volume and mute controls with their ramp, directions and
   their hidden companions, channel names, icons, hidden devices, property-change notifications, the shared clock
   (same clock domain and identical zero time stamps over many periods, also for a device added later or
-  reformatted; the seed changes with the rate only), and per-app capture: two fake clients play different signals and each ring holds only its own,
+  reformatted; the seed changes with the rate only), the read delay (default, reads lagging by it, latency, storage,
+  limits, kept across a restart) and each client's timing in the report, and per-app capture: two fake clients play different signals and each ring holds only its own,
   Junction's own and nameless clients get no ring, nor do clients that never play, only the device's first client
-  gets `StartIO` (as on a real Mac), rings are given off the IO path, a client keeps its ring while paused, clients
+  gets `StartIO` (as on a real Mac), rings are given by the driver's queue, a client keeps its ring while paused, clients
   come and go (a reader of one that left is told, a new one gets a fresh ring), gaps read as silence, an overlong
   cycle and a reader that fell behind are handled, a reader racing the writer never sees a torn frame, clients past
   32 aren't captured while all 32 play, and a client that plays then takes the ring of one that hasn't played for a

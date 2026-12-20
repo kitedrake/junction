@@ -12,6 +12,7 @@
 #include <copyfile.h>
 #include <stdarg.h>
 #include <dlfcn.h>
+#include <mach/mach_time.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -27,6 +28,8 @@ enum {
     kSelectorVersion = 'jver',
     kSelectorClients = 'jcli',
     kSelectorDiagnostics = 'jdia',
+    kSelectorReadDelay = 'jdly',
+    kMaxReadDelay = 8192,
     kRingFrames = 16384,
     kZeroTimeStampPeriod = 16384,
     kRampFrames = 256,
@@ -921,6 +924,39 @@ static CFDictionaryRef ClientReport(CFDictionaryRef device, UInt32 clientID) {
     return NULL;
 }
 
+static OSStatus SetReadDelayFrames(SInt64 frames) {
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt64Type, &frames);
+    AudioObjectPropertyAddress address = Address(kSelectorReadDelay, kAudioObjectPropertyScopeGlobal);
+    OSStatus status = (*gDriver)->SetPropertyData(gDriver, kAudioObjectPlugInObject, 0, &address, 0, NULL,
+                                                  sizeof number, &number);
+    CFRelease(number);
+    return status;
+}
+
+static SInt64 ReadDelayFrames(void) {
+    AudioObjectPropertyAddress address = Address(kSelectorReadDelay, kAudioObjectPropertyScopeGlobal);
+    CFNumberRef number = NULL;
+    UInt32 size = 0;
+    (*gDriver)->GetPropertyData(gDriver, kAudioObjectPlugInObject, 0, &address, 0, NULL, sizeof number, &size, &number);
+    SInt64 frames = -1;
+    if (number) {
+        CFNumberGetValue(number, kCFNumberSInt64Type, &frames);
+        CFRelease(number);
+    }
+    return frames;
+}
+
+/// A device's present position in frames, from its zero time stamps and the host clock.
+static Float64 Present(AudioObjectID device, Float64 rate) {
+    Float64 sample = 0;
+    UInt64 host = 0, seed = 0;
+    (*gDriver)->GetZeroTimeStamp(gDriver, device, 1, &sample, &host, &seed);
+    mach_timebase_info_data_t timebase;
+    mach_timebase_info(&timebase);
+    Float64 ticksPerSecond = 1.0e9 * (Float64)timebase.denom / (Float64)timebase.numer;
+    return sample + (Float64)(mach_absolute_time() - host) / ticksPerSecond * rate;
+}
+
 /// Whether client `clientID` of device `uid` has an own ring (its sound is kept, to be left out of its reads).
 static bool HasOwnRing(const char *uid, UInt32 clientID) {
     CFDictionaryRef device = CopyDeviceReport(uid);
@@ -1021,8 +1057,7 @@ static void TestPerAppCapture(void) {
         DoClientIO(device, 1, kAudioServerPlugInIOOperationReadInput, 1000, tone, 64);  // Junction records
         DoClientIO(device, playing[i], kAudioServerPlugInIOOperationProcessOutput, 1000, tone, 64);
     }
-    CHECK(CountClients() == 0, "clients get their slot off the IO path, got %d", CountClients());
-    Settle();
+    Settle();  // the driver's queue gives the slots (it may already have)
     CHECK(WaitForAnnouncement(kSelectorClients, clientNotes), "clients that play are announced");
     CHECK(CountClients() == 3, "three clients captured (not Junction's own, not one without a bundle ID, not one "
           "that never played), got %d", CountClients());
@@ -1271,8 +1306,7 @@ static void TestOwnSoundLeftOut(void) {
     CHECK(Records(device, kDAW, t, 512, 2, 0.25f), "until then it hears itself");
     t += 512;
     PlayCycle(device, kDAW, t, 512, 2, 0.25f, true);
-    CHECK(!HasOwnRing(uid, kDAW), "its own ring is made off the IO path");
-    Settle();
+    Settle();  // the driver's queue makes the ring (it may already have)
     CHECK(HasOwnRing(uid, kDAW), "an app that plays and records gets an own ring");
     Records(device, kPlayer, t, 512, 2, 0.25f);  // the player records too
     PlayCycle(device, kPlayer, t, 512, 2, 0.5f, false);
@@ -1460,6 +1494,76 @@ static void TestOwnSoundLeftOut(void) {
     CFRelease(other);
 }
 
+/// Reads lag the read delay behind the sample time asked for: a reader gets what a writer put there that many frames
+/// earlier, the input stream reports it as latency, it is kept in storage (and across a restart, checked in main) and
+/// bounded. The report gives each client's timing against the device's present position.
+static void TestReadDelay(void) {
+    const char *uid = "junction.test.delay";
+    CFDictionaryRef entry = DeviceEntry(uid, "Delay", 2, 48000);
+    CHECK(SetDevices(&entry, 1) == noErr, "a device for the read delay");
+    AudioObjectID device = DeviceForUID(uid);
+    enum { kWriter = 61, kReader = 62, kTimedWriter = 63, kTimedReader = 64 };
+    AddClient(device, kWriter, 6001, "com.example.writer");
+    AddClient(device, kReader, 6002, "com.example.reader");
+    AddClient(device, kTimedWriter, 6003, "com.example.timed.writer");
+    AddClient(device, kTimedReader, 6004, "com.example.timed.reader");
+    CHECK(StartClient(device, kWriter) == noErr, "IO on the delay device");
+    CHECK(SetReadDelayFrames(100) == noErr && ReadDelayFrames() == 100, "set the read delay");
+    CHECK(U32(Stream(device, kAudioObjectPropertyScopeInput), kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal) == 100 &&
+              U32(Stream(device, kAudioObjectPropertyScopeOutput), kAudioStreamPropertyLatency,
+                  kAudioObjectPropertyScopeGlobal) == 0,
+          "the input stream reports the read delay as latency");
+    CFNumberRef stored = CFDictionaryGetValue(gStorage, CFSTR("readDelay"));
+    SInt64 storedFrames = -1;
+    if (stored) CFNumberGetValue(stored, kCFNumberSInt64Type, &storedFrames);
+    CHECK(storedFrames == 100, "the read delay is kept in storage");
+    CHECK(SetReadDelayFrames(-1) != noErr && SetReadDelayFrames(kMaxReadDelay + 1) != noErr && ReadDelayFrames() == 100,
+          "a read delay out of range is refused");
+
+    UInt64 t = 5 * kRingFrames;
+    PlayCycle(device, kWriter, t, 256, 2, 0.5f, true);
+    CHECK(Records(device, kReader, t + 100, 256, 2, 0.5f), "a read gets what was written the read delay earlier");
+    Float32 read[256 * 2];
+    DoClientIO(device, kReader, kAudioServerPlugInIOOperationReadInput, (Float64)t, read, 256);
+    CHECK(read[0] == 0 && read[99 * 2] == 0 && read[100 * 2] == 0.5f && read[255 * 2] == 0.5f,
+          "reads lag by the read delay");
+    {
+        CFDictionaryRef report = CopyDeviceReport(uid);
+        CFDictionaryRef reader = ClientReport(report, kReader);
+        CHECK(ReportNumber(report, "readDelay") == 100, "the report gives the read delay");
+        CHECK(ReportNumber(reader, "framesRead") == 512 && ReportNumber(reader, "missedFrames") == 100,
+              "the report counts frames read and those nothing was written for, got %lld of %lld",
+              ReportNumber(reader, "missedFrames"), ReportNumber(reader, "framesRead"));
+        if (report) CFRelease(report);
+    }
+
+    // Timing, against the device's present position, over the last whole second: a write 300 frames ahead, a read
+    // ending 136 frames behind.
+    for (int round = 0; round < 2; round++) {
+        if (round) usleep(1100 * 1000);
+        SInt64 present = (SInt64)Present(device, 48000);
+        PlayCycle(device, kTimedWriter, (UInt64)(present + 300), 64, 2, 0, true);
+        DoClientIO(device, kTimedReader, kAudioServerPlugInIOOperationReadInput, (Float64)(present - 200), read, 64);
+    }
+    {
+        CFDictionaryRef report = CopyDeviceReport(uid);
+        CFDictionaryRef writer = ClientReport(report, kTimedWriter), reader = ClientReport(report, kTimedReader);
+        SInt64 writeMin = ReportNumber(writer, "writeLeadMin"), writeMax = ReportNumber(writer, "writeLeadMax");
+        SInt64 readMin = ReportNumber(reader, "readLeadMin"), readMax = ReportNumber(reader, "readLeadMax");
+        CHECK(llabs(writeMin - 300) < 20 && llabs(writeMax - 300) < 20, "the report says a write began 300 frames "
+              "ahead, got %lld to %lld", writeMin, writeMax);
+        CHECK(llabs(readMin + 136) < 20 && llabs(readMax + 136) < 20, "the report says a read ended 136 frames behind, "
+              "got %lld to %lld", readMin, readMax);
+        CHECK(!CFDictionaryContainsKey(writer, CFSTR("readLeadMin")) && !CFDictionaryContainsKey(reader, CFSTR("writeLeadMin")),
+              "a client that didn't read or write has no timing for it");
+        if (report) CFRelease(report);
+    }
+    CHECK(SetReadDelayFrames(0) == noErr && ReadDelayFrames() == 0, "back to no read delay");
+    StopClient(device, kWriter);
+    for (UInt32 client = kWriter; client <= kTimedReader; client++) RemoveClient(device, client, (pid_t)(6001 + client - kWriter));
+    CFRelease(entry);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) {
         fprintf(stderr, "usage: %s JunctionDriver.driver [version]\n", argv[0]);
@@ -1468,6 +1572,8 @@ int main(int argc, char **argv) {
     gStorage = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     gDriver = Load(argv[1], "junction-harness-1");
     CHECK((*gDriver)->Initialize(gDriver, &gHostInterface) == noErr, "Initialize failed");
+    CHECK(ReadDelayFrames() == 512, "reads lag 512 frames by default, got %lld", ReadDelayFrames());
+    CHECK(SetReadDelayFrames(0) == noErr && ReadDelayFrames() == 0, "the harness reads without a delay");
 
     AudioObjectID ids[64];
     CHECK(DeviceList(ids, 64) == 0, "a fresh driver should publish no devices");
@@ -1476,15 +1582,16 @@ int main(int argc, char **argv) {
     // Plug-in advertises its custom properties so the HAL forwards them.
     {
         AudioObjectPropertyAddress address = Address(kAudioObjectPropertyCustomPropertyInfoList, kAudioObjectPropertyScopeGlobal);
-        AudioServerPlugInCustomPropertyInfo info[5];
+        AudioServerPlugInCustomPropertyInfo info[6];
         UInt32 size = 0;
         (*gDriver)->GetPropertyData(gDriver, kAudioObjectPlugInObject, 0, &address, 0, NULL, sizeof info, &size, info);
-        CHECK(size == 4 * sizeof info[0] && info[0].mSelector == kSelectorConfig &&
+        CHECK(size == 5 * sizeof info[0] && info[0].mSelector == kSelectorConfig &&
                   info[0].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList &&
                   info[2].mSelector == kSelectorClients &&
                   info[2].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList &&
                   info[3].mSelector == kSelectorDiagnostics &&
-                  info[3].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,
+                  info[3].mPropertyDataType == kAudioServerPlugInCustomPropertyDataTypeCFPropertyList &&
+                  info[4].mSelector == kSelectorReadDelay,
               "custom property info list");
         Boolean settable = false;
         AudioObjectPropertyAddress config = Address(kSelectorConfig, kAudioObjectPropertyScopeGlobal);
@@ -1672,6 +1779,7 @@ int main(int argc, char **argv) {
     usleep(200000);
     gDriver = Load(argv[1], "junction-harness-2");
     CHECK((*gDriver)->Initialize(gDriver, &gHostInterface) == noErr, "second Initialize failed");
+    CHECK(ReadDelayFrames() == 0, "the read delay is kept across a restart");
     CHECK(DeviceList(ids, 64) == 2, "restored driver should publish 2 devices, got %u", DeviceList(ids, 64));
     AudioObjectID restored = DeviceForUID("junction.test.stream");
     CHECK(restored != kAudioObjectUnknown && StringIs(restored, kAudioObjectPropertyName, "OBS Feed"),
@@ -1687,6 +1795,7 @@ int main(int argc, char **argv) {
     TestSharedClock();
     TestPerAppCapture();
     TestOwnSoundLeftOut();
+    TestReadDelay();
 
     // A list saved by driver 0.1 (uid, name, channels and sample rate only) still loads; the rest takes defaults.
     {

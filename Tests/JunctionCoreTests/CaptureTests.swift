@@ -193,6 +193,27 @@ final class CaptureTests: XCTestCase {
             "  (no bundle ID) pid 601 client 4: reads 0, plays 0, writes 0; Junction's own or unnamed: hears everything",
         ])
         XCTAssertEqual(DriverClient.describe(report: []), [], "an older driver reports nothing")
+
+        // Driver 0.3.6 adds the read delay and each client's timing.
+        let timed: [[String: Any]] = [[
+            "deviceUID": "dev", "startIO": 1, "stopIO": 0, "unknownOperations": 0, "readDelay": 512,
+            "clients": [
+                ["clientID": 1, "pid": 2, "bundleID": "com.example.daw", "app": true, "ownRing": false, "reads": 0,
+                 "outputs": 9, "writes": 9, "keptFrames": 0, "takenOutFrames": 0, "framesRead": 0, "missedFrames": 0,
+                 "writeLeadMin": 12, "writeLeadMax": 140],
+                ["clientID": 3, "pid": 4, "bundleID": "com.kitedrake.junction", "app": false, "reads": 5, "outputs": 0,
+                 "writes": 0, "framesRead": 2560, "missedFrames": 2048, "readLeadMin": -30, "readLeadMax": 200],
+            ] as [[String: Any]],
+        ]]
+        XCTAssertEqual(DriverClient.describe(report: timed), [
+            "dev: StartIO 1, StopIO 0, IO from unknown clients 0, reads lag 512 frames",
+            "  com.example.daw pid 2 client 1: reads 0, plays 9, writes 9; own sound not kept, 0 frames in the mix, 0 "
+                + "recorded frames had it left out",
+            "    writes begin 12 to 140 frames ahead",
+            "  com.kitedrake.junction pid 4 client 3: reads 5, plays 0, writes 0; Junction's own or unnamed: hears everything",
+            "    reads end 30 behind to 200 ahead of now; 2048 of 2560 frames read had nothing written for them",
+        ])
+        XCTAssertEqual(DriverClient.span(-40, -10), "40 to 10 frames behind")
     }
 
     func testOnlyRealAppsAreOfferedThroughADevice() {
