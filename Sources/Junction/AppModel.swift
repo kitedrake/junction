@@ -640,6 +640,40 @@ final class AppModel {
         if adopted != graph { graph = adopted }
     }
 
+    /// Sets the rate a hardware device runs at, as Audio MIDI Setup does: for every app that uses it, and macOS keeps
+    /// it. A device takes a moment to switch; one that doesn't (an app may hold it at its own rate) is reported.
+    func setDeviceSampleRate(_ device: DeviceInfo, _ rate: Double) {
+        guard rate != device.sampleRate, !device.isJunction else { return }
+        if isDemo {
+            var changed = inventory
+            if let index = changed.devices.firstIndex(where: { $0.uid == device.uid }) { changed.devices[index].sampleRate = rate }
+            setDemoState(inventory: changed, statuses: statuses, meters: meters)
+            return
+        }
+        let uid = device.uid, name = device.name
+        Task.detached {
+            let accepted = HAL.setNominalSampleRate(uid: uid, rate)
+            var current = HAL.nominalSampleRate(uid: uid)
+            for _ in 0..<30 where accepted && current != rate {
+                try? await Task.sleep(for: .milliseconds(100))
+                current = HAL.nominalSampleRate(uid: uid)
+            }
+            let reached = current == rate, now = current
+            await MainActor.run {
+                let model = AppModel.shared
+                if reached {
+                    model.note("Set \(name) to \(formatSampleRate(rate))")
+                } else if let now, accepted {
+                    model.alert = "\(name) stayed at \(formatSampleRate(now)) instead of switching to \(formatSampleRate(rate)). "
+                        + "An app using it, such as a DAW, may hold it at its own rate: change the rate there, or quit that app and try again."
+                } else {
+                    model.alert = "Couldn't set \(name) to \(formatSampleRate(rate))."
+                }
+                model.scheduleRefresh()
+            }
+        }
+    }
+
     /// Apps installed or removed while Junction runs show up within a few seconds. Demo mode uses made-up apps.
     private func refreshInstalledChatApps() {
         func installed(_ apps: [AppRef], demo: Set<String>) -> [AppRef] {

@@ -30,7 +30,7 @@ enum InspectorLayoutCheck {
         guard let device = graph.deviceNode(canvas) else { return [("made-up setup", 0)] }
         for channels in interfaceChannels {
             let info = DeviceInfo(uid: "check.\(channels)", name: "Studio Interface \(channels)", inputChannels: channels,
-                                  outputChannels: channels)
+                                  outputChannels: channels, sampleRate: 44_100, sampleRates: Demo.interfaceRates)
             inventory.devices.append(info)
             let effects = [Effect(.equalizer), Effect(.limiter), Effect(plugin: delay)]
             let node = Node(kind: .device(info.ref), role: .output, x: 1200, y: Double(channels) * 20, canvas: canvas)

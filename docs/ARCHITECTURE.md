@@ -685,3 +685,8 @@ keeps a short list of the limits users meet.
 - A virtual device's sample rate can also be set by other apps (Audio MIDI Setup, a DAW), and macOS puts back the rate
   it remembers for a device when it appears. Junction insists on its own rate for a few seconds after you create, turn
   on or change a device, and otherwise adopts the outside change rather than fighting it.
+- A hardware device's rate is set from its node (**Device rate**) as Audio MIDI Setup sets it: Junction sets the
+  device's nominal rate once and doesn't keep it, so other apps can change it again. The choices come from the
+  device's available rates (a span gives the common rates inside it). A device that hasn't switched after 3 s is
+  reported. Only reading the rates has been tried on a real Mac (on a VM's devices); switching a real interface
+  hasn't.

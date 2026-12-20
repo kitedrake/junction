@@ -52,12 +52,14 @@ public struct DeviceInfo: Hashable, Sendable, Identifiable {
     public var outputStreams: [Int]
     /// The output channels stereo apps play on, counted from 1 (empty: 1 and 2).
     public var stereoPair: [Int]
+    /// The rates it can run at, lowest first (empty: not known).
+    public var sampleRates: [Double]
 
     public var id: String { uid }
 
     public init(uid: String, objectID: AudioObjectID = 0, name: String, inputChannels: Int, outputChannels: Int,
                 sampleRate: Double = 48000, isJunction: Bool = false, clockDomain: UInt32 = 0, outputStreams: [Int] = [],
-                stereoPair: [Int] = []) {
+                stereoPair: [Int] = [], sampleRates: [Double] = []) {
         self.uid = uid
         self.objectID = objectID
         self.name = name
@@ -68,6 +70,30 @@ public struct DeviceInfo: Hashable, Sendable, Identifiable {
         self.clockDomain = clockDomain
         self.outputStreams = outputStreams
         self.stereoPair = stereoPair
+        self.sampleRates = sampleRates
+    }
+
+    /// Rates devices commonly offer, for one that reports a span of rates instead of a list.
+    static let commonSampleRates: [Double] = [8_000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 88_200, 96_000,
+                                              176_400, 192_000, 352_800, 384_000, 705_600, 768_000]
+
+    /// The rates a device can run at, from what Core Audio reports: a list of spans, each a single rate or a range
+    /// (from which the common rates inside it are taken).
+    public static func sampleRates(spans: [(minimum: Double, maximum: Double)]) -> [Double] {
+        var rates = Set<Double>()
+        for span in spans where span.minimum > 0 && span.maximum >= span.minimum {
+            if span.minimum == span.maximum {
+                rates.insert(span.minimum)
+            } else {
+                rates.formUnion(commonSampleRates.filter { $0 >= span.minimum && $0 <= span.maximum })
+            }
+        }
+        return rates.sorted()
+    }
+
+    /// The rates to offer for this device: those it reports, and the one it runs at.
+    public var sampleRateChoices: [Double] {
+        sampleRate > 0 && !sampleRates.contains(sampleRate) ? (sampleRates + [sampleRate]).sorted() : sampleRates
     }
 
     /// Where stereo apps play: the output stream holding the stereo pair, and the pair's channels in that stream
@@ -334,6 +360,13 @@ public struct NodeInfo {
         guard case .virtualDevice(let id) = node.kind else { return deviceUID(node) }
         guard deviceUID(node) != nil, let uid = graph.virtualDevice(id)?.returnUID, inventory.device(uid) != nil else { return nil }
         return uid
+    }
+
+    /// The device a node stands for when its rate can be changed from the node: hardware and third-party devices.
+    /// A virtual device's rate is set on the virtual device instead, and app audio has no rate of its own.
+    public func externalDevice(_ node: Node) -> DeviceInfo? {
+        guard let device = inventory.device(deviceUID(node)), !device.isJunction else { return nil }
+        return device
     }
 
     /// The device UID a node stands for right now, if it is a device and available.

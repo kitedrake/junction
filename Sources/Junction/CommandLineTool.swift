@@ -88,6 +88,9 @@ enum CommandLineTool {
             if device.isJunction { marks.append("Junction") }
             let suffix = marks.isEmpty ? "" : "  [\(marks.joined(separator: ", "))]"
             print("  \(device.name): in \(device.inputChannels), out \(device.outputChannels), \(Int(device.sampleRate)) Hz  \(device.uid)\(suffix)")
+            if !device.isJunction, !device.sampleRates.isEmpty {
+                print("    can run at: " + device.sampleRates.map { formatSampleRate($0) }.joined(separator: ", "))
+            }
             if device.outputChannels > 2 {
                 // System Audio hears apps on this device from the stream that holds its stereo pair.
                 let streams = device.outputStreams.isEmpty ? "one" : device.outputStreams.map(String.init).joined(separator: " + ")

@@ -475,9 +475,21 @@ private struct SampleRateSettings: View {
     let receives: Bool
 
     var body: some View {
+        let device = model.info.externalDevice(node)
+        let choices = device?.sampleRateChoices ?? []
         GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-                if let text = model.info.rateText(node, plan: model.plan) {
+                if let device, choices.count > 1 {
+                    SettingRow("Device rate", info: Self.deviceRateInfo) {
+                        ValueMenu("Device rate", selection: Binding(
+                            get: { device.sampleRate },
+                            set: { model.setDeviceSampleRate(device, $0) }),
+                                  choices: choices, label: formatRate)
+                    }
+                    if let conversion = model.plan.conversions[node.id] {
+                        Text(conversion.text).font(.callout)
+                    }
+                } else if let text = model.info.rateText(node, plan: model.plan) {
                     Text(text).font(.callout)
                 }
                 if receives {
@@ -498,13 +510,19 @@ private struct SampleRateSettings: View {
                     run best at. Conversion adds about one buffer of each device to the delay, and a little work for \
                     the Mac.
                     Off: devices at another rate are combined as they are and can sound off; set them to the same rate \
-                    in Audio MIDI Setup.
+                    (select a device and choose its Device rate).
                     """)
             } else {
                 Text("Sample rate")
             }
         }
     }
+}
+
+extension SampleRateSettings {
+    static let deviceRateInfo = "The rate the device runs at, the same setting as in Audio MIDI Setup. It changes for "
+        + "every app that uses the device, and macOS keeps it. Junction converts devices at other rates, so they don't "
+        + "have to match."
 }
 
 /// The buffer size of a receiving node's routing, and the delay it ends up with.

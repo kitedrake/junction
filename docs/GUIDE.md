@@ -503,7 +503,13 @@ the filter, plus about one buffer of each device), which the delay shown in the 
 
 Select the virtual device or an output to change **Conversion** under **Sample rate**. **Automatic** (the usual
 choice) converts any device at another rate. **Off** combines them as they are, as Junction did before conversion
-existed: the node then shows a yellow triangle, and you should set both to the same rate in Audio MIDI Setup.
+existed: the node then shows a yellow triangle, and you should set both to the same rate.
+
+To change the rate a microphone, interface or speaker runs at, select its node and choose **Device rate** under
+**Sample rate**. The menu lists the rates the device supports. This is the same setting as in Audio MIDI Setup: it
+changes for every app that uses the device, and macOS keeps it. A device that doesn't switch (an app such as a DAW may
+hold it at its own rate) is reported; change the rate in that app instead. A virtual device's rate is set on the
+virtual device itself.
 
 ### The mixer
 
@@ -1148,8 +1154,8 @@ there is one, is offered as above.
 | System Audio is quiet although apps are playing | It leaves out apps that play into its own device or record from it (section 9). Set the app to play through your speakers or headphones to bring it in. |
 | System Audio is quieter than the apps, more so the more channels their device has | Update Junction. macOS's stereo mixdown folded every channel of the device the apps play into down to two; Junction now hears apps on a device with more than 2 channels from that device's own stream, at full level. A device whose left and right channels (Audio MIDI Setup's **Configure Speakers**) are in two different streams is still mixed down. |
 | Garbled sound when a DAW uses a device as input and output while Junction feeds it | Update the driver (**Update Driver…**): drivers before 0.3.3 let the last app to play into a device replace what the others played. |
-| Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate in Audio MIDI Setup. |
-| A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate in Audio MIDI Setup. |
+| Crackles or odd pitch | Crackles usually mean the buffer is too small: select the device or output and choose a bigger **Buffer size**. A node with a yellow triangle about sample rates is combined without conversion: select the virtual device or output it is wired to and set **Conversion** to **Automatic**, or set both devices to the same rate (select a device and choose its **Device rate**). |
+| A node says "converted to 48 kHz" | That device runs at another rate than its virtual device, and Junction converts it. Nothing to do; to avoid the small extra delay, set both to the same rate: select the device and choose its **Device rate**, or change the virtual device's **Sample rate**. |
 | Converted sound drops out for a moment | The device stopped delivering sound in time (a busy Mac, or a device that paused), so Junction faded it out and back in rather than click. A bigger **Buffer size** helps; the Routing Log shows rebuilds if the device stopped altogether. |
 | Dropouts since adding a plugin | Look at the plugin's box: "holding up the audio" means it takes too long; click **Bypass**, choose a bigger **Buffer size**, or try another plugin. The **Delay** box of the device or output counts overloads. |
 | A plugin's window doesn't open | It opens while the plugin runs: turn routing on and connect its item. With routing in the background the window belongs to Junction Helper and may be behind other windows. |

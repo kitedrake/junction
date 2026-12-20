@@ -92,7 +92,11 @@ enum Demo {
     }
 
     /// The made-up four-output interface: speakers on outputs 1–2, headphones on 3–4.
-    static let desk = DeviceInfo(uid: "demo.desk", name: "Desk Interface", inputChannels: 2, outputChannels: 4)
+    static let desk = DeviceInfo(uid: "demo.desk", name: "Desk Interface", inputChannels: 2, outputChannels: 4,
+                                 sampleRates: interfaceRates)
+
+    /// The rates the made-up interfaces offer.
+    static let interfaceRates: [Double] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000]
 
     /// Targets saved in the made-up setup.
     static var targets: TargetLibrary {
@@ -262,7 +266,8 @@ enum Demo {
             devices: [
                 DeviceInfo(uid: "demo.speakers", name: "MacBook Pro Speakers", inputChannels: 0, outputChannels: 2),
                 DeviceInfo(uid: "demo.mic", name: "MacBook Pro Microphone", inputChannels: 1, outputChannels: 0),
-                DeviceInfo(uid: "demo.interface", name: "Scarlett 2i2 USB", inputChannels: 2, outputChannels: 2),
+                DeviceInfo(uid: "demo.interface", name: "Scarlett 2i2 USB", inputChannels: 2, outputChannels: 2,
+                           sampleRates: interfaceRates),
                 desk,
                 headphones,
                 DeviceInfo(uid: stream.uid, name: stream.name, inputChannels: 2, outputChannels: 2, isJunction: true,

@@ -66,6 +66,13 @@ public enum HAL {
         return status == noErr && device != kAudioObjectUnknown ? device : nil
     }
 
+    /// A device's nominal sample rate right now (nil: no such device).
+    public static func nominalSampleRate(uid: String) -> Double? {
+        guard let device = deviceID(forUID: uid) else { return nil }
+        let rate = value(device, kAudioDevicePropertyNominalSampleRate, default: Float64(0))
+        return rate > 0 ? rate : nil
+    }
+
     /// Sets a device's nominal sample rate, as Audio MIDI Setup does.
     @discardableResult
     public static func setNominalSampleRate(uid: String, _ rate: Double) -> Bool {
@@ -115,7 +122,9 @@ public enum HAL {
             sampleRate: value(id, kAudioDevicePropertyNominalSampleRate, default: Float64(0)),
             isJunction: string(id, kAudioDevicePropertyModelUID) == junctionModelUID,
             clockDomain: value(id, kAudioDevicePropertyClockDomain, default: UInt32(0)),
-            outputStreams: streams, stereoPair: pair)
+            outputStreams: streams, stereoPair: pair,
+            sampleRates: DeviceInfo.sampleRates(spans: array(id, kAudioDevicePropertyAvailableNominalSampleRates,
+                                                             of: AudioValueRange.self).map { ($0.mMinimum, $0.mMaximum) }))
     }
 
     /// Reads devices, defaults and audio apps. Hidden devices are left out, except Junction's own (a virtual device
