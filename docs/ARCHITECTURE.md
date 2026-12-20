@@ -24,48 +24,27 @@ Three parts (five with the helpers):
    publishes up to 32 loopback devices. The app sends it the list of enabled devices through a custom property on the
    plug-in object (`jcfg`: uid, name, channels, sample rate); the driver adds, renames, reshapes (through the host's
    configuration-change path) and removes devices to match, and saves the list in Core Audio's own storage so the
-   devices exist after a restart even when Junction isn't running. Every device counts sample time from one anchor
-   on the host clock at its own rate (one clock domain). A new rate makes that count jump, so from driver 0.3.6 the
-   zero time stamps' seed changes with the rate, as Core Audio expects (before, it never changed). Reads lag a read
-   delay behind the sample time Core Audio asks for (driver 0.3.6; 512 frames by default, reported as the input
-   streams' latency; the plug-in's `jdly` property, kept in Core Audio's storage; `Junction --driver-delay [frames]`
-   reads or sets it). Before, a DAW at a small buffer playing into a device wasn't heard through Junction: silent at
-   128 frames, crackly at other small sizes, fine at 1024, whatever Junction's own buffer. An app writes each cycle
-   just ahead of the device's present position, and another app's cycle could read those frames first. The `jdia`
-   report gives each client's timing over the last second (how far ahead of the present its writes began and its
-   reads ended) and how many frames it read that nothing was written for, so the margin can be checked and tuned on
-   a real Mac. Audio written to a device's output lands in a ring
+   devices exist after a restart even when Junction isn't running. Audio written to a device's output lands in a ring
    buffer indexed by sample time and is read back by its input. Core Audio runs a separate IO cycle for every app
    that plays or records (Junction's aggregate device, a DAW, a browser), each with its own buffer size, so every
    frame of the ring is stamped with the sample time it was written for: cycles writing the same frames add up,
    reads leave the ring as it is (any number of apps can record), and a frame from an older lap reads as silence
    (driver 0.3.3; before, the last app to write replaced the others and the first to read took the audio away from
-   the rest, which garbled a device that a DAW used as both input and output while Junction fed it). Core Audio calls
-   `StartIO` only when a device's first client starts and `StopIO` when its last one stops (checked on a real Mac: a
-   second app playing into a device got no `StartIO`), so nothing per client depends on them. `AddDeviceClient` notes
-   every client (client ID, pid, bundle ID, whether it is an app's) in its device's table, which the IO path reads
-   under the device's lock; what a client needs that can't be allocated on the IO path (an own ring, a capture slot)
-   the IO path asks for through a dispatch source, and the driver's queue makes it (`RunClaims`; a refused client
-   asks again after a second). An app's reads leave out its own sound (driver 0.3.5): once a client of an app's
-   process (not Junction's own, with a bundle ID) has recorded from a device and the app plays into it, the driver
-   keeps what that client plays in a ring of its own (up to 16 per device), takes it as being in the mix once that
-   client's own `WriteMix` has added it (at the gain that `WriteMix` applied, ramp included), and subtracts it from
-   the reads of every client of that process. Output that never reached the mix is never subtracted, so if a host
-   mixed apps before `WriteMix` the app would simply hear itself. (0.3.4 tied the own ring to `StartIO` and to the
-   same client reading, so it never worked for an app that joined a device Junction already used.) The plug-in's
-   `jdia` property reports, per device, how often `StartIO`/`StopIO` ran and IO from unknown clients, and per client
-   its `ReadInput`, `ProcessOutput` and `WriteMix` counts, whether it has an own ring, and how many frames of its
-   sound went into the mix and were left out of its reads; `Junction --list` prints it. Every device labels channels
-   1-2 left and right in its preferred channel layout and the rest discrete (driver 0.3.4; before, only a 2-channel
-   device did). That alone didn't keep System Audio at full level from a device with more channels: see the router
-   below. Before that mix, the driver copies each client's
+   the rest, which garbled a device that a DAW used as both input and output while Junction fed it). Every device
+   labels channels 1-2 left and right in its preferred channel layout and the rest discrete (driver 0.3.4; before,
+   only a 2-channel device did). An app that records from a device it plays into hears itself: driver 0.3.4 tried to
+   leave its own sound out, 0.3.5 and 0.3.6 tried harder (a client table, own rings made off the IO path, a read
+   delay, a per-client report), and on a real Mac a DAW using a Junction device as input and output was then no longer
+   heard through Junction at all. Driver 0.3.7 is 0.3.3's IO path with 0.3.4's channel labels, and nothing more.
+   Before the mix, the driver copies each client's
    output (`ProcessOutput`, keyed by the pid and bundle ID `AddDeviceClient` reported) into a ring of its own in one
    shared memory region (layout: `Sources/JunctionKernel/include/JunctionCaptureRing.h`): 32 client slots of 8192
    frames and up to 8 channels, indexed by the device's sample time, one writer and any number of readers, lock-free
    (a seqlock on the frames: readers get silence, never a mix of two laps, for frames overwritten while they read; a
-   cycle longer than the ring keeps its end). A client gets its slot the first time it plays (before 0.3.5, at
-   `StartIO`, so only a device's first client was ever captured); when every slot is taken, a client that hasn't
-   played for a second gives its slot up. Junction's own processes and clients without a bundle ID aren't captured.
+   cycle longer than the ring keeps its end). A client gets its slot when it starts IO, which Core Audio calls only
+   for a device's first client (checked on a real Mac), so an app that joins a device another app already uses isn't
+   captured; when every slot is taken, the client that stopped longest ago gives its slot up. Junction's own
+   processes and clients without a bundle ID aren't captured.
    The plug-in's `jcli` property lists the captured clients and announces changes. The region reaches
    Junction only through Junction Driver Installer: the driver sends it (an XPC shared memory object) to the daemon's
    second Mach service, `com.kitedrake.junction.driverd.capture`, which `AudioServerPlugIn_MachServices` in the driver's
@@ -551,20 +530,13 @@ The commands are listed in the README's "Development" section. `./test.sh` insta
   (also a list saved by driver 0.1), bit-exact loopback, the volume and mute controls with their ramp, directions and
   their hidden companions, channel names, icons, hidden devices, property-change notifications, the shared clock
   (same clock domain and identical zero time stamps over many periods, also for a device added later or
-  reformatted; the seed changes with the rate only), the read delay (default, reads lagging by it, latency, storage,
-  limits, kept across a restart) and each client's timing in the report, and per-app capture: two fake clients play different signals and each ring holds only its own,
-  Junction's own and nameless clients get no ring, nor do clients that never play, only the device's first client
-  gets `StartIO` (as on a real Mac), rings are given by the driver's queue, a client keeps its ring while paused, clients
-  come and go (a reader of one that left is told, a new one gets a fresh ring), gaps read as silence, an overlong
-  cycle and a reader that fell behind are handled, a reader racing the writer never sees a torn frame, clients past
-  32 aren't captured while all 32 play, and a client that plays then takes the ring of one that hasn't played for a
-  second, never of one that is playing. It also checks that an app recording from the device it plays into gets
-  everyone but itself, through any client of its process (Junction's own and nameless clients get the whole mix; an
-  app that only plays keeps no own sound), also during a volume ramp, after a channel change, when its `WriteMix`
-  didn't happen, after a `StartIO`/`StopIO`, when it leaves, when it is past the 16 own rings per device (it gets
-  one once a ring is free), and when its device is removed while it runs; that the `jdia` report counts each
-  client's IO; and that channels 1-2 are labelled left and right. The harness reaches the IO path's requests through
-  `JunctionDriver_SettleClaims`, which coreaudiod never calls. The harness
+  reformatted), several clients writing and reading one device (stamped frames mixed, reads that leave the ring as
+  it is, two threads writing at once), channels 1-2 labelled left and right, and per-app capture: two fake clients
+  play different signals and each ring holds only its own, Junction's own and nameless clients get no ring, nor do
+  clients that never start IO, a client keeps its ring while stopped, clients come and go (a reader of one that left
+  is told, a new one gets a fresh ring), gaps read as silence, an overlong cycle and a reader that fell behind are
+  handled, a reader racing the writer never sees a torn frame, clients past 32 aren't captured while all 32 play, and
+  a client starting IO then takes the ring of the one stopped longest ago. The harness
   reaches the region through `JunctionDriver_CaptureRegion`, an exported function coreaudiod never calls.
 - **Capture tests** (Swift): read a fake region written with the driver's own functions, pump it through the kernel
   into a converter, hand it from the daemon's broker to Junction over XPC (in one process) and plan and loop-check
@@ -677,15 +649,10 @@ keeps a short list of the limits users meet.
 - Several apps on one device at once (driver 0.3.3: stamped ring frames, writes mixed, reads non-destructive) is
   tested only in the driver harness, with stand-in IO cycles of different sizes and two threads writing at once, not
   yet with real apps. An IO cycle that can't take the device's lock within 0.2 ms (a configuration change holds it)
-  passes silence for that cycle. An app not hearing itself (driver 0.3.5) is likewise tested only in the harness,
-  not yet with a real DAW (0.3.4's version didn't work on a real Mac). It relies on Core Audio giving each client's
-  output its own `ProcessOutput` and `WriteMix` calls with that client's ID (the way driver 0.3.3's mixing of
-  several apps relies on, and which fixed a real DAW); `Junction --list` shows the driver's per-client counts to
-  check it. Until the driver has made an app's own ring (a few milliseconds after it first plays while recording),
-  the app hears itself. A device notes up to 64 clients at once; clients past that still play and record, but
-  aren't captured and do hear themselves (the report counts their IO as from unknown clients). Loops through another
-  app that go through Junction (an App item for a DAW wired into the device it records from) can't be seen by
-  Junction; the guide explains them.
+  passes silence for that cycle. An app that records from a device it plays into hears itself, so a DAW using one
+  device as input and output with monitoring on feeds back (driver 0.3.7 doesn't try to prevent it: 0.3.5's attempt
+  left the DAW unheard through Junction on a real Mac). Loops through another app that go through Junction (an App
+  item for a DAW wired into the device it records from) can't be seen by Junction either; the guide explains them.
 - System Audio and App items hear apps on a device with more than 2 channels from that device's own stream, at full
   level (before, macOS's stereo mixdown made them quieter the more channels the device had). The planner's parts and
   the taps' membership are tested, and reading a 16-channel device's streams and stereo pair was checked on a real
@@ -702,11 +669,11 @@ keeps a short list of the limits users meet.
   `com.apple.audio.coreaudiod` and `com.apple.audio.Core-Audio-Driver-Service`, user `_coreaudiod`), the HAL calling
   `ProcessOutput` for every client and the audio itself are unverified. While it holds a region the daemon stays
   running. At most 32 clients and 8 channels per client are captured. A client takes one of the 32 slots when it
-  first plays into a device, not when it opens it (macOS's services open the default output without playing), and
-  keeps it until it closes the device; when every slot is taken, a client that hasn't played for a second gives its
-  slot up. Before driver 0.3.5 a client took a slot at `StartIO`, which Core Audio calls only for a device's first
-  client, so an app that joined a device another app already used wasn't captured. The device's own volume isn't
-  applied to it.
+  first starts IO on a device, not when it opens it (macOS's services open the default output without playing), and
+  keeps it until it closes the device; when every slot is taken, the client that stopped longest ago gives its slot
+  up. Core Audio calls `StartIO` only for a device's first client, so an app that joins a device another app already
+  uses isn't captured (driver 0.3.5 captured every app that played, and was dropped with the rest of 0.3.5). A
+  client that records from a device also takes a slot. The device's own volume isn't applied to it.
   Junction Helper notices apps starting or stopping on a device within 3 s (the app at once).
 - A virtual device's sample rate can also be set by other apps (Audio MIDI Setup, a DAW), and macOS puts back the rate
   it remembers for a device when it appears. Junction insists on its own rate for a few seconds after you create, turn

@@ -4,12 +4,11 @@ import Foundation
 import JunctionCore
 import JunctionKernel
 
-/// `Junction --list | --diagnose [file] | --self-test [folder] | --loopback-test | --device-test |
-/// --driver-delay [frames] | --help`
+/// `Junction --list | --diagnose [file] | --self-test [folder] | --loopback-test | --device-test | --help`
 enum CommandLineTool {
     /// The flags that run a command instead of the app (`run` handles each; a new one goes in both).
     static let commands: Set<String> = ["--list", "--diagnose", "--self-test", "--loopback-test", "--device-test",
-                                        "--driver-delay", "--help"]
+                                        "--help"]
 
     static func run(_ arguments: [String]) -> Int32 {
         switch arguments.first {
@@ -18,12 +17,10 @@ enum CommandLineTool {
         case "--self-test": return selfTest(folder: arguments.dropFirst().first)
         case "--loopback-test": return loopbackTest()
         case "--device-test": return deviceTest()
-        case "--driver-delay": return driverDelay(arguments.dropFirst().first)
         default:
             print("""
             Junction: virtual audio devices and an audio router.
-              --list            Driver status, audio devices, default devices, apps using audio, and what each app
-                                did on Junction's devices (as the driver saw it).
+              --list            Driver status, audio devices, default devices and apps using audio.
               --diagnose [file] A report for bug reports: versions, devices, apps, the routing plan, recent routing
                                 events and the saved setup (it names your devices and apps). No audio is opened.
               --self-test [dir] Checks the bundled driver, routing helper and driver installer, the planner, the mixing
@@ -33,9 +30,6 @@ enum CommandLineTool {
                                 it comes back out. Needs microphone permission for the calling app (e.g. Terminal).
               --device-test     With the driver installed: adds a temporary virtual device, renames it, changes its
                                 channels and sample rate, turns it off and on, and checks Core Audio follows each step.
-              --driver-delay [frames]
-                                How many frames reads from Junction's devices lag behind writes (driver 0.3.6 and
-                                later), so an app at a small buffer is heard; with a number, sets it (0-8192, kept).
             """)
             return 0
         }
@@ -64,29 +58,6 @@ enum CommandLineTool {
             print("Couldn't write \(path): \(error.localizedDescription)")
             return 1
         }
-    }
-
-    // MARK: --driver-delay
-
-    static func driverDelay(_ value: String?) -> Int32 {
-        guard let current = DriverClient.readDelay() else {
-            print("The driver isn't loaded, or is older than 0.3.6.")
-            return 1
-        }
-        guard let value else {
-            print("Reads lag \(current) frames.")
-            return 0
-        }
-        guard let frames = Int(value), (0...DriverClient.maxReadDelay).contains(frames) else {
-            print("Give a number of frames from 0 to \(DriverClient.maxReadDelay).")
-            return 1
-        }
-        guard DriverClient.setReadDelay(frames) else {
-            print("The driver refused \(frames) frames.")
-            return 1
-        }
-        print("Reads lag \(frames) frames now (was \(current)). Apps that line recordings up should restart their audio.")
-        return 0
     }
 
     // MARK: --list
@@ -128,11 +99,6 @@ enum CommandLineTool {
         print("Apps using audio:")
         for app in inventory.apps {
             print("  \(app.name)\(app.isPlaying ? " (playing)" : "")  \(app.bundleID)")
-        }
-        let report = DriverClient.describe(report: DriverClient.clientReport())
-        if !report.isEmpty {
-            print("Apps on Junction's devices, as the driver saw them:")
-            for line in report { print("  " + line) }
         }
         return 0
     }

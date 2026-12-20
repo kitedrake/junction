@@ -8,10 +8,6 @@ public enum DriverClient {
     static let configSelector: AudioObjectPropertySelector = 0x6A63_6667  // 'jcfg'
     static let versionSelector: AudioObjectPropertySelector = 0x6A76_6572 // 'jver'
     static let clientsSelector: AudioObjectPropertySelector = 0x6A63_6C69 // 'jcli'
-    static let reportSelector: AudioObjectPropertySelector = 0x6A64_6961  // 'jdia'
-    static let readDelaySelector: AudioObjectPropertySelector = 0x6A64_6C79 // 'jdly'
-    /// The largest read delay the driver accepts, in frames.
-    public static let maxReadDelay = 8192
 
     /// The plug-in object, when coreaudiod has loaded the driver.
     static func plugIn() -> AudioObjectID? {
@@ -50,91 +46,6 @@ public enum DriverClient {
         var size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
         guard AudioObjectGetPropertyData(plugIn, &address, 0, nil, &size, &result) == noErr, let result else { return [] }
         return result.takeRetainedValue() as? [[String: Any]] ?? []
-    }
-
-    /// What the driver saw each device's clients do, as it reports it (driver 0.3.5 and later; empty otherwise): to
-    /// check how macOS runs apps on Junction's devices.
-    public static func clientReport() -> [[String: Any]] {
-        guard let plugIn = plugIn() else { return [] }
-        var address = HAL.address(reportSelector)
-        var result: Unmanaged<CFPropertyList>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
-        guard AudioObjectGetPropertyData(plugIn, &address, 0, nil, &size, &result) == noErr, let result else { return [] }
-        return result.takeRetainedValue() as? [[String: Any]] ?? []
-    }
-
-    /// How many frames every read from Junction's devices lags behind the time it is for (driver 0.3.6 and later), so
-    /// an app writing just in time is read after it wrote. nil when the driver isn't loaded or is older.
-    public static func readDelay() -> Int? {
-        guard let plugIn = plugIn() else { return nil }
-        var address = HAL.address(readDelaySelector)
-        var result: Unmanaged<CFPropertyList>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFPropertyList>?>.size)
-        guard AudioObjectGetPropertyData(plugIn, &address, 0, nil, &size, &result) == noErr, let result else { return nil }
-        return (result.takeRetainedValue() as? NSNumber)?.intValue
-    }
-
-    /// Sets the read delay (0…`maxReadDelay` frames); the driver keeps it across restarts. Returns whether it took it.
-    public static func setReadDelay(_ frames: Int) -> Bool {
-        guard let plugIn = plugIn(), (0...maxReadDelay).contains(frames) else { return false }
-        var address = HAL.address(readDelaySelector)
-        let number = frames as NSNumber as CFNumber
-        var reference = Unmanaged.passUnretained(number).toOpaque()
-        let status = withExtendedLifetime(number) {
-            AudioObjectSetPropertyData(plugIn, &address, 0, nil, UInt32(MemoryLayout<UnsafeMutableRawPointer>.size), &reference)
-        }
-        return status == noErr
-    }
-
-    /// The driver's client report as lines of text: per device, how often macOS started and stopped its IO, then per
-    /// client which IO it ran and how much of its own sound was kept and left out of what it recorded.
-    public static func describe(report: [[String: Any]]) -> [String] {
-        func number(_ entry: [String: Any], _ key: String) -> Int { (entry[key] as? NSNumber)?.intValue ?? 0 }
-        func flag(_ entry: [String: Any], _ key: String) -> Bool { (entry[key] as? NSNumber)?.boolValue ?? false }
-        var lines: [String] = []
-        for device in report {
-            let clients = device["clients"] as? [[String: Any]] ?? []
-            var header = "\(device["deviceUID"] as? String ?? "?"): StartIO \(number(device, "startIO")), StopIO "
-                + "\(number(device, "stopIO")), IO from unknown clients \(number(device, "unknownOperations"))"
-            if device["readDelay"] != nil { header += ", reads lag \(number(device, "readDelay")) frames" }
-            lines.append(header)
-            for client in clients {
-                let bundleID = (client["bundleID"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "(no bundle ID)"
-                var line = "  \(bundleID) pid \(number(client, "pid")) client \(number(client, "clientID")): "
-                    + "reads \(number(client, "reads")), plays \(number(client, "outputs")), "
-                    + "writes \(number(client, "writes"))"
-                if !flag(client, "app") {
-                    line += "; Junction's own or unnamed: hears everything"
-                } else {
-                    line += "; own sound " + (flag(client, "ownRing") ? "kept" : "not kept")
-                        + ", \(number(client, "keptFrames")) frames in the mix, \(number(client, "takenOutFrames")) "
-                        + "recorded frames had it left out"
-                }
-                lines.append(line)
-                // Timing over the last whole second, against the device's present position.
-                var timing: [String] = []
-                if client["writeLeadMin"] != nil {
-                    timing.append("writes begin \(span(number(client, "writeLeadMin"), number(client, "writeLeadMax")))")
-                }
-                if client["readLeadMin"] != nil {
-                    timing.append("reads end \(span(number(client, "readLeadMin"), number(client, "readLeadMax")))")
-                }
-                if client["framesRead"] != nil, number(client, "framesRead") > 0 {
-                    timing.append("\(number(client, "missedFrames")) of \(number(client, "framesRead")) frames read had "
-                                  + "nothing written for them")
-                }
-                if !timing.isEmpty { lines.append("    " + timing.joined(separator: "; ")) }
-            }
-        }
-        return lines
-    }
-
-    /// "120 to 250 frames ahead", "40 to 10 frames behind", "10 behind to 30 frames ahead" (relative to now).
-    static func span(_ low: Int, _ high: Int) -> String {
-        func side(_ value: Int) -> String { value < 0 ? "\(-value) behind" : "\(value) ahead" }
-        if low >= 0 { return "\(low) to \(high) frames ahead" }
-        if high < 0 { return "\(-low) to \(-high) frames behind" }
-        return "\(side(low)) to \(side(high)) of now"
     }
 
     /// Reads the driver's client list, naming each client's app with `appOf` (pid and bundle ID to the app; nil leaves
