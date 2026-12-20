@@ -688,5 +688,5 @@ keeps a short list of the limits users meet.
 - A hardware device's rate is set from its node (**Device rate**) as Audio MIDI Setup sets it: Junction sets the
   device's nominal rate once and doesn't keep it, so other apps can change it again. The choices come from the
   device's available rates (a span gives the common rates inside it). A device that hasn't switched after 3 s is
-  reported. Only reading the rates has been tried on a real Mac (on a VM's devices); switching a real interface
-  hasn't.
+  reported. Switching a real audio interface has been tried and works; the alert for a device that doesn't switch
+  hasn't been seen on real hardware.
