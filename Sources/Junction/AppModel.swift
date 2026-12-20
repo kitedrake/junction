@@ -65,6 +65,10 @@ final class AppModel {
     var showMinimap = UserDefaults.standard.object(forKey: "showMinimap") as? Bool ?? true {
         didSet { if !isDemo { UserDefaults.standard.set(showMinimap, forKey: "showMinimap") } }
     }
+    /// The sidebar sections the user closed (`SidebarSection` raw values), kept on this Mac.
+    var closedSidebarSections = Set(UserDefaults.standard.stringArray(forKey: "closedSidebarSections") ?? []) {
+        didSet { if !isDemo { UserDefaults.standard.set(closedSidebarSections.sorted(), forKey: "closedSidebarSections") } }
+    }
     /// A virtual device waiting for the user to confirm its deletion.
     var deviceToDelete: UUID?
     var showInspector = true
@@ -226,7 +230,10 @@ final class AppModel {
 
     init(demo: Bool) {
         isDemo = demo
-        if demo { workspace = .canvas }  // snapshot mode starts on the canvas, whatever this Mac's Junction shows
+        if demo {  // snapshot mode starts on the canvas with every sidebar section open, whatever this Mac's Junction shows
+            workspace = .canvas
+            closedSidebarSections = []
+        }
         headphoneLibrary = demo ? Demo.headphoneLibrary : HeadphoneLibraryStore()
         graph = Graph()
         history = EditHistory(read: { [unowned self] in graph }, write: { [unowned self] restored in

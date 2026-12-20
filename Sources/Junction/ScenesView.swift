@@ -48,10 +48,11 @@ struct SceneMenuItems: View {
 /// as changed with an Update button. Its context menu updates, renames or deletes a scene.
 struct ScenesSection: View {
     @Environment(AppModel.self) private var model
+    let isExpanded: Binding<Bool>
 
     var body: some View {
         let current = model.currentScene, changed = model.changedScene
-        Section {
+        Section(isExpanded: isExpanded) {
             ForEach(model.graph.scenes) { scene in
                 row(scene, isCurrent: current == scene.id, isChanged: changed == scene.id)
             }

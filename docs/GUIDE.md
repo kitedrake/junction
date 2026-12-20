@@ -81,7 +81,8 @@ the sidebar and the canvas offer **Install Driver…**.
 
 - **Sidebar** (left): your **virtual devices**, each with an on/off switch, and your **scenes** (section 12). Below
   them, everything you can add: **Sources** (System Audio, your input devices), **Apps** that have played sound,
-  **Outputs** (speakers, headphones, interfaces) and **Calibrations** (section 8).
+  **Outputs** (speakers, headphones, interfaces) and **Calibrations** (section 8). To close a section, hover over its
+  title and click the arrow next to it; click it again to open it. Junction remembers which sections are closed.
 - **Canvas** (middle): every virtual device has its own canvas. Click a device in the sidebar to see it. Sources sit
   on the left and feed the device; outputs sit on the right and let you hear it. An audio interface with inputs and
   outputs appears as two items, its inputs on the left and its outputs on the right.

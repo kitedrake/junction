@@ -12,7 +12,7 @@ struct Sidebar: View {
             if model.driverUpdate != .upToDate {
                 Section { DriverNotice() }
             }
-            Section {
+            Section(isExpanded: isExpanded(.virtualDevices)) {
                 ForEach(model.graph.virtualDevices) { device in
                     VirtualDeviceRow(device: device)
                         .tag(device.id)
@@ -33,9 +33,9 @@ struct Sidebar: View {
                 Text("Virtual Devices")
             }
 
-            ScenesSection()
+            ScenesSection(isExpanded: isExpanded(.scenes))
 
-            Section("Sources") {
+            Section("Sources", isExpanded: isExpanded(.sources)) {
                 PaletteRow(kind: .systemAudio(excluding: []), role: .source, title: "System Audio", detail: "Everything apps play")
                 PaletteRow(kind: .defaultInput, role: .source, title: "Default Input",
                            detail: model.inventory.device(model.inventory.defaultInputUID)?.name ?? "None")
@@ -44,7 +44,7 @@ struct Sidebar: View {
                 }
             }
 
-            Section("Apps") {
+            Section("Apps", isExpanded: isExpanded(.apps)) {
                 if model.inventory.apps.isEmpty {
                     Text("Apps appear here once they have used audio.")
                         .font(.callout)
@@ -62,7 +62,7 @@ struct Sidebar: View {
                 }
             }
 
-            Section("Outputs") {
+            Section("Outputs", isExpanded: isExpanded(.outputs)) {
                 PaletteRow(kind: .defaultOutput, role: .output, title: "Default Output",
                            detail: model.inventory.device(model.inventory.defaultOutputUID)?.name ?? "None")
                 ForEach(model.inventory.outputDevices) { device in
@@ -70,13 +70,13 @@ struct Sidebar: View {
                 }
             }
 
-            Section("Effects") {
+            Section("Effects", isExpanded: isExpanded(.effects)) {
                 PaletteRow(kind: .effects(channels: 2), role: nil, title: "Effects",
                            detail: "A chain for part of the sound")
                     .help("Drop it on a cable to put a chain of effects there: between sources and a virtual device for a sub-mix, or between the device and some of an output's channels")
             }
 
-            Section("Calibrations") {
+            Section("Calibrations", isExpanded: isExpanded(.calibrations)) {
                 ForEach(model.graph.calibrations) { calibration in
                     CalibrationRow(calibration: calibration)
                 }
@@ -90,7 +90,7 @@ struct Sidebar: View {
             }
 
             if case .installed(let version) = model.inventory.driver {
-                Section("Driver") {
+                Section("Driver", isExpanded: isExpanded(.driver)) {
                     Label("Junction driver \(version) installed", systemImage: "checkmark.seal")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -101,6 +101,20 @@ struct Sidebar: View {
     }
 
     private func channels(_ count: Int) -> String { count == 1 ? "1 channel" : "\(count) channels" }
+
+    /// Whether a section is open; closing one (its header's arrow) is remembered.
+    private func isExpanded(_ section: SidebarSection) -> Binding<Bool> {
+        Binding(get: { !model.closedSidebarSections.contains(section.rawValue) },
+                set: { open in
+                    if open { model.closedSidebarSections.remove(section.rawValue) }
+                    else { model.closedSidebarSections.insert(section.rawValue) }
+                })
+    }
+}
+
+/// The sidebar's sections that can be closed. The driver update notice can't: it asks for something.
+enum SidebarSection: String, CaseIterable {
+    case virtualDevices, scenes, sources, apps, outputs, effects, calibrations, driver
 }
 
 struct VirtualDeviceRow: View {
