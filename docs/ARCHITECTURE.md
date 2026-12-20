@@ -661,9 +661,9 @@ keeps a short list of the limits users meet.
   item for a DAW wired into the device it records from) can't be seen by Junction either; the guide explains them.
 - System Audio and App items hear apps on a device with more than 2 channels from that device's own stream, at full
   level (before, macOS's stereo mixdown made them quieter the more channels the device had). The planner's parts and
-  the taps' membership are tested, and reading a 16-channel device's streams and stereo pair was checked on a real
-  Mac, but the level through a real tap hasn't been measured yet. A device whose stereo pair spans two streams is
-  still mixed down.
+  the taps' membership are tested, and on a real Mac System Audio from a 16-channel device was heard at the same
+  level as from a stereo one (by ear, not measured). A device whose stereo pair spans two streams is still mixed
+  down.
 - System Audio leaving out apps on its own device relies on each process's device list. On a real Mac only a test
   playback was checked (it listed its output device, and starting and stopping announced the change); a DAW, voice
   chat apps and alert sounds (which no longer get a heard-twice warning) haven't been tried. An app playing into an
