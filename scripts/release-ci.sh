@@ -76,12 +76,28 @@ if [ -n "${NOTARY_KEY_P8:-}" ] && [ "$identity" != "-" ]; then
   notarized=true
 fi
 
-# 4. Sign the update for Sparkle.
+# 4. Sign the update for Sparkle, and check the signature with the public key built into the app, as an installed copy
+#    does before it installs an update. A signature that doesn't match stops the release.
 signature=""
 if [ -n "${SPARKLE_PRIVATE_KEY:-}" ]; then
   printf '%s\n' "$SPARKLE_PRIVATE_KEY" > "$out/sparkle-key.txt"
   signature="$(.build/artifacts/sparkle/Sparkle/bin/sign_update -p --ed-key-file "$out/sparkle-key.txt" "$archive")"
   rm -f "$out/sparkle-key.txt"
+  swift - "$UPDATE_PUBLIC_KEY" "$signature" "$archive" <<'SWIFT'
+import CryptoKit
+import Foundation
+
+let arguments = CommandLine.arguments.suffix(3).map { $0 }
+guard let keyData = Data(base64Encoded: arguments[0]), let signature = Data(base64Encoded: arguments[1]),
+      let archive = FileManager.default.contents(atPath: arguments[2]),
+      let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keyData),
+      key.isValidSignature(signature, for: archive)
+else {
+    print("The update signature doesn't match UPDATE_PUBLIC_KEY, so installed copies would refuse this update.")
+    exit(1)
+}
+print("The update signature matches UPDATE_PUBLIC_KEY.")
+SWIFT
 fi
 
 # 5. What the website reads (update.json, attached to the release), and the release's description.

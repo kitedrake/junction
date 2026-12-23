@@ -175,13 +175,13 @@ git tag -a v1.2.3 -m "First note" -m "Second note" && git push origin v1.2.3
 
 The Release workflow (`.github/workflows/release.yml`) runs `scripts/release-ci.sh` on a GitHub Mac: it builds with
 the update feed, runs the tests and the self-test, signs and notarizes the app when the Apple secrets are set, signs
-the update when `SPARKLE_PRIVATE_KEY` is set, and publishes a GitHub release with the zip and `update.json` (a
-pre-release until it's notarized). kitedrake.com then lists it for download and, once it's signed and notarized, in
-the update feed. A push to `main` that changes the workflow or the script does a dry run without publishing.
-`scripts/release-ci.sh` is the same file in every Kitedrake app repository: change all copies together. `sh
-scripts/test-update.sh junction` in the site repository tests a real update end to end with a throwaway key,
-including refusing an update signed with another key. Sparkle's XPC services are left out of the app because
-Junction isn't sandboxed.
+the update when `SPARKLE_PRIVATE_KEY` is set (and stops if the signature doesn't match `UPDATE_PUBLIC_KEY`), and
+publishes a GitHub release with the zip and `update.json` (a pre-release until it's notarized). kitedrake.com then
+lists it for download and in the update feed (previews only until the app has a notarized release). A push to `main`
+that changes the workflow or the script does a dry run without publishing. `scripts/release-ci.sh` is the same file
+in every Kitedrake app repository: change all copies together. `sh scripts/test-update.sh junction` in the site
+repository tests a real update end to end with a throwaway key, including refusing an update signed with another
+key. Sparkle's XPC services are left out of the app because Junction isn't sandboxed.
 
 An app update replaces Junction.app only. The driver inside it is versioned separately (`Driver/VERSION`) and offered
 with **Update Driver…** only when that went up. A Developer ID build with the hardened runtime hasn't been tried yet:
